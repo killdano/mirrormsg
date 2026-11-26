@@ -522,6 +522,7 @@ object Mirror {
     fun loadSettings(ctx: Context) {
         val prefs = ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
         nightMode = prefs.getBoolean("nightMode", false)
+        watchCalls = prefs.getBoolean("watchCalls", false)
         emojiSubstitution = prefs.getBoolean("emojiSubstitution", false)
         EmojiSub.enabled = emojiSubstitution
         lastWatchW = prefs.getInt("lastWatchW", 0)
@@ -648,6 +649,16 @@ object Mirror {
         quickReplies = if (clean.isEmpty()) DEFAULT_QUICK_REPLIES else clean
         ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
             .edit().putString("quickReplies", quickReplies.joinToString("\u001e")).apply()
+    }
+
+    // Calls from the watch (Calls.kt): a Call row on the watch for chats that can be
+    // called. Off until switched on in Settings (which asks for the permissions).
+    @Volatile var watchCalls: Boolean = false
+
+    fun setWatchCalls(ctx: Context, enabled: Boolean) {
+        watchCalls = enabled
+        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
+            .edit().putBoolean("watchCalls", enabled).apply()
     }
 
     fun setNightMode(ctx: Context, enabled: Boolean) {
@@ -850,6 +861,7 @@ object Schema {
                                      //   one item at a time in the detail view (step 88)
     const val IMGCAP_ROOMS = 8       //   reply rooms (step 99): a row's room (blob field
                                      //   12), KEY_REQ_ROOM / KEY_ROOM_BACK
+    const val IMGCAP_CALL = 16       //   calls: a Call row in its reply menu (KEY_THREAD_CALL)
     const val IMGCAP_REACT = 32      //   reactions come only as KEY_REQ_REACT: an emoji in
                                      //   a reply (KEY_REPLY_TEXT) is text, never a reaction
     const val IMGCAP_CARD_OPEN = 128 //   a card tapped on a map app opens that message's
@@ -1103,6 +1115,11 @@ object Schema {
     val KEY_REQ_NEWCHAT: UInt     = 152u // watch->phone: the people of switcher entry v
     val KEY_PEOPLE: UInt          = 153u // phone->watch (every list frame of the people):
                                         // the screen's token, which its draft ops name
+    // Calls from the watch (Calls.kt): a Call row in the watch's reply menu, under Emoji.
+    val KEY_THREAD_CALL: UInt     = 148u // phone->watch (every thread frame of a chat Calls
+                                        // can call, to a watch that says IMGCAP_CALL): 1
+    val KEY_REQ_CALL: UInt        = 149u // watch->phone: call the chat on screen; v = its
+                                        // thread token (a stale one calls no one)
     val KEY_THREAD_GREW: UInt     = 138u // phone->watch (OP_MSG of a feed, step 95): these rows
                                         // were fetched in the background and go below what
                                         // the watch holds, its view unmoved (KEY_LIST_ABS =
