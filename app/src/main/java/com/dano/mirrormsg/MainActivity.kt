@@ -1,6 +1,7 @@
 package com.dano.mirrormsg
 
 import com.dano.mirrormsg.feedback.FeedbackFlavor
+import com.dano.mirrormsg.testbuild.TestBuilds
 import android.app.Activity
 import android.os.Build
 import android.os.Bundle
@@ -630,13 +631,23 @@ class MainActivity : Activity() {
         c.addView(iqCard)
 
         // ---- TEST BUILDS --------------------------------------------------
-        // Test (debug) builds only (FeedbackFlavor; release builds don't have it):
-        // the owner code. The Feedback screen asks for it only while none is set,
-        // so changing or clearing a saved one is here.
-        if (FeedbackFlavor.available) {
+        // Test (debug) builds only (TestBuilds; release builds have no updater):
+        // install newer test builds by themselves. The detail line follows the
+        // updater: installed, newest, and what it's doing.
+        if (TestBuilds.available) {
             sectionLabel(c, p, "Test builds")
             val tbCard = card(p)
-            addOwnerCodeRow(tbCard, p)
+            val detail = addToggleRow(tbCard, p, "Install new test builds automatically",
+                TestBuilds.detail(), TestBuilds.autoInstall) { on ->
+                TestBuilds.setAutoInstall(this, on)
+            }
+            TestBuilds.bindDetail(detail)
+            // The owner code (FeedbackFlavor): the Feedback screen asks for it only
+            // while none is set, so changing or clearing a saved one is here.
+            if (FeedbackFlavor.available) {
+                addDivider(tbCard, p)
+                addOwnerCodeRow(tbCard, p)
+            }
             c.addView(tbCard)
         }
     }
@@ -1500,6 +1511,7 @@ class MainActivity : Activity() {
             mix(Color.blue(over), Color.blue(under)))
     }
 
+    /** Returns the row's subtitle, for a row whose detail changes while it's shown. */
     private fun addToggleRow(parent: LinearLayout, p: Palette, title: String,
                              sub: String, initial: Boolean, onChange: (Boolean) -> Unit): TextView {
         val row = LinearLayout(this).apply {
