@@ -8,6 +8,7 @@
 - Google Messages texts that arrive while the phone has been idle for a long time no longer reach the watch late, when MirrorMsg has notification access.
 - Google Messages texts reach the watch within seconds, not up to minutes, when Google slows its delivery.
 - Pairing Google Messages can always be cancelled or started over, and a pairing that runs out no longer leaves the app stuck on the confirm screen.
+- Google Messages pairing asks your phone the way the Google Messages website does, and if your Google account uses Google Messages on more than one phone, Start over asks the next one.
 
 ## 1.4.0 (2026-12-17)
 
