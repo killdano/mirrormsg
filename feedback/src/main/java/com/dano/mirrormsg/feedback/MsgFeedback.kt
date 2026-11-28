@@ -22,9 +22,10 @@ import kotlinx.coroutines.flow.StateFlow
 
 /**
  * MirrorMsg's side of mirrorapps-kit's Feedback tab: the hub app id, the
- * app's colours, and the two settings that belong to Feedback (the owner
- * code and "Logs in bug reports"). What only the app knows (its log, its
- * bug-report sections, where the code is stored) comes in through [Host].
+ * app's colours, and the settings that belong to Feedback (the owner code,
+ * "Logs in bug reports" and "Diagnostic logs", [MsgDiagnostics]). What only
+ * the app knows (its log, its bug-report sections, where the code is
+ * stored) comes in through [Host].
  *
  * A bug report never holds message text, contact or chat names, numbers or
  * account names: the app's log is scrubbed as it's written, logcat is left
@@ -89,6 +90,12 @@ object MsgFeedback {
             ),
         )
         this.host = host
+        // The "Diagnostic logs" switch on the Feedback screen reads its state.
+        try {
+            MsgDiagnostics.start(app)
+        } catch (t: Throwable) {
+            host.log.w("Feedback", "Diagnostic logs: couldn't start", t)
+        }
     }
 
     private const val EXTRA_TABS = "com.dano.mirrormsg.feedback.TABS"
