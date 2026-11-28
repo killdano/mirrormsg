@@ -51,14 +51,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mirrorapps.kit.KitColors
 import com.mirrorapps.kit.feedback.FeedbackPane
+import com.mirrorapps.kit.sessions.SessionSharingSection
 
 /**
  * The Feedback screen, the last tab of the app's home screen: MirrorMsg's
  * header and the home tabs (Feedback selected), the owner code card while no
- * code is set (Settings > Test builds changes or clears a saved one), then
- * the kit's Feedback chat, which shows "Logs in bug reports" at its top (the
- * same chat as the other apps). A tap on another tab closes it, and the home
- * screen shows that tab. Test builds only.
+ * code is set (Settings > Test builds changes or clears a saved one), the
+ * "Diagnostic logs" switch once one is ([MsgDiagnostics]), then the kit's
+ * Feedback chat, which shows "Logs in bug reports" at its top (the same chat
+ * as the other apps). A tap on another tab closes it, and the home screen
+ * shows that tab. Test builds only.
  */
 class FeedbackActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -118,6 +120,8 @@ private fun FeedbackScreen(tabs: List<String>, onTab: (Int) -> Unit) {
         if (code == null) {
             OwnerCodeCard(c)
             Spacer(modifier = Modifier.height(8.dp))
+        } else {
+            DiagnosticLogsRow()
         }
         FeedbackPane(modifier = Modifier.weight(1f))
     }
@@ -215,6 +219,20 @@ private fun RowScope.HomeTab(c: KitColors, label: String, selected: Boolean, onC
             softWrap = false,
             style = ViewText,
         )
+    }
+}
+
+/**
+ * "Diagnostic logs": the kit's "Share my ..." row with MirrorMsg's words
+ * ([MsgDiagnostics.wording]), lined up with the chat's "Logs in bug reports"
+ * row under it. Off by default, consent dialog to turn it on, "Delete my
+ * logs" under it; on and locked for the owner's code. The kit draws it only
+ * while a code is set, and the caller draws this only then.
+ */
+@Composable
+private fun DiagnosticLogsRow() {
+    Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp)) {
+        SessionSharingSection(recorder = MsgDiagnostics.recorder, wording = MsgDiagnostics.wording)
     }
 }
 
