@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- One line per user-visible change, in plain words. -->
+- Google Messages pairing no longer stops with "Pairing didn't finish" right after the emoji appears.
 
 ## 1.4.0 (2026-12-17)
 
