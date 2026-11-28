@@ -17,14 +17,16 @@ import com.mirrorapps.kit.KitLog
 import com.mirrorapps.kit.KitTheme
 import com.mirrorapps.kit.LogsMode
 import com.mirrorapps.kit.MirrorAppsKit
+import com.mirrorapps.kit.sessions.SessionSharingSection
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
  * MirrorMsg's side of mirrorapps-kit's Feedback tab: the hub app id, the
- * app's colours, and the two settings that belong to Feedback (the owner
- * code and "Logs in bug reports"). What only the app knows (its log, its
- * bug-report sections, where the code is stored) comes in through [Host].
+ * app's colours, and the settings that belong to Feedback (the owner code,
+ * "Logs in bug reports" and "Diagnostic logs", [MsgDiagnostics]). What only
+ * the app knows (its log, its bug-report sections, where the code is stored)
+ * comes in through [Host].
  *
  * A bug report never holds message text, contact or chat names, numbers or
  * account names: the app's log is scrubbed as it's written, logcat is left
@@ -85,9 +87,21 @@ object MsgFeedback {
                         "You can change this at the top of this screen.",
                     app = APP,
                     logcat = false,
+                    // "Diagnostic logs" at the top of the chat, under "Logs in
+                    // bug reports" (which applies to it too): the kit's
+                    // "Share my ..." row and dialogs, as in Dash. Drawn only
+                    // while a code is set.
+                    sharing = {
+                        SessionSharingSection(
+                            recorder = MsgDiagnostics.recorder,
+                            wording = MsgDiagnostics.wording,
+                        )
+                    },
                 ),
             ),
         )
+        // The "Diagnostic logs" switch: its cached answer, and the backend's.
+        MsgDiagnostics.start(app, host.host)
         this.host = host
     }
 

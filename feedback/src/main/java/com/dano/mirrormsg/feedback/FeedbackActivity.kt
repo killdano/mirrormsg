@@ -56,9 +56,10 @@ import com.mirrorapps.kit.feedback.FeedbackPane
  * The Feedback screen, the last tab of the app's home screen: MirrorMsg's
  * header and the home tabs (Feedback selected), the owner code card while no
  * code is set (Settings > Test builds changes or clears a saved one), then
- * the kit's Feedback chat, which shows "Logs in bug reports" at its top (the
- * same chat as the other apps). A tap on another tab closes it, and the home
- * screen shows that tab. Test builds only.
+ * the kit's Feedback chat, which shows "Logs in bug reports" at its top and
+ * the "Diagnostic logs" switch under it ([MsgDiagnostics]; the same chat as
+ * the other apps). A tap on another tab closes it, and the home screen shows
+ * that tab. Test builds only.
  */
 class FeedbackActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

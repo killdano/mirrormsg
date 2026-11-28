@@ -1,8 +1,8 @@
 // The Feedback screen for test (debug) builds: the shared Feedback tab from
-// mirrorapps-kit (kit/, a git submodule), MirrorMsg's colours, and the two
-// settings that belong to it (owner code, logs in bug reports). The app
-// takes this module as debugImplementation only, so the Play build has none
-// of it. Compose lives here, not in :app.
+// mirrorapps-kit (kit/, a git submodule), MirrorMsg's colours, and the
+// settings that belong to it (owner code, logs in bug reports, diagnostic
+// logs). The app takes this module as debugImplementation only, so the Play
+// build has none of it. Compose lives here, not in :app.
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.plugin.compose")
