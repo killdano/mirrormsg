@@ -10,7 +10,7 @@ class ImgSettingsTest {
         assertEquals(16, Mirror.IMG_COLORS)
     }
 
-    // The old "Dither gradients" switch and "Dither strength" slider become Smooth gradients.
+    // The old "Dither gradients" switch and "Dither strength" slider become the Dithering slider.
     @Test fun ditherOffIsSmoothOff() {
         assertEquals(0, Mirror.imgSmoothFromOld(dither = false, strength = 100))
         assertEquals(0, Mirror.imgSmoothFromOld(dither = false, strength = 40))
