@@ -100,19 +100,21 @@ object MapCardRules {
     /**
      * The card's colour for a network (its ServiceRegistry id), as a GColor8 argb byte
      * (0b11rrggbb, 2 bits per channel), or 0 for any other network: the watch then
-     * draws its default, LavenderIndigo. The watch fills the whole card with it and
-     * picks white or black text to match (black on Malachite, Vivid Cerulean, Baby
-     * Blue Eyes and Fashion Magenta). Native and Beeper paths to one network share its
-     * colour. X is 0xC0 (black), never 0x00, which means "none".
+     * draws its default, Vivid Violet. The watch fills the whole card with it and
+     * picks white or black text, whichever reads better on it (black on Malachite,
+     * Vivid Cerulean, Baby Blue Eyes and Brilliant Rose). Each colour is the one
+     * nearest the network's own that still reads well on the watch. Native and Beeper
+     * paths to one network share its colour. X is 0xC0 (black), never 0x00, which
+     * means "none".
      */
     fun colorFor(serviceId: String?): Int = when (serviceId) {
-        "google" -> 0xE7                         // LavenderIndigo, white text
+        "google" -> 0xE3                         // VividViolet, white text
         "facebook", "fbmessenger" -> 0xC2        // DukeBlue, white text
         "whatsapp", "wabeeper" -> 0xCD           // Malachite, black text
         "tgnative", "tgbeeper" -> 0xCB           // VividCerulean, black text
         "discord", "dcbeeper" -> 0xEB            // BabyBlueEyes, black text
-        "signalnative", "signal" -> 0xC7         // BlueMoon, white text
-        "instagram", "igbeeper" -> 0xF2          // FashionMagenta, black text
+        "signalnative", "signal" -> 0xC3         // Blue, white text
+        "instagram", "igbeeper" -> 0xF6          // BrilliantRose, black text
         "xnative", "x" -> 0xC0                   // Black, white text
         else -> 0
     }
