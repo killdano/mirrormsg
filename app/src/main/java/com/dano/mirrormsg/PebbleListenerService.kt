@@ -3983,10 +3983,10 @@ class PebbleListenerService : BasePebbleListenerService() {
 
     // ---- Chat-row preview cache (see thumbCache) ------------------------------
 
-    /** The cache key of a preview: chat, media (or the inline bytes), kind, and the Pictures stop it was encoded under. */
+    /** The cache key of a preview: chat, media (or the inline bytes), kind, and the Image quality settings it was encoded under. */
     private fun thumbKey(convoId: String, mediaID: String, inline: String, kind: String): String {
         val src = if (mediaID.isNotEmpty()) mediaID else "i${inline.length}:${inline.hashCode()}"
-        return "$convoId|$src|$kind|q${Mirror.imgQuality}"
+        return "$convoId|$src|$kind|${Mirror.imgSettingsKey()}"
     }
 
     private fun thumbHave(key: String): Boolean =
@@ -4555,8 +4555,8 @@ class PebbleListenerService : BasePebbleListenerService() {
     private val fullPrepGate = Semaphore(FULL_PREP_PARALLEL)
     private val fullPrepJobs = java.util.Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
 
-    // Every encoder setting comes from the one Pictures stop (Mirror.pushImageConfig).
-    private fun fullSettings(): String = "q${Mirror.imgQuality}"
+    // Every Image quality setting (Mirror.pushImageConfig), so a change redoes pictures.
+    private fun fullSettings(): String = Mirror.imgSettingsKey()
 
     private fun fullSrc(mediaID: String, inline: String): String =
         if (mediaID.isNotEmpty()) mediaID else "i${inline.length}:${inline.hashCode()}"

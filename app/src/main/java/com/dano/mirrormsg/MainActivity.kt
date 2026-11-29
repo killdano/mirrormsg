@@ -871,15 +871,25 @@ class MainActivity : Activity() {
         c.addView(setCard)
 
         // ---- IMAGE QUALITY ------------------------------------------------
-        // One setting (Mirror.imgQuality): the stop sets every encoder dial.
+        // Three rows, five settings (see Mirror's Image quality section): each
+        // colors row holds its color limit on the right, and Smooth gradients is
+        // one slider from Off to Full. No intro paragraph: each row's line says
+        // what its current value does.
         sectionLabel(c, p, "Image quality")
         val iqCard = card(p)
-        addStopSliderRow(iqCard, p, "Pictures", Mirror.IMG_QUALITY_NAMES, listOf(
-                "Plain colors: pictures arrive quicker, skies show bands",
-                "Smooth gradients",
-                "Smooth gradients, and previews keep every color"),
-            Mirror.imgQuality, "faster  \u2190          \u2192  sharper") { q ->
-            Mirror.setImgQuality(this, q)
+        addColorsRow(iqCard, p, "Preview colors", "preview",
+            Mirror.imgThumbCap, Mirror.imgThumbCoverage,
+            { colors -> Mirror.setImgThumbCap(this, colors) },
+            { pct -> Mirror.setImgThumbCoverage(this, pct) })
+        addDivider(iqCard, p)
+        addColorsRow(iqCard, p, "Opened picture colors", "picture",
+            Mirror.imgFullCap, Mirror.imgFullCoverage,
+            { colors -> Mirror.setImgFullCap(this, colors) },
+            { pct -> Mirror.setImgFullCoverage(this, pct) })
+        addDivider(iqCard, p)
+        addSliderRow(iqCard, p, "Smooth gradients", Mirror.imgSmooth,
+            "off  \u2190          \u2192  full", ::smoothValue, ::smoothLine) { v ->
+            Mirror.setImgSmooth(this, v)
         }
         c.addView(iqCard)
 
@@ -934,13 +944,36 @@ class MainActivity : Activity() {
         parent.addView(row)
     }
 
-    // A slider with a few named stops: the title, a line saying what the current
-    // stop does, the stop's name on the right, and a caption under the bar. The
-    // line and the name follow the thumb live; onChange fires on release.
-    private fun addStopSliderRow(parent: LinearLayout, p: Palette, title: String,
-                                 names: List<String>, lines: List<String>, current: Int,
-                                 caption: String, onChange: (Int) -> Unit) {
-        val last = names.size - 1
+    // ---- Image quality rows -------------------------------------------------
+
+    /** A colors row's line: what its color limit and slider do at these values. */
+    private fun colorsLine(cap: Int, pct: Int, what: String): String = when {
+        cap == 2 -> "2 colors for every $what"
+        pct >= 100 -> "Up to $cap colors, as many as each $what needs"
+        else -> "Up to $cap colors, fewer when a few fill $pct% of the $what"
+    }
+
+    private fun smoothValue(v: Int): String = when {
+        v <= 0 -> "Off"
+        v >= 100 -> "Full"
+        else -> "$v"
+    }
+
+    private fun smoothLine(v: Int): String = when {
+        v <= 0 -> "Plain colors: pictures arrive quicker, skies show bands"
+        v >= 100 -> "Mixes colors so skies and shadows don't show bands"
+        else -> "Mixes colors so skies don't show bands. Lower is softer"
+    }
+
+    // A colors row: the title and a line saying what the current limit and slider
+    // do, the 2 / 4 / 16 color limit on the right, and the colors slider (10-100%)
+    // under them. The line follows the thumb live; onPct fires on release.
+    private fun addColorsRow(parent: LinearLayout, p: Palette, title: String, what: String,
+                             cap: Int, pct: Int, onCap: (Int) -> Unit, onPct: (Int) -> Unit) {
+        val caps = listOf(2, 4, 16)
+        var shownCap = if (cap in caps) cap else 16
+        var shownPct = pct.coerceIn(10, 100)
+        var livePct = shownPct
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, dp(8))
@@ -953,32 +986,103 @@ class MainActivity : Activity() {
         titles.addView(TextView(this).apply {
             text = title; textSize = 16f; setTextColor(p.text)
         })
-        val start = current.coerceIn(0, last)
         val line = TextView(this).apply {
-            text = lines[start]; textSize = 13f; setTextColor(p.subtext)
+            text = colorsLine(shownCap, shownPct, what); textSize = 13f; setTextColor(p.subtext)
+        }
+        titles.addView(line)
+        header.addView(titles, LinearLayout.LayoutParams(0,
+            ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val spinner = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                caps.map { "$it colors" }).apply {
+                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+            setSelection(caps.indexOf(shownCap))
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?,
+                                            view: android.view.View?, pos: Int, id: Long) {
+                    val picked = caps[pos.coerceIn(0, caps.size - 1)]
+                    if (picked != shownCap) {
+                        shownCap = picked
+                        line.text = colorsLine(shownCap, livePct, what)
+                        onCap(picked)
+                    }
+                }
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            }
+        }
+        header.addView(spinner, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        col.addView(header)
+        val seek = android.widget.SeekBar(this).apply {
+            max = 90                       // 0..90 maps to 10..100%
+            progress = shownPct - 10
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, prog: Int, fromUser: Boolean) {
+                    livePct = (prog + 10).coerceIn(10, 100)
+                    line.text = colorsLine(shownCap, livePct, what)
+                }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {
+                    val v = ((sb?.progress ?: (shownPct - 10)) + 10).coerceIn(10, 100)
+                    if (v != shownPct) { shownPct = v; onPct(v) }
+                }
+            })
+        }
+        col.addView(seek, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        col.addView(TextView(this).apply {
+            text = "fewer colors  \u2190          \u2192  more colors"
+            textSize = 11f; setTextColor(p.subtext)
+        })
+        parent.addView(col)
+    }
+
+    // A 0-100 slider row: the title, a line saying what the current value does, the
+    // value on the right, and a caption under the bar. The line and the value follow
+    // the thumb live; onChange fires on release.
+    private fun addSliderRow(parent: LinearLayout, p: Palette, title: String, current: Int,
+                             caption: String, valueText: (Int) -> String,
+                             lineText: (Int) -> String, onChange: (Int) -> Unit) {
+        val start = current.coerceIn(0, 100)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titles.addView(TextView(this).apply {
+            text = title; textSize = 16f; setTextColor(p.text)
+        })
+        val line = TextView(this).apply {
+            text = lineText(start); textSize = 13f; setTextColor(p.subtext)
         }
         titles.addView(line)
         header.addView(titles, LinearLayout.LayoutParams(0,
             ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val valueLabel = TextView(this).apply {
-            text = names[start]; textSize = 14f; setTextColor(p.subtext)
+            text = valueText(start); textSize = 14f; setTextColor(p.subtext)
         }
         header.addView(valueLabel)
         col.addView(header)
         var shown = start
         val seek = android.widget.SeekBar(this).apply {
-            max = last
+            max = 100
             progress = start
             setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: android.widget.SeekBar?, prog: Int, fromUser: Boolean) {
-                    val k = prog.coerceIn(0, last)
-                    valueLabel.text = names[k]
-                    line.text = lines[k]
+                    val v = prog.coerceIn(0, 100)
+                    valueLabel.text = valueText(v)
+                    line.text = lineText(v)
                 }
                 override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
                 override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {
-                    val k = (sb?.progress ?: shown).coerceIn(0, last)
-                    if (k != shown) { shown = k; onChange(k) }
+                    val v = (sb?.progress ?: shown).coerceIn(0, 100)
+                    if (v != shown) { shown = v; onChange(v) }
                 }
             })
         }
