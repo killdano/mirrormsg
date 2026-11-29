@@ -40,4 +40,10 @@ class ImgSettingsTest {
         assertEquals(Mirror.ImgSettings(thumbCoverage = 100, fullCoverage = 100, smooth = 100),
             Mirror.imgSettingsFromStop(2))
     }
+
+    // Solid flat areas is the old "Keep images compressible" at 1; off is 0.
+    @Test fun solidFlatAreasThresholds() {
+        assertEquals(Pair(109000L, 30L), Mirror.ditherThresholds(true))
+        assertEquals(Pair(110000L, 0L), Mirror.ditherThresholds(false))
+    }
 }

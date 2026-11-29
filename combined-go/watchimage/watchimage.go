@@ -983,10 +983,38 @@ var (
 	// cfgDither is ON by default: without error diffusion a 16-colour palette
 	// shows hard banding on any photographic gradient. The intensity slider
 	// remains the compression trade-off knob.
-	cfgDither          = true
-	cfgDitherEdge      = 50000 // squared weighted-RGB: concentrated step >= this = edge
-	cfgDitherStrength  = 1500  // squared weighted-RGB: span change >= this = gradient
-	cfgDitherIntensity = 100   // 0..100 error-diffusion scale
+	cfgDither = true
+	// Solid flat areas (SolidFlatEdge/SolidFlatStrength): measured, the best
+	// default. These were 50000/1500 until 2026-11, which flattened slow
+	// gradients (a sky's middle) into solid bands.
+	cfgDitherEdge      = SolidFlatEdge     // squared weighted-RGB: concentrated step >= this = edge
+	cfgDitherStrength  = SolidFlatStrength // squared weighted-RGB: span change >= this = gradient
+	cfgDitherIntensity = 100               // 0..100 error-diffusion scale
+)
+
+// Recommended dithering thresholds, measured on the encoder (README,
+// "Recommended dithering settings"). Pass a pair to SetConfig as ditherEdge and
+// ditherStrength.
+//
+// SolidFlat: a pixel whose colour doesn't change across its 5-pixel span gets
+// one solid palette colour; gradients keep full error diffusion; hard edges stay
+// crisp. Photos and skies come out as with DitherAll, while screenshots and flat
+// graphics compress to about half, because full dithering speckles their flat
+// backgrounds and the row compressor can't shorten speckle.
+//
+// DitherAll: every pixel is diffused. The most exact average colour, and the
+// largest compressed size.
+//
+// Raising ditherStrength above SolidFlatStrength saves more only by treating
+// slow gradients as flat: from about 60 the slowest part of a sky turns into a
+// solid band. Lowering ditherIntensity saves the same bytes with an equal or
+// better picture. They're also the built-in defaults (cfgDitherEdge,
+// cfgDitherStrength), so SolidFlat applies until SetConfig says otherwise.
+const (
+	SolidFlatEdge     = 109000
+	SolidFlatStrength = 30
+	DitherAllEdge     = 110000
+	DitherAllStrength = 0
 )
 
 // rgbDist: squared weighted distance, 3:6:1 R:G:B (matches gcolorDist weighting).
