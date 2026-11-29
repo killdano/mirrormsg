@@ -17,5 +17,5 @@
 - The Emoji substitution setting shows only for the Pebble Time and Time Steel. The Time 2 shows every emoji as sent.
 - Google Messages pairing no longer stops with "Pairing didn't finish" right after the emoji appears.
 - The Image quality settings are simpler: four controls instead of eight, in plain words. Flat backgrounds in pictures, like those in screenshots, now show as one clean color and take less watch memory. Tall pictures no longer come out squashed.
-- When MirrorMap or MirrorMov is open on a Pebble Time 2, a new message shows as a small card inside it, in a colour for its network chosen to stay easy to read, instead of closing it (needs MirrorMap Dash). Tap the card to open the chat; Back from the chat takes you back to the map.
+- When MirrorMap or MirrorMov is open on a Pebble Time 2, a new message shows as a small card inside it, with the sender's photo, in a colour for its network chosen to stay easy to read, instead of closing it (needs MirrorMap Dash). Tap the card to open the chat; Back from the chat takes you back to the map.
 - Google Messages chats open with their messages again instead of an empty chat.

@@ -235,6 +235,36 @@ object Avatars {
         return record(key, dd, px)
     }
 
+    /**
+     * The sender's photo for a message card: chat [convoId]'s photo at [dd] px, made as the
+     * chat list's are ([watchPixels]: the watch's own encoder, the corners clear), from what's
+     * on the phone (a stale copy too). Null when there's none on the phone. Never fetches.
+     */
+    fun cardPixels(ctx: Context, convoId: String, dd: Int): ByteArray? {
+        val id = cardPhotoId(convoId) ?: return null
+        watchMem.get("$id@$dd")?.let { return it }
+        val sq = cached(ctx, id) ?: return null
+        val px = watchPixels(sq, dd) ?: return null
+        watchMem.put("$id@$dd", px)
+        return px
+    }
+
+    /** The photo id a card uses for [convoId], if known: the notification's, else the list's. */
+    fun cardPhotoId(convoId: String): String? = notifId(convoId) ?: byConvo[convoId]?.avatarId
+
+    /**
+     * Fetches chat [convoId]'s photo for a card when none is on the phone (blocking: off the
+     * main thread), asking [svc] which photo it is first if no list or notification has.
+     * Then [cardPixels] has it. Null when there's none to be had.
+     */
+    fun fetchCardPixels(ctx: Context, svc: MessagingService, convoId: String, dd: Int): ByteArray? {
+        val id = cardPhotoId(convoId)
+            ?: (if (notifIdKnown(convoId)) null else lookupNotifId(svc, convoId))
+            ?: return null
+        load(ctx, svc, id) ?: return null
+        return cardPixels(ctx, convoId, dd)
+    }
+
     /** Whether [key]'s photo should be fetched: missing or stale, not "none", not just failed. */
     fun needsFetch(ctx: Context, key: Long): Boolean {
         val id = byKey[key]?.avatarId ?: return false

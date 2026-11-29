@@ -238,6 +238,15 @@ class MapCardRulesTest {
         assertEquals("mirrormov", slot.take("c2", 20L)!!.app)
     }
 
+    @Test fun thePhotoFitsTheCardAndItsWait() {
+        // The watch's card draws 16 to 41 px photos; the chat list's encoder makes 8 to 64.
+        assertEquals(41, MapCardRules.PHOTO_PX)
+        // The photo's wait comes before the SHOW, and leaves it its whole time.
+        assertTrue(MapCardRules.PHOTO_WAIT_MS in 1..2000)
+        assertEquals("photo", MapCardRules.KEY_PHOTO)
+        assertEquals("photo_d", MapCardRules.KEY_PHOTO_D)
+    }
+
     @Test fun markHidesTheChat() {
         assertFalse(ReturnMark("secret-chat-id", "mirrormap", 0L).toString().contains("secret"))
     }
