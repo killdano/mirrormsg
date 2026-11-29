@@ -428,7 +428,7 @@ object Mirror {
     //     the rarest colours are dropped; lower = busy pictures settle for fewer
     //     colours more often. The encoder picks 2, 4 or 16 colours per picture
     //     from it.
-    //   Smooth gradients: 0 = off (no dithering: pictures, GIFs, video), 1-100 =
+    //   Dithering (smooths gradients): 0 = off (pictures, GIFs, video), 1-100 =
     //     dithered at that strength (100 = full). One slider for what was a switch
     //     plus a strength slider that was greyed out while the switch was off.
     // Fixed, no setting: both colour limits are 16 (the coverage sliders already
@@ -448,7 +448,7 @@ object Mirror {
                                     val smooth: Int = 100)
 
     /**
-     * Smooth gradients from the old "Dither gradients" switch and "Dither strength"
+     * Dithering from the old "Dither gradients" switch and "Dither strength"
      * slider: Off when the switch was off; otherwise the strength, and never Off
      * (GIFs and video follow on or off, so a strength of 0 stays on, at 1).
      */

@@ -873,7 +873,7 @@ class MainActivity : Activity() {
         // ---- IMAGE QUALITY ------------------------------------------------
         // Three sliders (see Mirror's Image quality section): how readily
         // previews and opened pictures settle for fewer colors (up to 16, fixed),
-        // and Smooth gradients from faster (Off) to more detailed. No intro paragraph: each row's
+        // and Dithering from faster (Off) to more detailed. No intro paragraph: each row's
         // line says what its current value does.
         sectionLabel(c, p, "Image quality")
         val iqCard = card(p)
@@ -888,7 +888,7 @@ class MainActivity : Activity() {
             Mirror.setImgFullCoverage(this, v)
         }
         addDivider(iqCard, p)
-        addSliderRow(iqCard, p, "Smooth gradients", 0, Mirror.imgSmooth,
+        addSliderRow(iqCard, p, "Dithering", 0, Mirror.imgSmooth,
             "faster  \u2190          \u2192  more detailed", ::smoothValue, ::smoothLine) { v ->
             Mirror.setImgSmooth(this, v)
         }
@@ -955,11 +955,11 @@ class MainActivity : Activity() {
     private fun smoothValue(v: Int): String = if (v <= 0) "Off" else "$v"
 
     // Less dithering = lighter pictures that compress better and arrive faster;
-    // more = smoother skies and shadows.
+    // more = smoother gradients (skies, shadows).
     private fun smoothLine(v: Int): String = when {
-        v <= 0 -> "Off: plain colors. Pictures are lightest and arrive fastest, but skies show bands"
-        v >= 100 -> "Smoothest skies and shadows. Pictures are bigger and take longer to arrive"
-        else -> "Lower is lighter, compresses better and arrives faster. Higher is smoother"
+        v <= 0 -> "Off: gradients aren't smoothed. Pictures are lightest and arrive fastest, but skies show bands"
+        v >= 100 -> "Smooths gradients like skies and shadows the most. Pictures are bigger and take longer to arrive"
+        else -> "Smooths gradients like skies and shadows. Lower is lighter, compresses better and arrives faster"
     }
 
     // A slider row from min to 100: the title, a line saying what the current value
