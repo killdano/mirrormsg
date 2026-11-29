@@ -194,7 +194,9 @@ The three knobs:
 
 ### Recommended dithering settings
 
-Use one of two threshold pairs, and make **intensity** the size/quality dial:
+Solid flat areas is the built-in default, so a caller who never calls
+`SetConfig` gets it. To choose explicitly, use one of two threshold pairs, and
+make **intensity** the size/quality dial:
 
 ```go
 // Solid flat areas (recommended): flat backgrounds one solid color, gradients fully dithered.
@@ -233,9 +235,9 @@ What not to do:
   equal or better picture on every test picture, e.g. on the sky 13.1 KB at
   intensity 89 with the gradient intact, against 13.2 KB at strength 60 with a
   band across it.
-- **Don't rely on the built-in defaults** (`ditherEdge` 50000, `ditherStrength`
-  1500). They predate these measurements and flatten slow gradients; call
-  `SetConfig` with one of the pairs above.
+- **Don't go back to the old built-in defaults** (`ditherEdge` 50000,
+  `ditherStrength` 1500, the defaults until 2026-11). They flatten slow
+  gradients into bands. The defaults are now solid flat areas.
 
 Lowering intensity a little is often free: on the sky, intensity 75–90 looked
 as good as 100 for 10–20% less. `TestSolidFlatAreas` in `solidflat_test.go`

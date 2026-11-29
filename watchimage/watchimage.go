@@ -983,10 +983,13 @@ var (
 	// cfgDither is ON by default: without error diffusion a 16-colour palette
 	// shows hard banding on any photographic gradient. The intensity slider
 	// remains the compression trade-off knob.
-	cfgDither          = true
-	cfgDitherEdge      = 50000 // squared weighted-RGB: concentrated step >= this = edge
-	cfgDitherStrength  = 1500  // squared weighted-RGB: span change >= this = gradient
-	cfgDitherIntensity = 100   // 0..100 error-diffusion scale
+	cfgDither = true
+	// Solid flat areas (SolidFlatEdge/SolidFlatStrength): measured, the best
+	// default. These were 50000/1500 until 2026-11, which flattened slow
+	// gradients (a sky's middle) into solid bands.
+	cfgDitherEdge      = SolidFlatEdge     // squared weighted-RGB: concentrated step >= this = edge
+	cfgDitherStrength  = SolidFlatStrength // squared weighted-RGB: span change >= this = gradient
+	cfgDitherIntensity = 100               // 0..100 error-diffusion scale
 )
 
 // Recommended dithering thresholds, measured on the encoder (README,
@@ -1005,8 +1008,8 @@ var (
 // Raising ditherStrength above SolidFlatStrength saves more only by treating
 // slow gradients as flat: from about 60 the slowest part of a sky turns into a
 // solid band. Lowering ditherIntensity saves the same bytes with an equal or
-// better picture. The built-in defaults (cfgDitherEdge, cfgDitherStrength below)
-// predate these measurements and flatten slow gradients; call SetConfig.
+// better picture. They're also the built-in defaults (cfgDitherEdge,
+// cfgDitherStrength), so SolidFlat applies until SetConfig says otherwise.
 const (
 	SolidFlatEdge     = 109000
 	SolidFlatStrength = 30
