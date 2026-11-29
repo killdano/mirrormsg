@@ -3122,9 +3122,7 @@ class MainActivity : Activity() {
                 // pages carry its address in their query (continue=...), and matching
                 // the whole URL started the cookie check while the user was still
                 // signing in.
-                val messagesPage = uri != null && uri.host == "messages.google.com" &&
-                    (uri.path ?: "").startsWith("/web")
-                if (messagesPage && !paired && harvesting !== wv) {
+                if (GoogleSignIn.isMessagesPage(url) && !paired && harvesting !== wv) {
                     harvesting = wv
                     tryHarvest(wv, 0)
                 }
