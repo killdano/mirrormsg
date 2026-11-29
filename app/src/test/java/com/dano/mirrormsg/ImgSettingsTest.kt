@@ -3,10 +3,11 @@ package com.dano.mirrormsg
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** How older Image quality settings carry over to the five settings of the three rows. */
+/** How older Image quality settings carry over to the three sliders. */
 class ImgSettingsTest {
     @Test fun defaultsAreTheOldDefaults() {
-        assertEquals(Mirror.ImgSettings(16, 72, 16, 94, 100), Mirror.ImgSettings())
+        assertEquals(Mirror.ImgSettings(72, 94, 100), Mirror.ImgSettings())
+        assertEquals(16, Mirror.IMG_COLORS)
     }
 
     // The old "Dither gradients" switch and "Dither strength" slider become Smooth gradients.
@@ -30,13 +31,13 @@ class ImgSettingsTest {
         assertEquals(Mirror.ImgSettings(), Mirror.imgSettingsFromStop(7))
     }
 
-    @Test fun fasterStopIsSmoothOffAndFourColorPreviews() {
-        assertEquals(Mirror.ImgSettings(thumbCap = 4, thumbCoverage = 72, fullCap = 16,
-            fullCoverage = 94, smooth = 0), Mirror.imgSettingsFromStop(0))
+    @Test fun fasterStopIsSmoothOff() {
+        assertEquals(Mirror.ImgSettings(thumbCoverage = 72, fullCoverage = 94, smooth = 0),
+            Mirror.imgSettingsFromStop(0))
     }
 
     @Test fun sharperStopIsBothColorsSlidersFull() {
-        assertEquals(Mirror.ImgSettings(thumbCap = 16, thumbCoverage = 100, fullCap = 16,
-            fullCoverage = 100, smooth = 100), Mirror.imgSettingsFromStop(2))
+        assertEquals(Mirror.ImgSettings(thumbCoverage = 100, fullCoverage = 100, smooth = 100),
+            Mirror.imgSettingsFromStop(2))
     }
 }

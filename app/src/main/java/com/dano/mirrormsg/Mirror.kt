@@ -421,32 +421,30 @@ object Mirror {
     @Volatile var heapGuard: Int = 800
 
     // ---- Image quality ----------------------------------------------------
-    // Settings > Image quality: three rows, five settings. Pushed into the Go
-    // encoder by pushImageConfig at startup and on every change.
-    //   Preview colors / Opened picture colors: each row has a colour limit (a
-    //     COUNT: 2/4/16, the most colours the encoder may use on that path; it
-    //     picks the smallest depth that still looks right up to it) and a colours
-    //     slider (coverage, percent 10-100: how much of the picture, by area, the
-    //     significant-colour count must cover before the rarest colours are
-    //     dropped; lower = busy pictures settle for fewer colours more often).
+    // Settings > Image quality: three sliders. Pushed into the Go encoder by
+    // pushImageConfig at startup and on every change.
+    //   Preview colors / Opened picture colors: coverage, percent 10-100: how much
+    //     of the picture, by area, the significant-colour count must cover before
+    //     the rarest colours are dropped; lower = busy pictures settle for fewer
+    //     colours more often. The encoder picks 2, 4 or 16 colours per picture
+    //     from it.
     //   Smooth gradients: 0 = off (no dithering: pictures, GIFs, video), 1-100 =
     //     dithered at that strength (100 = full). One slider for what was a switch
     //     plus a strength slider that was greyed out while the switch was off.
-    // Fixed, no setting: compression of the opened picture is always on (the
-    // phone sends whichever of compressed or plain is smaller, so it's never worse
-    // than off), and every pixel that needs it is dithered (no flat-area or edge
-    // exclusion: the old "Keep images compressible" at 0).
-    // Defaults are the old defaults. The colour keys are the ones the old
+    // Fixed, no setting: both colour limits are 16 (the coverage sliders already
+    // decide how many a picture uses); compression of the opened picture is
+    // always on (the phone sends whichever of compressed or plain is smaller, so
+    // it's never worse than off); and every pixel that needs it is dithered (no
+    // flat-area or edge exclusion: the old "Keep images compressible" at 0).
+    // Defaults are the old defaults. The coverage keys are the ones the old
     // settings used, so they carry over as they are.
-    @Volatile var imgThumbCap: Int = 16       // colours: 2/4/16
+    const val IMG_COLORS = 16                 // the colour limit, previews and opened pictures
     @Volatile var imgThumbCoverage: Int = 72  // percent 10-100
-    @Volatile var imgFullCap: Int = 16        // colours: 2/4/16
     @Volatile var imgFullCoverage: Int = 94   // percent 10-100
     @Volatile var imgSmooth: Int = 100        // 0 = off, 1-100 = dither strength
 
-    /** The five Image quality settings, for the carry-over below. */
-    internal data class ImgSettings(val thumbCap: Int = 16, val thumbCoverage: Int = 72,
-                                    val fullCap: Int = 16, val fullCoverage: Int = 94,
+    /** The three Image quality settings, for the carry-over below. */
+    internal data class ImgSettings(val thumbCoverage: Int = 72, val fullCoverage: Int = 94,
                                     val smooth: Int = 100)
 
     /**
@@ -460,48 +458,42 @@ object Mirror {
     /**
      * The settings for a stop of the single "Pictures" slider an earlier test build
      * had (0 Faster, 1 Balanced, 2 Sharper; it deleted the old settings). Balanced
-     * was the defaults; Faster was no dithering and previews at most 4 colours;
-     * Sharper was both colours sliders at 100%.
+     * was the defaults; Faster was no dithering (and previews at most 4 colours,
+     * a limit that's gone); Sharper was both colours sliders at 100%.
      */
     internal fun imgSettingsFromStop(stop: Int): ImgSettings = when (stop) {
-        0 -> ImgSettings(thumbCap = 4, smooth = 0)
+        0 -> ImgSettings(smooth = 0)
         2 -> ImgSettings(thumbCoverage = 100, fullCoverage = 100)
         else -> ImgSettings()
     }
 
-    private fun capOrDefault(colors: Int): Int = if (colors == 2 || colors == 4 || colors == 16) colors else 16
-
     // Settings the card no longer has (deleted on the first start after the update).
-    private val OLD_IMG_KEYS = listOf("imgQuality", "imgCompress", "imgDither", "imgDitherEdge",
-        "imgDitherStrength", "imgDitherCompress", "imgDitherIntensity")
+    private val OLD_IMG_KEYS = listOf("imgQuality", "imgThumbCap", "imgFullCap", "imgCompress",
+        "imgDither", "imgDitherEdge", "imgDitherStrength", "imgDitherCompress", "imgDitherIntensity")
 
     private fun loadImgSettings(prefs: android.content.SharedPreferences) {
         var s = ImgSettings(
-            capOrDefault(prefs.getInt("imgThumbCap", 16)),
             prefs.getInt("imgThumbCoverage", 72).coerceIn(10, 100),
-            capOrDefault(prefs.getInt("imgFullCap", 16)),
             prefs.getInt("imgFullCoverage", 94).coerceIn(10, 100),
             prefs.getInt("imgSmooth", 100).coerceIn(0, 100))
         val stop = prefs.contains("imgQuality")
-        val old = !prefs.contains("imgSmooth") && OLD_IMG_KEYS.any { prefs.contains(it) }
+        val old = OLD_IMG_KEYS.any { prefs.contains(it) }
         if (stop) {
             s = imgSettingsFromStop(prefs.getInt("imgQuality", 1))
-        } else if (old) {
+        } else if (old && !prefs.contains("imgSmooth")) {
             s = s.copy(smooth = imgSmoothFromOld(prefs.getBoolean("imgDither", true),
                 prefs.getInt("imgDitherIntensity", 100)))
         }
         if (stop || old) {
             // First start since the update: keep the carried-over values, once.
             val ed = prefs.edit()
-                .putInt("imgThumbCap", s.thumbCap).putInt("imgThumbCoverage", s.thumbCoverage)
-                .putInt("imgFullCap", s.fullCap).putInt("imgFullCoverage", s.fullCoverage)
+                .putInt("imgThumbCoverage", s.thumbCoverage)
+                .putInt("imgFullCoverage", s.fullCoverage)
                 .putInt("imgSmooth", s.smooth)
             OLD_IMG_KEYS.forEach { ed.remove(it) }
             ed.apply()
         }
-        imgThumbCap = s.thumbCap
         imgThumbCoverage = s.thumbCoverage
-        imgFullCap = s.fullCap
         imgFullCoverage = s.fullCoverage
         imgSmooth = s.smooth
     }
@@ -547,19 +539,9 @@ object Mirror {
             .edit().putInt(key, v).apply()
     }
 
-    fun setImgThumbCap(ctx: Context, colors: Int) {
-        imgThumbCap = capOrDefault(colors)
-        persistInt(ctx, "imgThumbCap", imgThumbCap); pushImageConfig()
-    }
-
     fun setImgThumbCoverage(ctx: Context, percent: Int) {
         imgThumbCoverage = percent.coerceIn(10, 100)
         persistInt(ctx, "imgThumbCoverage", imgThumbCoverage); pushImageConfig()
-    }
-
-    fun setImgFullCap(ctx: Context, colors: Int) {
-        imgFullCap = capOrDefault(colors)
-        persistInt(ctx, "imgFullCap", imgFullCap); pushImageConfig()
     }
 
     fun setImgFullCoverage(ctx: Context, percent: Int) {
@@ -574,18 +556,18 @@ object Mirror {
 
     /** Every Image quality setting, for the keys of the phone's picture caches. */
     fun imgSettingsKey(): String =
-        "$imgThumbCap|$imgThumbCoverage|$imgFullCap|$imgFullCoverage|$imgSmooth"
+        "$IMG_COLORS|$imgThumbCoverage|$imgFullCoverage|$imgSmooth"
 
     // Push the Image quality settings into the Go encoder. Safe to call anytime;
     // the Go side clamps anything out of range to its defaults. The GIF and video
-    // encoders read the colour caps and the dither switch from here too.
+    // encoders read the colour limits and the dither switch from here too.
     fun pushImageConfig() {
         try {
             fi.mirrormsg.mirrorbridge.Mirrorbridge.setImageConfig(
                 imgThumbCoverage / 100.0,
                 imgFullCoverage / 100.0,
-                imgThumbCap.toLong(),
-                imgFullCap.toLong(),
+                IMG_COLORS.toLong(),              // preview colour limit
+                IMG_COLORS.toLong(),              // opened-picture colour limit
                 true,                             // size opened pictures for compression
                 imgSmooth > 0,                    // dither
                 // Dither every pixel that needs it: no edge or flat-area exclusion
