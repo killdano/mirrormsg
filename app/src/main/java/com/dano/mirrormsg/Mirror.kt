@@ -420,17 +420,36 @@ object Mirror {
     //   Dithering (smooths gradients): 0 = off (pictures, GIFs, video), 1-100 =
     //     dithered at that strength (100 = full). One slider for what was a switch
     //     plus a strength slider that was greyed out while the switch was off.
+    //   Solid flat areas (switch, on by default): areas whose colour doesn't
+    //     change get one solid palette colour instead of a dither pattern (and
+    //     hard edges stay crisp); gradients keep full dithering. This is the old
+    //     "Keep images compressible" at 1, the only value worth having: measured,
+    //     it leaves photos and skies as they were and roughly halves the watch
+    //     memory of screenshots and graphics (full dithering speckles their flat
+    //     backgrounds, which defeats compression). Higher values flattened slow
+    //     gradients into bands and lost to lowering Dithering at equal memory.
     // Fixed, no setting: both colour limits are 16 (the coverage sliders already
-    // decide how many a picture uses); compression of the opened picture is
+    // decide how many a picture uses), and compression of the opened picture is
     // always on (the phone sends whichever of compressed or plain is smaller, so
-    // it's never worse than off); and every pixel that needs it is dithered (no
-    // flat-area or edge exclusion: the old "Keep images compressible" at 0).
+    // it's never worse than off).
     // Defaults are the old defaults. The coverage keys are the ones the old
     // settings used, so they carry over as they are.
     const val IMG_COLORS = 16                 // the colour limit, previews and opened pictures
     @Volatile var imgThumbCoverage: Int = 72  // percent 10-100
     @Volatile var imgFullCoverage: Int = 94   // percent 10-100
     @Volatile var imgSmooth: Int = 100        // 0 = off, 1-100 = dither strength
+    @Volatile var imgSolidFlat: Boolean = true // Solid flat areas
+
+    /**
+     * The encoder's dither thresholds (edge, gradient) for the Solid flat areas
+     * switch: the old "Keep images compressible" at 1 (on) or 0 (off), mapped
+     * as it always was (edge = 110000 - v*1000, gradient = v*30). A gradient
+     * threshold of 0 dithers every pixel.
+     */
+    internal fun ditherThresholds(solidFlat: Boolean): Pair<Long, Long> {
+        val v = if (solidFlat) 1 else 0
+        return Pair(110000L - v * 1000L, v * 30L)
+    }
 
     /** The three Image quality settings, for the carry-over below. */
     internal data class ImgSettings(val thumbCoverage: Int = 72, val fullCoverage: Int = 94,
@@ -485,6 +504,7 @@ object Mirror {
         imgThumbCoverage = s.thumbCoverage
         imgFullCoverage = s.fullCoverage
         imgSmooth = s.smooth
+        imgSolidFlat = prefs.getBoolean("imgSolidFlat", true)
     }
 
     fun loadSettings(ctx: Context) {
@@ -542,14 +562,22 @@ object Mirror {
         persistInt(ctx, "imgSmooth", imgSmooth); pushImageConfig()
     }
 
+    fun setImgSolidFlat(ctx: Context, on: Boolean) {
+        imgSolidFlat = on
+        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
+            .edit().putBoolean("imgSolidFlat", on).apply()
+        pushImageConfig()
+    }
+
     /** Every Image quality setting, for the keys of the phone's picture caches. */
     fun imgSettingsKey(): String =
-        "$IMG_COLORS|$imgThumbCoverage|$imgFullCoverage|$imgSmooth"
+        "$IMG_COLORS|$imgThumbCoverage|$imgFullCoverage|$imgSmooth|$imgSolidFlat"
 
     // Push the Image quality settings into the Go encoder. Safe to call anytime;
     // the Go side clamps anything out of range to its defaults. The GIF and video
     // encoders read the colour limits and the dither switch from here too.
     fun pushImageConfig() {
+        val (edgeThresh, gradThresh) = ditherThresholds(imgSolidFlat)
         try {
             fi.mirrormsg.mirrorbridge.Mirrorbridge.setImageConfig(
                 imgThumbCoverage / 100.0,
@@ -558,10 +586,8 @@ object Mirror {
                 IMG_COLORS.toLong(),              // opened-picture colour limit
                 true,                             // size opened pictures for compression
                 imgSmooth > 0,                    // dither
-                // Dither every pixel that needs it: no edge or flat-area exclusion
-                // (what the old "Keep images compressible" did at 0).
-                110000L,                          // edge threshold
-                0L,                               // gradient threshold
+                edgeThresh,                       // Solid flat areas (see ditherThresholds)
+                gradThresh,
                 imgSmooth.coerceIn(1, 100).toLong(), // dither strength
             )
         } catch (e: Throwable) {
