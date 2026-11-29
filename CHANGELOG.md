@@ -7,6 +7,7 @@
 - Rotating or folding your phone keeps the app on the tab you were on instead of going back to Networks.
 - Open on phone opens the chat itself, not the list of chats, for more one-to-one Google Messages chats. Those chats can now be called from the watch too.
 - Google Messages texts reach the watch right away after the phone restarts MirrorMsg in the background (after a reboot, or after the app was swiped away), instead of waiting until you next open the app.
+- Facebook Messenger chats with one person show that person's name on the watch, instead of "(no name)" or "username".
 - Reactions picked on the watch always go as reactions, and emoji picked to write always go as text.
 - When a message or reaction sent from the watch doesn't go, the watch shows a notification saying so.
 - MirrorMap Dash can send your Dash Cam link to the chats you pick.

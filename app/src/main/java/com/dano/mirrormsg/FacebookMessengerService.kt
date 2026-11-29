@@ -5,6 +5,9 @@ import android.content.Context
 import fi.mirrormsg.fbmessagebridge.Bridge as FbBridge
 import fi.mirrormsg.fbmessagebridge.EventSink as FbEventSink
 import fi.mirrormsg.fbmessagebridge.Fbmessagebridge
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * FacebookMessengerService is the Facebook/Messenger implementation of
@@ -105,6 +108,12 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
     )
     private val seenMsgIds = java.util.Collections.synchronizedSet(HashSet<String>())
     private val junkThreads = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    // Names the bridge learned after it listed the chat (THREADNAME: the person
+    // of a 1:1 chat wasn't known yet), by thread key. A later CONVERSATION for
+    // the same chat that comes without a name keeps the name.
+    private val threadNames = java.util.Collections.synchronizedMap(HashMap<String, String>())
+    @Volatile private var renameRefresh: Job? = null
     private val MSG_CACHE_PER_THREAD = 60
 
     // The event sink that forwards Facebook bridge events into the same handling
@@ -125,6 +134,7 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
                     } catch (_: Exception) {}
                 }
                 "CONVERSATION" -> cacheConversation(jsonPayload)
+                "THREADNAME" -> renameConversation(jsonPayload)
                 "MESSAGE" -> cacheMessage(jsonPayload)
                 "UNSEND" -> handleUnsend(jsonPayload)
                 "REACTION" -> handleReaction(jsonPayload)
@@ -198,7 +208,13 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
         try {
             val e = org.json.JSONObject(jsonPayload)
             val threadKey = e.opt("threadKey")?.toString() ?: return
-            val name = e.optString("threadName").ifEmpty { "(no name)" }
+            // A chat sent without a name (an encrypted chat's update, a person the
+            // bridge doesn't know yet) keeps the name it already has.
+            val name = e.optString("threadName").ifEmpty {
+                threadNames[threadKey]
+                    ?: convoCache[threadKey]?.optString("name")?.takeIf { it.isNotEmpty() && it != "(no name)" }
+                    ?: "(no name)"
+            }
             val snippet = e.optString("snippet")
             val ts = e.optLong("timestamp", 0L)
 
@@ -229,6 +245,48 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
             // convoCache above, so the list view is unaffected.
         } catch (e: Exception) {
             LogStore.e(logTag, "cacheConversation failed", e)
+        }
+    }
+
+    // A chat listed without a name gets it from the bridge's THREADNAME
+    // {threadKey, threadName}, once the person's contact row has come. The row is
+    // replaced, not changed in place, so a list being served meanwhile never
+    // reads it mid-change. The watch's list is refreshed once for a burst.
+    private fun renameConversation(jsonPayload: String) {
+        try {
+            val e = org.json.JSONObject(jsonPayload)
+            val threadKey = e.opt("threadKey")?.toString() ?: return
+            val name = e.optString("threadName")
+            if (name.isEmpty()) return
+            threadNames[threadKey] = name
+            val convo = convoCache[threadKey] ?: return
+            if (convo.optString("name") == name) return
+            val snippet = convo.optJSONObject("latestMessage")?.optString("displayContent") ?: ""
+            if (isJunkThread(threadKey, name, snippet)) {
+                junkThreads.add(threadKey)
+                convoCache.remove(threadKey)
+            } else {
+                convoCache[threadKey] = org.json.JSONObject(convo.toString()).put("name", name)
+            }
+            scheduleListRefresh()
+        } catch (ex: Exception) {
+            LogStore.e(logTag, "renameConversation failed", ex)
+        }
+    }
+
+    // Pushes the chat list to the watch again 1.5 s after the last rename, while
+    // the watch shows this network's chats.
+    private fun scheduleListRefresh() {
+        val svc = PebbleListenerService.instance ?: return
+        synchronized(threadNames) {
+            renameRefresh?.cancel()
+            renameRefresh = svc.scope.launch {
+                delay(1_500L)
+                if (!Mirror.watchAppOpen || Mirror.activeServiceId != id || Mirror.navStack.isNotEmpty()) return@launch
+                LogStore.i(logTag, "Chat names learned: refreshing the watch's list")
+                Mirror.invalidateConvoList()
+                svc.refreshConversationList()
+            }
         }
     }
 
