@@ -15,6 +15,19 @@ internal object LogWords {
     /** Tags and words written outside the app's log literals (the kit's tag, levels). */
     private val OWN = listOf("sessions", "mirrormsg", "feedback", "testbuildupdater", "d", "i", "w", "e")
 
+    /**
+     * The words of the watch app's own diagnostic lines (`WATCH-DIAG:`), from
+     * its format strings: heap, image, GIF and video counters. A word the
+     * watch adds later is only shaped until it's added here.
+     */
+    private val WATCH = (
+        "after alloc ar aud bm built busy cache cleared comp d detail detail_idx enc end ev fail forced " +
+            "fr frame free ft full gbpr giffail gifok have heap idx ignored img imgstr in launch left len " +
+            "low med media mp ms n need of ovf ovl ovr phone pool reason recv reject replied replies room " +
+            "skip st stale start stride stuck table thumbs tight to total transfer use used vid want " +
+            "watchdog x"
+        ).split(' ')
+
     @Volatile
     private var cached: Set<String>? = null
 
@@ -35,6 +48,7 @@ internal object LogWords {
         } catch (_: Throwable) {
         }
         words += OWN
+        words += WATCH
         cached = words
         return words
     }
