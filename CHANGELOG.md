@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- One line per user-visible change, in plain words. -->
+- Night mode for the watch is now On, Off or Auto in Settings. Auto matches your phone's dark theme, and an open watch app switches as soon as the phone's theme changes.
 - Facebook Messenger chats with one person show that person's name on the watch, instead of "(no name)" or "username".
 - After you sign back in to Google Messages, the watch shows your Google chats instead of an empty list, and opening the watch app brings its chat list up to date.
 - Signing in to Google Messages no longer stops with "Pairing didn't finish" while you are still entering your password or confirming the sign-in on your phone.
