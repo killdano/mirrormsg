@@ -873,7 +873,7 @@ class MainActivity : Activity() {
         // ---- IMAGE QUALITY ------------------------------------------------
         // Three sliders (see Mirror's Image quality section): how readily
         // previews and opened pictures settle for fewer colors (up to 16, fixed),
-        // and Smooth gradients from Off to Full. No intro paragraph: each row's
+        // and Smooth gradients from faster (Off) to more detailed. No intro paragraph: each row's
         // line says what its current value does.
         sectionLabel(c, p, "Image quality")
         val iqCard = card(p)
@@ -889,7 +889,7 @@ class MainActivity : Activity() {
         }
         addDivider(iqCard, p)
         addSliderRow(iqCard, p, "Smooth gradients", 0, Mirror.imgSmooth,
-            "off  \u2190          \u2192  full", ::smoothValue, ::smoothLine) { v ->
+            "faster  \u2190          \u2192  more detailed", ::smoothValue, ::smoothLine) { v ->
             Mirror.setImgSmooth(this, v)
         }
         c.addView(iqCard)
@@ -952,16 +952,14 @@ class MainActivity : Activity() {
         if (pct >= 100) "Up to ${Mirror.IMG_COLORS} colors, as many as each $what needs"
         else "Up to ${Mirror.IMG_COLORS} colors, fewer when a few fill $pct% of the $what"
 
-    private fun smoothValue(v: Int): String = when {
-        v <= 0 -> "Off"
-        v >= 100 -> "Full"
-        else -> "$v"
-    }
+    private fun smoothValue(v: Int): String = if (v <= 0) "Off" else "$v"
 
+    // Less dithering = lighter pictures that compress better and arrive faster;
+    // more = smoother skies and shadows.
     private fun smoothLine(v: Int): String = when {
-        v <= 0 -> "Plain colors: pictures arrive quicker, skies show bands"
-        v >= 100 -> "Mixes colors so skies and shadows don't show bands"
-        else -> "Mixes colors so skies don't show bands. Lower is softer"
+        v <= 0 -> "Off: plain colors. Pictures are lightest and arrive fastest, but skies show bands"
+        v >= 100 -> "Smoothest skies and shadows. Pictures are bigger and take longer to arrive"
+        else -> "Lower is lighter, compresses better and arrives faster. Higher is smoother"
     }
 
     // A slider row from min to 100: the title, a line saying what the current value
