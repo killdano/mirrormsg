@@ -5043,13 +5043,16 @@ class PebbleListenerService : BasePebbleListenerService() {
         Mirror.simRoutes.clear()
         Mirror.navKinds.clear()
         Mirror.navContexts.clear()
+        var nestedIds = 0; var noIds = 0
         for (i in 0 until total) {
             val c = arr.getJSONObject(i)
             // Google Messages can send a chat's id only in someKindOfGroupID (the bridge
             // fills conversationID from it now; a list cached before that still lacks it).
-            val convoId = c.optString("conversationID").ifEmpty {
+            val topId = c.optString("conversationID")
+            val convoId = topId.ifEmpty {
                 c.optJSONObject("someKindOfGroupID")?.optString("conversationID").orEmpty()
             }
+            if (topId.isEmpty()) { if (convoId.isEmpty()) noIds++ else nestedIds++ }
             Mirror.convoOrder.add(convoId)
             // Navigation kind: ENTER (bucket/server/folder) vs OPEN (a real chat).
             // Absent navKind => OPEN, so flat services need no change.
@@ -5066,8 +5069,16 @@ class PebbleListenerService : BasePebbleListenerService() {
             Mirror.simRoutes.add(Mirror.SimRoute(
                 c.optString("defaultOutgoingID", "2"), simTwo, simNumber))
         }
+        // Counts only, once per change. A chat with no id opens empty.
+        val idSum = if (nestedIds > 0 || noIds > 0)
+            "$total chats, $nestedIds id only in the nested field, $noIds with no id" else ""
+        if (idSum != lastIdSummary) {
+            lastIdSummary = idSum
+            if (idSum.isNotEmpty()) LogStore.w(TAG, "Chat list ids: $idSum")
+        }
         return total
     }
+    private var lastIdSummary = ""
 
     // First-frame-only config (settings/state the watch reads once per list stream).
     private fun attachFirstFrameConfig(cf: HashMap<UInt, PebbleDictionaryItem>) {
