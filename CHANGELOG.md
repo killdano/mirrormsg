@@ -9,6 +9,9 @@
 - Google Messages texts reach the watch within seconds, not up to minutes, when Google slows its delivery.
 - Pairing Google Messages can always be cancelled or started over, and a pairing that runs out no longer leaves the app stuck on the confirm screen.
 - Google Messages pairing asks your phone the way the Google Messages website does, and if your Google account uses Google Messages on more than one phone, Start over asks the next one.
+- Signing in to Google Messages no longer stops with "Pairing didn't finish" while you are still entering your password or confirming the sign-in on your phone.
+- MirrorMap Dash can send your Dash Cam link to the chats you pick.
+- Calls from the watch: call a text, WhatsApp, Signal or Telegram chat from the watch's reply menu. The call starts on your phone. Turn it on in Settings.
 
 ## 1.4.0 (2026-12-17)
 
