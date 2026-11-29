@@ -8,8 +8,9 @@ package com.dano.mirrormsg
  * When a new message would force-open the MirrorMsg watchapp, MirrorMsg first asks
  * Dash's bound service ([ACTION_MSG_CARD]) to show it as a small card inside the map
  * watchapp on screen. Dash answers with a [MSG_RESULT]; later it reports what the user
- * did with the card ([MSG_EVENT]). Only the sender's display name and the message text
- * go to Dash, to be drawn on the card; chat ids stay here, behind a token.
+ * did with the card ([MSG_EVENT]). Only the sender's display name, the message text and
+ * the sender's photo go to Dash, to be drawn on the card; chat ids stay here, behind a
+ * token.
  */
 object MapCardRules {
     const val ACTION_MSG_CARD = "com.mirrormap.dash.action.MSG_CARD"
@@ -27,6 +28,9 @@ object MapCardRules {
     const val KEY_TEXT = "text"
     const val KEY_COLOR = "color"
     const val KEY_BUZZ = "buzz"
+    /** Optional: the sender's photo, [KEY_PHOTO_D] x [KEY_PHOTO_D] watch pixels ([Avatars.cardPixels]). */
+    const val KEY_PHOTO = "photo"
+    const val KEY_PHOTO_D = "photo_d"
     const val KEY_RESULT = "result"
     const val KEY_APP = "app"
     const val KEY_EVENT = "event"
@@ -62,6 +66,14 @@ object MapCardRules {
     const val MARK_TTL_MS = 30L * 60 * 1000
     /** Tokens remembered, so an event for an older card still finds its chat. */
     const val MAX_TOKENS = 8
+    /** The sender's photo on the card: its size on the watch, in px. */
+    const val PHOTO_PX = 41
+    /**
+     * How long a card waits for a photo that isn't on the phone yet (fetched as the chat
+     * list's photos are); without it by then, the card goes without, and the fetch carries
+     * on for the next one.
+     */
+    const val PHOTO_WAIT_MS = 1500L
     /** Characters handed to Dash at most (it clips to the watch's bytes itself). */
     const val SENDER_MAX_CHARS = 64
     const val TEXT_MAX_CHARS = 400

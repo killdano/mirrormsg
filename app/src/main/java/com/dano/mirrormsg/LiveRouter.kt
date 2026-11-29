@@ -556,7 +556,8 @@ object LiveRouter {
         // off from now, as forceOpenWatch does (armed before the coroutine; see there),
         // over the whole exchange. A force-open re-arms it for itself; otherwise only
         // this window is lifted when Dash has answered.
-        val quiet = System.currentTimeMillis() + MapCardRules.SHOW_TIMEOUT_MS + FORCE_OPEN_QUIET_MS
+        val quiet = System.currentTimeMillis() + MapCardRules.PHOTO_WAIT_MS + MapCardRules.SHOW_TIMEOUT_MS +
+            FORCE_OPEN_QUIET_MS
         Mirror.forceOpenQuietUntil[convoId] = quiet
         val token = MapCard.tokens.add(convoId, ownerServiceId)
         // The card shows who it's from; with no name, the network's.
@@ -568,7 +569,9 @@ object LiveRouter {
         LogStore.i(TAG, "routeIncoming: card $token offered to Dash (owner=$ownerServiceId, img=$hasImage)")
         CoroutineScope(Dispatchers.IO).launch {
             val result = try {
-                MapCard.show(ctx, token, name, body, MapCardRules.colorFor(ownerServiceId), buzz)
+                // The sender's photo, as the watch's chat list shows it (none: the card without).
+                val photo = MapCard.photo(ctx, convoId, ownerServiceId)
+                MapCard.show(ctx, token, name, body, MapCardRules.colorFor(ownerServiceId), buzz, photo)
             } catch (e: Exception) {
                 LogStore.w(TAG, "Card $token failed: ${e.javaClass.simpleName}")
                 MapCardRules.RESULT_FAILED

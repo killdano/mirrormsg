@@ -14,6 +14,7 @@ import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -35,8 +36,9 @@ import kotlin.coroutines.resume
  *   it: when the watch says that chat closed ([onThreadClosed]), [returnTo] asks Dash to
  *   bring the map app back.
  *
- * Only the sender's name and the text go to Dash, in memory, for the card. Nothing about
- * the message goes into a log line: tokens, results, lengths and timings only.
+ * Only the sender's name, the text and the sender's photo go to Dash, in memory, for the
+ * card. Nothing about the message goes into a log line: tokens, results, lengths and
+ * timings only.
  */
 object MapCard {
     private const val TAG = "MapCard"
@@ -77,21 +79,55 @@ object MapCard {
     }
 
     /**
+     * The sender's photo for a card about [convoId] ([Avatars.cardPixels], at
+     * [MapCardRules.PHOTO_PX]): what's on the phone at once; else a fetch, waited for up to
+     * [MapCardRules.PHOTO_WAIT_MS] and left running for the next card. Null: none.
+     */
+    suspend fun photo(ctx: Context, convoId: String, ownerServiceId: String): ByteArray? {
+        val app = ctx.applicationContext
+        val dd = MapCardRules.PHOTO_PX
+        try {
+            Avatars.cardPixels(app, convoId, dd)?.let { return it }
+        } catch (e: Exception) {
+            LogStore.w(TAG, "Card photo: ${e.javaClass.simpleName}")
+            return null
+        }
+        val svc = ServiceRegistry.byId(app, ownerServiceId) ?: return null
+        val fetch = scope.async(Dispatchers.IO) {
+            try {
+                Avatars.fetchCardPixels(app, svc, convoId, dd)
+            } catch (e: Exception) {
+                LogStore.w(TAG, "Card photo fetch: ${e.javaClass.simpleName}")
+                null
+            }
+        }
+        return withTimeoutOrNull(MapCardRules.PHOTO_WAIT_MS) { fetch.await() }
+    }
+
+    /**
      * Asks Dash to show a card for [token]; returns Dash's result, or
      * [MapCardRules.RESULT_TIMEOUT] / [MapCardRules.RESULT_UNAVAILABLE] /
      * [MapCardRules.RESULT_FAILED] when it couldn't be asked or didn't answer in time.
      */
-    suspend fun show(ctx: Context, token: Int, sender: String, text: String, color: Int, buzz: Boolean): String {
+    suspend fun show(ctx: Context, token: Int, sender: String, text: String, color: Int, buzz: Boolean,
+                     photo: ByteArray? = null): String {
         val t0 = SystemClock.elapsedRealtime()
         val s = MapCardRules.clip(sender, MapCardRules.SENDER_MAX_CHARS)
         val t = MapCardRules.clip(text, MapCardRules.TEXT_MAX_CHARS)
+        val dd = MapCardRules.PHOTO_PX
+        val ph = photo?.takeIf { it.size == dd * dd }
         val data = Bundle().apply {
             putInt(MapCardRules.KEY_TOKEN, token)
             putString(MapCardRules.KEY_SENDER, s)
             putString(MapCardRules.KEY_TEXT, t)
             putInt(MapCardRules.KEY_COLOR, color and 0xFF)
             putInt(MapCardRules.KEY_BUZZ, if (buzz) 1 else 0)
+            if (ph != null) {
+                putByteArray(MapCardRules.KEY_PHOTO, ph)
+                putInt(MapCardRules.KEY_PHOTO_D, dd)
+            }
         }
+        val photoBytes = ph?.size ?: 0
         val reply = withContext(Dispatchers.Main) {
             withTimeoutOrNull(MapCardRules.SHOW_TIMEOUT_MS) {
                 exchange(ctx.applicationContext, MapCardRules.MSG_SHOW, data, token)
@@ -103,7 +139,7 @@ object MapCard {
         if (app != null) tokens.get(token)?.app = app
         LogStore.i(TAG, "Card $token: ${MapCardRules.logWord(result)}" + (if (app != null) " on $app" else "") +
             " in ${SystemClock.elapsedRealtime() - t0} ms (sender ${s.length}, text ${t.length} chars," +
-            " colour 0x${Integer.toHexString(color and 0xFF)}, buzz ${if (buzz) 1 else 0})")
+            " colour 0x${Integer.toHexString(color and 0xFF)}, buzz ${if (buzz) 1 else 0}, photo $photoBytes B)")
         return result
     }
 
