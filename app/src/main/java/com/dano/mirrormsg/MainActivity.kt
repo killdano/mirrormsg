@@ -871,10 +871,10 @@ class MainActivity : Activity() {
         c.addView(setCard)
 
         // ---- IMAGE QUALITY ------------------------------------------------
-        // Three sliders (see Mirror's Image quality section): how readily
-        // thumbnails and opened pictures settle for fewer colors (up to 16, fixed),
-        // and Dithering from faster (Off) to more detailed. No intro paragraph: each row's
-        // line says what its current value does.
+        // Three sliders and a switch (see Mirror's Image quality section): how
+        // readily thumbnails and opened pictures settle for fewer colors (up to 16,
+        // fixed), Dithering from faster (Off) to more detailed, and Solid flat areas.
+        // No intro paragraph: each row's line says what its current value does.
         sectionLabel(c, p, "Image quality")
         val iqCard = card(p)
         val colorsCaption = "fewer colors  \u2190          \u2192  more colors"
@@ -891,6 +891,13 @@ class MainActivity : Activity() {
         addSliderRow(iqCard, p, "Dithering", 0, Mirror.imgSmooth,
             "faster  \u2190          \u2192  more detailed", ::smoothValue, ::smoothLine) { v ->
             Mirror.setImgSmooth(this, v)
+        }
+        addDivider(iqCard, p)
+        var solidLine: TextView? = null
+        solidLine = addToggleRow(iqCard, p, "Solid flat areas", solidFlatLine(Mirror.imgSolidFlat),
+            Mirror.imgSolidFlat) { on ->
+            Mirror.setImgSolidFlat(this, on)
+            solidLine?.text = solidFlatLine(on)
         }
         c.addView(iqCard)
 
@@ -953,6 +960,10 @@ class MainActivity : Activity() {
         else "Up to ${Mirror.IMG_COLORS} colors, fewer when a few fill $pct% of the $what"
 
     private fun smoothValue(v: Int): String = if (v <= 0) "Off" else "$v"
+
+    private fun solidFlatLine(on: Boolean): String =
+        if (on) "Flat backgrounds use one solid color instead of a dot pattern: smaller and cleaner, though the shade can shift slightly"
+        else "Flat backgrounds are dotted to match their exact shade, which makes pictures bigger"
 
     // Less dithering = lighter pictures that compress better and arrive faster;
     // more = smoother gradients (skies, shadows).
