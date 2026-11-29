@@ -872,14 +872,14 @@ class MainActivity : Activity() {
 
         // ---- IMAGE QUALITY ------------------------------------------------
         // Three sliders (see Mirror's Image quality section): how readily
-        // previews and opened pictures settle for fewer colors (up to 16, fixed),
+        // thumbnails and opened pictures settle for fewer colors (up to 16, fixed),
         // and Dithering from faster (Off) to more detailed. No intro paragraph: each row's
         // line says what its current value does.
         sectionLabel(c, p, "Image quality")
         val iqCard = card(p)
         val colorsCaption = "fewer colors  \u2190          \u2192  more colors"
-        addSliderRow(iqCard, p, "Preview colors", 10, Mirror.imgThumbCoverage, colorsCaption,
-            { v -> "$v%" }, { v -> colorsLine(v, "preview") }) { v ->
+        addSliderRow(iqCard, p, "Thumbnail colors", 10, Mirror.imgThumbCoverage, colorsCaption,
+            { v -> "$v%" }, { v -> colorsLine(v, "thumbnail") }) { v ->
             Mirror.setImgThumbCoverage(this, v)
         }
         addDivider(iqCard, p)

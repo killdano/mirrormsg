@@ -423,7 +423,7 @@ object Mirror {
     // ---- Image quality ----------------------------------------------------
     // Settings > Image quality: three sliders. Pushed into the Go encoder by
     // pushImageConfig at startup and on every change.
-    //   Preview colors / Opened picture colors: coverage, percent 10-100: how much
+    //   Thumbnail colors / Opened picture colors: coverage, percent 10-100: how much
     //     of the picture, by area, the significant-colour count must cover before
     //     the rarest colours are dropped; lower = busy pictures settle for fewer
     //     colours more often. The encoder picks 2, 4 or 16 colours per picture
