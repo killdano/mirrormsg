@@ -72,7 +72,7 @@ class DiscordService : MessagingService, ReactionRemover {
         val token = Vault.getString(prefs(ctx), KEY_TOKEN)   // sealed in the Keystore
         if (token.isEmpty()) return false
         val err = bridge().start(token)   // "" if ok / already started
-        if (err.contains("dcError")) LogStore.w(TAG, "DC start: ${err.take(160)}")
+        if (err.contains("dcError")) LogStore.w(TAG, "DC start: ${Pii.err(err.take(160))}")
         var status = bridge().connectStatus()
         var tries = 0
         while (status != "READY" && tries < 30) {   // up to ~3s
@@ -82,7 +82,7 @@ class DiscordService : MessagingService, ReactionRemover {
         if (ok) {
             prefs(ctx).edit().putBoolean(KEY_AUTHED, true).apply()
             applyEnabledGuilds(ctx)   // gate live server-channel messages to opted-in servers
-        } else LogStore.i(TAG, "DC connectIfPossible: $status")
+        } else LogStore.i(TAG, "DC connectIfPossible: ${Pii.err(status)}")
         return ok
     }
 
@@ -115,7 +115,7 @@ class DiscordService : MessagingService, ReactionRemover {
             if (guild.isNotEmpty()) bridge().listGuildChannels(guild)
             else bridge().listConversations(count.toLong())
         } catch (e: Throwable) {
-            LogStore.w(TAG, "DC listConversations failed: ${e.message}")
+            LogStore.w(TAG, "DC listConversations failed: ${Pii.err(e.message)}")
             return "{\"conversations\":[]}"
         }
         return if (json.startsWith("{")) json else "{\"conversations\":[]}"
@@ -157,19 +157,19 @@ class DiscordService : MessagingService, ReactionRemover {
             cur == null -> discordRootJson()          // root: DMs + shown servers
             cur == "dms" -> {                          // DM conversations (OPEN)
                 val json = try { bridge().listConversations(count.toLong()) }
-                catch (e: Throwable) { LogStore.w(TAG, "DC DMs failed: ${e.message}"); "{\"conversations\":[]}" }
+                catch (e: Throwable) { LogStore.w(TAG, "DC DMs failed: ${Pii.err(e.message)}"); "{\"conversations\":[]}" }
                 if (json.startsWith("{")) json else "{\"conversations\":[]}"
             }
             cur.startsWith("guild:") -> {              // a server's channels (forums = ENTER)
                 val gid = cur.removePrefix("guild:")
                 val json = try { bridge().listGuildChannels(gid) }
-                catch (e: Throwable) { LogStore.w(TAG, "DC channels failed: ${e.message}"); "{\"conversations\":[]}" }
+                catch (e: Throwable) { LogStore.w(TAG, "DC channels failed: ${Pii.err(e.message)}"); "{\"conversations\":[]}" }
                 if (json.startsWith("{")) json else "{\"conversations\":[]}"
             }
             cur.startsWith("forum:") -> {              // a forum's posts/threads (OPEN)
                 val chId = cur.removePrefix("forum:")
                 val json = try { bridge().listForumThreads(chId) }
-                catch (e: Throwable) { LogStore.w(TAG, "DC forum threads failed: ${e.message}"); "{\"conversations\":[]}" }
+                catch (e: Throwable) { LogStore.w(TAG, "DC forum threads failed: ${Pii.err(e.message)}"); "{\"conversations\":[]}" }
                 if (json.startsWith("{")) json else "{\"conversations\":[]}"
             }
             else -> "{\"conversations\":[]}"
@@ -198,7 +198,7 @@ class DiscordService : MessagingService, ReactionRemover {
                 val name = g.optString("name").ifEmpty { "Server" }
                 convos.put(enterEntry("guild:$gid", name))
             }
-        } catch (e: Throwable) { LogStore.w(TAG, "DC root build failed: ${e.message}") }
+        } catch (e: Throwable) { LogStore.w(TAG, "DC root build failed: ${Pii.err(e.message)}") }
         return org.json.JSONObject().put("conversations", convos).toString()
     }
 
@@ -240,7 +240,7 @@ class DiscordService : MessagingService, ReactionRemover {
         val json = try {
             bridge().fetchMessages(conversationId, count, cursor)
         } catch (e: Throwable) {
-            LogStore.w(TAG, "DC fetchMessages failed: ${e.message}")
+            LogStore.w(TAG, "DC fetchMessages failed: ${Pii.err(e.message)}")
             return "{\"messages\":[]}"
         }
         captureCursor(conversationId, json)
@@ -427,7 +427,7 @@ class DiscordService : MessagingService, ReactionRemover {
     fun recoverImage(conversationId: String, mediaId: String): Boolean = try {
         bridge().recoverImage(conversationId, mediaId)
     } catch (e: Throwable) {
-        LogStore.w(TAG, "DC recoverImage failed: ${e.message}")
+        LogStore.w(TAG, "DC recoverImage failed: ${Pii.err(e.message)}")
         false
     }
 
@@ -441,7 +441,7 @@ class DiscordService : MessagingService, ReactionRemover {
     override fun downloadMediaToFile(mediaId: String, decryptionKeyB64: String, path: String): Long = try {
         bridge().downloadMediaToFile(mediaId, path)
     } catch (e: Throwable) {
-        LogStore.w(TAG, "DC downloadMediaToFile failed: ${e.message}")
+        LogStore.w(TAG, "DC downloadMediaToFile failed: ${Pii.err(e.message)}")
         -1L
     }
 
@@ -463,7 +463,7 @@ class DiscordService : MessagingService, ReactionRemover {
             fpsFloor.toLong(), maxFrames.toLong(), gifBytes.toLong(), startRung.toLong()
         )
     } catch (e: Throwable) {
-        LogStore.w(TAG, "DC downloadMediaForWatch failed: ${e.message}")
+        LogStore.w(TAG, "DC downloadMediaForWatch failed: ${Pii.err(e.message)}")
         ""
     }
 
@@ -508,8 +508,8 @@ class DiscordService : MessagingService, ReactionRemover {
                 val msgId = o.optString("messageID")
                 LogStore.i(
                     TAG,
-                    "DC-REPLY-DIAG[$src] convo=$convo msgID=$msgId isMe=$isMe hasReply=$hasReply " +
-                        "replyId=$replyId kind=${if (group.isNotEmpty()) "GUILD($group)" else "DM"}"
+                    "DC-REPLY-DIAG[${Pii.err(src)}] convo=$convo msgID=$msgId isMe=$isMe hasReply=$hasReply " +
+                        "replyId=$replyId kind=${if (group.isNotEmpty()) "GUILD(${Pii.name(group)})" else "DM"}"
                 )
             } catch (_: Throwable) { /* diag only */ }
         }
@@ -546,7 +546,7 @@ class DiscordService : MessagingService, ReactionRemover {
                                             PebbleListenerService.instance?.refreshOpenThread(open)
                                         }
                                     }
-                                    "DIAG" -> LogStore.i(TAG, jsonPayload)
+                                    "DIAG" -> LogStore.i(TAG, Pii.err(jsonPayload))
                                     "GUILDMUTE" -> mainHandler.post {
                                         // Discord pushed a live settings change for
                                         // this guild — repaint its on-screen controls
@@ -569,7 +569,7 @@ class DiscordService : MessagingService, ReactionRemover {
 
         /** Servers (guilds) as JSON, for the Networks-page server panel. */
         fun guildsJson(): String = try { bridge().listGuilds() } catch (e: Throwable) {
-            LogStore.w(TAG, "DC guildsJson failed: ${e.message}"); "{\"guilds\":[]}"
+            LogStore.w(TAG, "DC guildsJson failed: ${Pii.err(e.message)}"); "{\"guilds\":[]}"
         }
 
         /**
@@ -646,14 +646,14 @@ class DiscordService : MessagingService, ReactionRemover {
                         if (gid.isNotEmpty()) ids.add(gid)
                     }
                 }
-            } catch (e: Throwable) { LogStore.w(TAG, "DC enabledGuildsCsv failed: ${e.message}") }
+            } catch (e: Throwable) { LogStore.w(TAG, "DC enabledGuildsCsv failed: ${Pii.err(e.message)}") }
             return ids.joinToString(",")
         }
 
         /** Push the opted-in server set to the bridge (live-message gate). */
         fun applyEnabledGuilds(ctx: Context) {
             try { bridge().setEnabledGuilds(enabledGuildsCsv(ctx)) }
-            catch (e: Throwable) { LogStore.w(TAG, "DC applyEnabledGuilds failed: ${e.message}") }
+            catch (e: Throwable) { LogStore.w(TAG, "DC applyEnabledGuilds failed: ${Pii.err(e.message)}") }
         }
 
         /**

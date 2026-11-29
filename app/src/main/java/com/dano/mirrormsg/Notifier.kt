@@ -348,6 +348,9 @@ object Notifier {
         }
         val mgr = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         mgr.notify(notifIdFor(convoId), n)
+        // Diagnostic logs (test builds): the Pebble app mirrors this to the watch.
+        Diag.event("forward", "svc" to ownerServiceId, "via" to "notification",
+            "ms" to Diag.sinceArrival(convoId), "pic" to (picture != null), worthy = true)
 
         // No photo on the phone yet for a chat that may have one: fetch it in the
         // background, so the chat's next notification has it. (This one isn't posted
@@ -358,7 +361,7 @@ object Notifier {
                     val id = Avatars.notifId(convoId) ?: Avatars.lookupNotifId(ownerSvc, convoId) ?: return@launch
                     Avatars.load(ctx, ownerSvc, id)
                 } catch (e: Throwable) {
-                    LogStore.w("MirrorMsgSpike", "Notification photo: ${e.message}")
+                    LogStore.w("MirrorMsgSpike", "Notification photo: ${Pii.err(e.message)}")
                 }
             }
         }
@@ -427,7 +430,7 @@ object Notifier {
         }
         Convo(style, shortcutId, fetchPhoto = photo == null && (photoId != null || !Avatars.notifIdKnown(convoId)))
     } catch (e: Throwable) {
-        LogStore.w("MirrorMsgSpike", "Conversation notification not built: ${e.message}")
+        LogStore.w("MirrorMsgSpike", "Conversation notification not built: ${Pii.err(e.message)}")
         null
     }
 
@@ -452,7 +455,7 @@ object Notifier {
                 .build())
             pushed[id] = "$label|$ownerServiceId|$sig"
         } catch (e: Throwable) {
-            LogStore.w("MirrorMsgSpike", "Conversation shortcut not published: ${e.message}")
+            LogStore.w("MirrorMsgSpike", "Conversation shortcut not published: ${Pii.err(e.message)}")
         }
     }
 

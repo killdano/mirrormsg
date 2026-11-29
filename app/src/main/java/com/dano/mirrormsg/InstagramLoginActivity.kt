@@ -153,7 +153,7 @@ class InstagramLoginActivity : Activity() {
             clearIgCookies()
             WebStorage.getInstance().deleteOrigin(COOKIE_URL)
         }
-        LogStore.i(TAG, "IGLogin: WebView UA ${wv.settings.userAgentString}")
+        LogStore.i(TAG, "IGLogin: WebView UA ${Pii.err(wv.settings.userAgentString)}")
         wv.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 checkForSession()
@@ -200,8 +200,8 @@ class InstagramLoginActivity : Activity() {
             if (name.isEmpty() || value.isEmpty()) continue
             if (validCookieName(name) && validCookieValue(value)) kept.add("$name=$value") else skipped.add(name)
         }
-        LogStore.i(TAG, "IGLogin: passing ${kept.size} cookies to the bridge (${kept.joinToString(", ") { it.substringBefore('=') }})" +
-            if (skipped.isEmpty()) "" else ", left out unreadable: ${skipped.joinToString(", ")}")
+        LogStore.i(TAG, "IGLogin: passing ${kept.size} cookies to the bridge (${Pii.err(kept.joinToString(", ") { it.substringBefore('=') })})" +
+            if (skipped.isEmpty()) "" else ", left out unreadable: ${Pii.err(skipped.joinToString(", "))}")
         return kept.joinToString("; ")
     }
 
@@ -242,7 +242,7 @@ class InstagramLoginActivity : Activity() {
                 if (ok) InstagramService.onLoginSucceeded()
             } catch (t: Throwable) {
                 error = t.message ?: "unknown error"
-                LogStore.w(TAG, "IGLogin: login failed: $error")
+                LogStore.w(TAG, "IGLogin: login failed: ${Pii.err(error)}")
             }
             runOnUiThread { if (!isFinishing && !isDestroyed) onLoginResult(result, error) }
         }, "ig-login").start()

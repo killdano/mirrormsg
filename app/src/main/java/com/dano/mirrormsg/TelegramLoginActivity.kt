@@ -236,7 +236,7 @@ class TelegramLoginActivity : Activity() {
             val result = try {
                 work()
             } catch (e: Throwable) {
-                LogStore.e(TAG, "TG login step failed: ${e.message}", e)
+                LogStore.e(TAG, "TG login step failed: ${Pii.err(e.message)}", e)
                 "error: ${e.message}"
             }
             runOnUiThread { onResult(result) }
@@ -276,7 +276,7 @@ class TelegramLoginActivity : Activity() {
             }
             else -> {
                 showError(if (result.isBlank()) "Login failed. Try again." else result)
-                LogStore.w(TAG, "TG login result: $result")
+                LogStore.w(TAG, "TG login result: ${Pii.err(result)}")
             }
         }
     }

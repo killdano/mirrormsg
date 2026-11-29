@@ -101,7 +101,7 @@ object MapCard {
             else reply.error ?: reply.data?.getString(MapCardRules.KEY_RESULT) ?: MapCardRules.RESULT_FAILED
         val app = reply?.data?.getString(MapCardRules.KEY_APP)?.takeIf { MapCardRules.validApp(it) }
         if (app != null) tokens.get(token)?.app = app
-        LogStore.i(TAG, "Card $token: ${MapCardRules.logWord(result)}" + (if (app != null) " on $app" else "") +
+        LogStore.i(TAG, "Card ${Pii.num(token)}: ${MapCardRules.logWord(result)}" + (if (app != null) " on $app" else "") +
             " in ${SystemClock.elapsedRealtime() - t0} ms (sender ${s.length}, text ${t.length} chars," +
             " colour 0x${Integer.toHexString(color and 0xFF)}, buzz ${if (buzz) 1 else 0})")
         return result
@@ -239,7 +239,7 @@ object MapCard {
         val ctx = Mirror.appContext ?: return
         // The caller first, before its data is read at all.
         if (!CamCallers.isDashUid(ctx, m.sendingUid)) {
-            LogStore.w(TAG, "Dropped a message (what=${m.what}) from uid ${m.sendingUid}")
+            LogStore.w(TAG, "Dropped a message (what=${Pii.num(m.what)}) from uid ${m.sendingUid}")
             return
         }
         try {
@@ -249,7 +249,7 @@ object MapCard {
                     val token = b.getInt(MapCardRules.KEY_TOKEN, 0)
                     val w = if (token > 0) waiting[token] else null
                     if (w != null) w(b)
-                    else LogStore.i(TAG, "Card $token: late answer ${MapCardRules.logWord(b.getString(MapCardRules.KEY_RESULT))}")
+                    else LogStore.i(TAG, "Card ${Pii.num(token)}: late answer ${MapCardRules.logWord(b.getString(MapCardRules.KEY_RESULT))}")
                 }
                 MapCardRules.MSG_EVENT -> onEvent(
                     b.getInt(MapCardRules.KEY_TOKEN, 0),
@@ -263,13 +263,13 @@ object MapCard {
                 else -> {}   // an unknown message is ignored
             }
         } catch (e: Exception) {
-            LogStore.w(TAG, "Unreadable message from Dash (what=${m.what}): ${e.javaClass.simpleName}")
+            LogStore.w(TAG, "Unreadable message from Dash (what=${Pii.num(m.what)}): ${e.javaClass.simpleName}")
         }
     }
 
     private fun onEvent(token: Int, event: String?, app: String?) {
         val e = tokens.get(token)
-        LogStore.i(TAG, "Card $token: ${MapCardRules.logWord(event)} on ${MapCardRules.logWord(app)}" + if (e == null) " (unknown card)" else "")
+        LogStore.i(TAG, "Card ${Pii.num(token)}: ${MapCardRules.logWord(event)} on ${MapCardRules.logWord(app)}" + if (e == null) " (unknown card)" else "")
         if (event != MapCardRules.EVENT_OPENED) return
         // Once per card: a repeated "opened" must not open the chat twice.
         val first = tokens.firstOpen(token) ?: return

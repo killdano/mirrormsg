@@ -82,7 +82,7 @@ class WhatsAppPairActivity : Activity() {
         }
 
         svc.setPairingListener { type, json ->
-            LogStore.i(TAG, "WA-PAIR $type $json")
+            LogStore.i(TAG, "WA-PAIR $type ${Pii.err(json)}")
             main.post { handleEvent(type, json) }
         }
 

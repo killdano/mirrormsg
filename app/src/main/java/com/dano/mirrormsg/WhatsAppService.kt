@@ -67,7 +67,7 @@ class WhatsAppService : MessagingService, ReactionRemover {
                     ReactionStore.handleBridgeEvent(jsonPayload)
                     try {
                         val o = org.json.JSONObject(jsonPayload)
-                        LogStore.i(TAG, "WA reaction ${o.optString("op")} msg=..${o.optString("msg").takeLast(8)}")
+                        LogStore.i(TAG, "WA reaction ${Pii.err(o.optString("op"))} msg=..${Pii.err(o.optString("msg").takeLast(8))}")
                     } catch (_: Exception) {}
                     // The reaction is now in the store, but it rides on no message, so
                     // nothing re-pushes the thread. If a WhatsApp thread is open, refresh
@@ -109,7 +109,7 @@ class WhatsAppService : MessagingService, ReactionRemover {
                     try { waBridge?.consolidateLidChats() } catch (_: Throwable) {}
                 }
                 // Diagnostic strings from the bridge -> exportable log.
-                "DIAG" -> LogStore.i(TAG, jsonPayload)
+                "DIAG" -> LogStore.i(TAG, Pii.err(jsonPayload))
                 else -> { /* EVENT goType=… traffic — ignored in normal operation */ }
             }
         }
@@ -159,7 +159,7 @@ class WhatsAppService : MessagingService, ReactionRemover {
             b.connect()   // throws on hard failure; "already connected" is benign
             true
         } catch (e: Throwable) {
-            LogStore.w(TAG, "WhatsApp connect: ${e.message}")
+            LogStore.w(TAG, "WhatsApp connect: ${Pii.err(e.message)}")
             connected
         }
     }
@@ -222,7 +222,7 @@ class WhatsAppService : MessagingService, ReactionRemover {
         val b = ensureBridge() ?: return false
         if (connected) { pairingListener?.invoke("CONNECTED", "{}"); return true }
         return try { b.connect(); true } catch (e: Throwable) {
-            LogStore.w(TAG, "WhatsApp beginPairing: ${e.message}"); connected
+            LogStore.w(TAG, "WhatsApp beginPairing: ${Pii.err(e.message)}"); connected
         }
     }
 
