@@ -1,5 +1,6 @@
 package com.dano.mirrormsg
 
+import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import kotlin.concurrent.thread
@@ -64,9 +65,34 @@ class BeeperNotificationListenerService : NotificationListenerService() {
         Calls.onNotificationRemoved(Mirror.appContext ?: applicationContext, n)
     }
 
+    /**
+     * Diagnostic logs (test builds): the notification's layout, never its words.
+     * The title is a name (its length goes), the texts are shaped.
+     */
+    private fun diag(n: StatusBarNotification) {
+        if (!Diag.active) return
+        try {
+            val nn = n.notification
+            val ex = nn.extras
+            Diag.event("notif",
+                "op" to "posted", "pkg" to n.packageName, "channel" to nn.channelId,
+                "category" to nn.category, "flags" to nn.flags,
+                "keys" to ex.keySet().sorted(),
+                "style" to ex.getString(Notification.EXTRA_TEMPLATE)?.substringAfterLast('.'),
+                "title" to Diag.Name(ex.getCharSequence(Notification.EXTRA_TITLE)),
+                "text" to Diag.Text(ex.getCharSequence(Notification.EXTRA_TEXT)),
+                "bigText" to Diag.Text(ex.getCharSequence(Notification.EXTRA_BIG_TEXT)),
+                "messages" to (ex.getParcelableArray(Notification.EXTRA_MESSAGES)?.size ?: 0),
+                "reply_action" to (nn.actions?.any { !it.remoteInputs.isNullOrEmpty() } == true),
+                worthy = true)
+        } catch (_: Throwable) {
+        }
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val n = sbn ?: return
         if (n.packageName != BEEPER_PACKAGE) return
+        diag(n)
         val ctx = Mirror.appContext ?: applicationContext
         thread(name = "beeper-notif") {
             BeeperImages.onBeeperNotification(ctx, n)

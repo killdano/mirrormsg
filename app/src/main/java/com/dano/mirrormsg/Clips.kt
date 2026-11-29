@@ -45,7 +45,7 @@ object Clips {
             mmr.setDataSource(tmp.absolutePath)
             still(mmr, maxW, maxH, maxBytes, quality)
         } catch (e: Throwable) {
-            LogStore.w(TAG, "still failed: ${e.message}")
+            LogStore.w(TAG, "still failed: ${Pii.err(e.message)}")
             ""
         } finally {
             runCatching { mmr.release() }
@@ -73,7 +73,7 @@ object Clips {
         val ok = try {
             download(part)
         } catch (e: Throwable) {
-            LogStore.w(TAG, "clip download failed: ${e.message}")
+            LogStore.w(TAG, "clip download failed: ${Pii.err(e.message)}")
             false
         }
         if (!ok || !part.isFile || part.length() == 0L) {
@@ -108,7 +108,7 @@ object Clips {
             )
         }
     } catch (e: Throwable) {
-        LogStore.w(TAG, "still fallback failed: ${e.message}")
+        LogStore.w(TAG, "still fallback failed: ${Pii.err(e.message)}")
         ""
     }
 }

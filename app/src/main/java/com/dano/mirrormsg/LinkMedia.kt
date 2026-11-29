@@ -382,20 +382,20 @@ object LinkMedia {
                 val m = gate.withPermit { resolve(url, 0) }
                 if (m == null) {
                     missed(url)
-                    LogStore.w(TAG, "${site(url)}: no answer, will retry")
+                    LogStore.w(TAG, "${Pii.url(site(url))}: no answer, will retry")
                 } else {
                     misses.remove(url)
                     failedAt.remove(url)
                     keep(ctx, url, m)
-                    LogStore.i(TAG, "${site(url)}: ${m.kind.name.lowercase()}" +
-                        (if (m.kind != Kind.NONE) " from ${host(m.url)}" else "") +
+                    LogStore.i(TAG, "${Pii.url(site(url))}: ${m.kind.name.lowercase()}" +
+                        (if (m.kind != Kind.NONE) " from ${Pii.url(host(m.url))}" else "") +
                         (if (m.standIn) " (a cover standing in: the video couldn't be had)" else "") +
                         " in ${System.currentTimeMillis() - t0} ms")
                     done[url]?.invoke(m)
                 }
             } catch (e: Throwable) {
                 missed(url)
-                LogStore.w(TAG, "${site(url)}: lookup failed: ${e.message}")
+                LogStore.w(TAG, "${Pii.url(site(url))}: lookup failed: ${Pii.err(e.message)}")
             } finally {
                 inFlight.remove(url)
             }
@@ -442,12 +442,12 @@ object LinkMedia {
                 if (m != null && m.kind != Kind.NONE) {
                     keep(ctx, url, m)
                     if (!m.standIn) {
-                        LogStore.i(TAG, "${site(url)}: the video this time")
+                        LogStore.i(TAG, "${Pii.url(site(url))}: the video this time")
                         done[url]?.invoke(m)
                     }
                 }
             } catch (e: Throwable) {
-                LogStore.w(TAG, "${site(url)}: lookup failed: ${e.message}")
+                LogStore.w(TAG, "${Pii.url(site(url))}: lookup failed: ${Pii.err(e.message)}")
             } finally {
                 inFlight.remove(url)
             }
@@ -712,7 +712,7 @@ object LinkMedia {
                     (if (ua == BROWSER_UA) " (browser)" else if (ua == PREVIEW_UA) " (preview)" else "")
                 val r = get("$base$path.json?raw_json=1&limit=1", "application/json", JSON_MAX, ua)
                 if (r == null) { LogStore.w(TAG, "reddit: $where json, no reply"); continue }
-                if (r.first !in 200..299) { refused++; LogStore.w(TAG, "reddit: $where json, HTTP ${r.first}"); continue }
+                if (r.first !in 200..299) { refused++; LogStore.w(TAG, "reddit: $where json, HTTP ${Pii.num(r.first)}"); continue }
                 val data = try {
                     JSONArray(r.second).optJSONObject(0)?.optJSONObject("data")?.optJSONArray("children")
                         ?.optJSONObject(0)?.optJSONObject("data")
@@ -765,11 +765,11 @@ object LinkMedia {
     private fun redditPageTitle(path: String): String {
         val r = get("https://www.reddit.com$path/", "text/html,application/xhtml+xml,*/*;q=0.8", HTML_MAX, PREVIEW_UA)
         if (r == null || r.first !in 200..299) {
-            LogStore.w(TAG, "reddit: title page, " + (if (r == null) "no reply" else "HTTP ${r.first}"))
+            LogStore.w(TAG, "reddit: title page, " + (if (r == null) "no reply" else "HTTP ${Pii.num(r.first)}"))
             return ""
         }
         val (t, from) = pageTitle(r.second)
-        LogStore.i(TAG, if (t.isEmpty()) "reddit: no title" else "reddit: title from the page's $from (${t.length} chars)")
+        LogStore.i(TAG, if (t.isEmpty()) "reddit: no title" else "reddit: title from the page's ${Pii.err(from)} (${t.length} chars)")
         return t
     }
 
@@ -793,11 +793,11 @@ object LinkMedia {
     private fun redditEmbed(page: String, id: String, depth: Int): Pair<Media?, String> {
         val r = get(page, "text/html,application/xhtml+xml,*/*;q=0.8", PAGE_MAX, PREVIEW_UA)
         if (r == null || r.first !in 200..299) {
-            LogStore.w(TAG, "reddit: embed, " + (if (r == null) "no reply" else "HTTP ${r.first}"))
+            LogStore.w(TAG, "reddit: embed, " + (if (r == null) "no reply" else "HTTP ${Pii.num(r.first)}"))
             return null to ""
         }
         val (title, from) = pageTitle(r.second)
-        if (title.isNotEmpty()) LogStore.i(TAG, "reddit: title from the embed's $from (${title.length} chars)")
+        if (title.isNotEmpty()) LogStore.i(TAG, "reddit: title from the embed's ${Pii.err(from)} (${title.length} chars)")
         // Attributes hold JSON with &quot; and escaped slashes: read it all plainly.
         val html = r.second.replace("&quot;", "\"").replace("&amp;", "&").replace("&#x2F;", "/")
             .replace("\\/", "/").replace("\\u002F", "/").replace("\\u002f", "/")
@@ -810,7 +810,7 @@ object LinkMedia {
         val pic = pics.firstOrNull { g -> g.any { !it.contains("external-preview.") } } ?: pics.firstOrNull()
         LogStore.i(TAG, "reddit: embed ${html.length / 1024} KB, type $type, ${pics.size} picture" +
             (if (pics.size == 1) "" else "s") + (if (vid != null) ", video" else "") +
-            (if (href.isNotEmpty()) ", content ${host(href)}" else ""))
+            (if (href.isNotEmpty()) ", content ${Pii.url(host(href))}" else ""))
         // A video: its mp4, with its frame (the player's poster, else the page's picture).
         if (vid != null) {
             val poster = POSTER.findAll(html).map { it.groupValues[1] }
@@ -834,7 +834,7 @@ object LinkMedia {
         // A link's preview picture.
         if (pic != null) return picMedia(pic) to title
         LogStore.i(TAG, "reddit: embed has no media (" +
-            ELEMENT.findAll(html).map { it.groupValues[1] }.distinct().take(16).joinToString(" ") + ")")
+            Pii.err(ELEMENT.findAll(html).map { it.groupValues[1] }.distinct().take(16).joinToString(" ")) + ")")
         return null to title
     }
 
@@ -905,7 +905,7 @@ object LinkMedia {
                 .sortedBy { it.first }
             val pick = sizes.firstOrNull { it.first >= 300 } ?: sizes.lastOrNull()
             if (pick != null) {
-                LogStore.i(TAG, "reddit: video at ${pick.first} (of ${sizes.size} sizes)")
+                LogStore.i(TAG, "reddit: video at ${Pii.num(pick.first)} (of ${sizes.size} sizes)")
                 return if (pick.second.startsWith("http")) pick.second else "https://v.redd.it/$vid/${pick.second}"
             }
             // No file names: the heights it lists, under both namings.
@@ -914,10 +914,10 @@ object LinkMedia {
             val h = heights.firstOrNull { it >= 300 } ?: heights.lastOrNull()
             if (h != null) { tries.add("CMAF_$h.mp4"); tries.add("DASH_$h.mp4") }
             LogStore.w(TAG, "reddit: video playlist without sizes (" +
-                (if (names.isEmpty()) "no files" else names.take(4).joinToString(" ")) +
+                (if (names.isEmpty()) "no files" else Pii.err(names.take(4).joinToString(" "))) +
                 (if (h != null) ", height $h" else "") + ")")
         } else {
-            LogStore.w(TAG, "reddit: video playlist, " + (if (r == null) "no reply" else "HTTP ${r.first}"))
+            LogStore.w(TAG, "reddit: video playlist, " + (if (r == null) "no reply" else "HTTP ${Pii.num(r.first)}"))
         }
         tries.addAll(listOf("CMAF_360.mp4", "CMAF_480.mp4", "DASH_360.mp4", "DASH_480.mp4",
                             "CMAF_270.mp4", "DASH_270.mp4", "CMAF_720.mp4", "DASH_720.mp4",
@@ -1014,7 +1014,7 @@ object LinkMedia {
         val watch = "https://www.youtube.com/watch?v=$id"
         val r = get("https://www.youtube.com/oembed?format=json&url=" + java.net.URLEncoder.encode(watch, "UTF-8"),
             "application/json", JSON_MAX, UA) ?: return null
-        if (r.first == 429 || r.first >= 500) { LogStore.w(TAG, "youtube: oembed HTTP ${r.first}"); return null }
+        if (r.first == 429 || r.first >= 500) { LogStore.w(TAG, "youtube: oembed HTTP ${Pii.num(r.first)}"); return null }
         val wide = "https://i.ytimg.com/vi/$id/mqdefault.jpg"
         if (r.first in 200..299) {
             val j = try { JSONObject(r.second) } catch (e: Throwable) { null }
@@ -1029,7 +1029,7 @@ object LinkMedia {
                 return Media(Kind.IMAGE, thumb, "", label)
             }
         }
-        LogStore.w(TAG, "youtube: oembed HTTP ${r.first}, thumbnail only")
+        LogStore.w(TAG, "youtube: oembed HTTP ${Pii.num(r.first)}, thumbnail only")
         return if (exists(wide, UA, "image/")) Media(Kind.IMAGE, wide) else NONE
     }
 
@@ -1106,7 +1106,7 @@ object LinkMedia {
             LogStore.w(TAG, "instagram: embed, HTTP 429: not asked for ${IG_REST_MS / 60_000} min")
             return IgTry()
         }
-        if (r.first !in 200..299) { LogStore.w(TAG, "instagram: embed, HTTP ${r.first}"); return IgTry() }
+        if (r.first !in 200..299) { LogStore.w(TAG, "instagram: embed, HTTP ${Pii.num(r.first)}"); return IgTry() }
         val html = r.second
         val kb = html.length / 1024
         val sm = contextJson(html)?.let { inner ->
@@ -1114,7 +1114,7 @@ object LinkMedia {
         }
         if (sm != null) {
             val t = igGraph(sm)
-            LogStore.i(TAG, "instagram: embed $kb KB, rich: ${said(t)}")
+            LogStore.i(TAG, "instagram: embed $kb KB, rich: ${Pii.err(said(t))}")
             return t
         }
         if (html.contains("EmbedBrokenMedia")) {
@@ -1123,7 +1123,7 @@ object LinkMedia {
         }
         val type = IG_MEDIA_TYPE.find(html)?.groupValues?.get(1) ?: ""
         val pic = igEmbedPicture(html)
-        LogStore.i(TAG, "instagram: embed $kb KB, plain: ${type.ifEmpty { "no media type" }}" +
+        LogStore.i(TAG, "instagram: embed $kb KB, plain: ${Pii.err(type.ifEmpty { "no media type" })}" +
             (if (pic != null) ", a picture" else ", no picture"))
         if (pic == null) return IgTry()
         val user = IG_USER_TEXT.find(html)?.groupValues?.get(1)?.trim() ?: ""
@@ -1256,7 +1256,7 @@ object LinkMedia {
             LogStore.w(TAG, "instagram: query, HTTP 429: not asked for ${IG_REST_MS / 60_000} min")
             return IgTry()
         }
-        if (r.first !in 200..299) { LogStore.w(TAG, "instagram: query, HTTP ${r.first}"); return IgTry() }
+        if (r.first !in 200..299) { LogStore.w(TAG, "instagram: query, HTTP ${Pii.num(r.first)}"); return IgTry() }
         val body = r.second.trim().removePrefix("for (;;);")
         if (body.startsWith("<") || body.contains("\"require_login\"")) {
             igQueryRestUntil = System.currentTimeMillis() + IG_REST_MS
@@ -1275,7 +1275,7 @@ object LinkMedia {
                 return IgTry()
             }
             // 1675030 comes for a private account's post as for a missing one.
-            LogStore.w(TAG, "instagram: query refused (error $c)")
+            LogStore.w(TAG, "instagram: query refused (error ${Pii.num(c)})")
             return IgTry(denied = true)
         }
         if (j.str("status") == "fail") { LogStore.w(TAG, "instagram: query refused"); return IgTry(denied = true) }
@@ -1294,11 +1294,11 @@ object LinkMedia {
             else -> {
                 val keys = ArrayList<String>()
                 data.keys().forEach { keys.add(it) }
-                LogStore.w(TAG, "instagram: query answer of a new shape (${keys.take(6).joinToString(" ")})")
+                LogStore.w(TAG, "instagram: query answer of a new shape (${Pii.err(keys.take(6).joinToString(" "))})")
                 return IgTry()
             }
         }
-        LogStore.i(TAG, "instagram: query: ${said(t)}")
+        LogStore.i(TAG, "instagram: query: ${Pii.err(said(t))}")
         return t
     }
 
@@ -1307,7 +1307,7 @@ object LinkMedia {
         val r = get("$IG/api/v1/oembed/?url=" + enc("$IG/p/$code/"), "*/*", JSON_MAX, IG_APP_UA,
             mapOf("X-IG-App-ID" to IG_APP_ID))
         if (r == null || r.first !in 200..299) {
-            LogStore.w(TAG, "instagram: oembed, " + (if (r == null) "no reply" else "HTTP ${r.first}"))
+            LogStore.w(TAG, "instagram: oembed, " + (if (r == null) "no reply" else "HTTP ${Pii.num(r.first)}"))
             return null
         }
         val j = try { JSONObject(r.second) } catch (e: Throwable) { null }
@@ -1374,7 +1374,7 @@ object LinkMedia {
         val j = try { JSONObject(raw) } catch (e: Throwable) { null }
         if (j == null) { LogStore.w(TAG, "facebook: the bridge's answer wasn't readable"); return null }
         val err = j.str("error")
-        if (err.isNotEmpty()) { LogStore.w(TAG, "facebook: page not read (${err.substringBefore(':')})"); return null }
+        if (err.isNotEmpty()) { LogStore.w(TAG, "facebook: page not read (${Pii.err(err.substringBefore(':'))})"); return null }
         val status = j.optInt("status", 0)
         val fin = try { URL(j.str("url")) } catch (e: Throwable) { u }
         val finPath = fin.path ?: ""
@@ -1382,8 +1382,8 @@ object LinkMedia {
             LogStore.w(TAG, "facebook: the session was sent to a login or checkpoint page; not read")
             return null
         }
-        if (status == 404 || status == 410) { LogStore.i(TAG, "facebook: HTTP $status, nothing to show"); return NONE }
-        if (status !in 200..299) { LogStore.w(TAG, "facebook: HTTP $status"); return null }
+        if (status == 404 || status == 410) { LogStore.i(TAG, "facebook: HTTP ${Pii.num(status)}, nothing to show"); return NONE }
+        if (status !in 200..299) { LogStore.w(TAG, "facebook: HTTP ${Pii.num(status)}"); return null }
         return fbPage(j.str("body"), fin)
     }
 
@@ -1415,15 +1415,15 @@ object LinkMedia {
         val author = fbNearest(fbNames(html), anchors) ?: ""
         val words = fbNearest(fbMessages(html), anchors) ?: ""
         val text = postText(if (author.isNotEmpty() && words.isNotEmpty()) "$author: $words" else words)
-        LogStore.i(TAG, "facebook: page ${html.length / 1024} KB, ${fbShape(path)}, id ${if (id.isEmpty()) "none" else if (anchors.isEmpty()) "not on the page" else "found"}: " +
+        LogStore.i(TAG, "facebook: page ${html.length / 1024} KB, ${Pii.err(fbShape(path))}, id ${if (id.isEmpty()) "none" else if (anchors.isEmpty()) "not on the page" else "found"}: " +
             (if (progressive != null) "a video (${if (sd != null) "sd" else "hd"})"
              else if (pieces != null) "a video in pieces (${fbDashSaid})"
-             else if (dash) "video in pieces, no track found (${fbDashSaid.ifEmpty { "${fbManifests} manifests" }})" else "no video") +
+             else if (dash) "video in pieces, no track found (${Pii.err(fbDashSaid.ifEmpty { "${fbManifests} manifests" })})" else "no video") +
             (if (poster != null) ", a poster" else "") + (if (photo != null) ", a photo" else "") +
             (if (words.isNotEmpty()) ", text" else "") + (if (author.isNotEmpty()) ", author" else "") +
-            " [keys: sd ${fbCount(html, "browser_native_sd_url")}, hd ${fbCount(html, "browser_native_hd_url")}, " +
-            "playable ${fbCount(html, "playable_url")}, thumb ${fbCount(html, "preferred_thumbnail")}, " +
-            "image ${fbCount(html, "\"image\":{")}, message ${fbCount(html, "\"message\":{")}]")
+            " [keys: sd ${Pii.num(fbCount(html, "browser_native_sd_url"))}, hd ${Pii.num(fbCount(html, "browser_native_hd_url"))}, " +
+            "playable ${Pii.num(fbCount(html, "playable_url"))}, thumb ${Pii.num(fbCount(html, "preferred_thumbnail"))}, " +
+            "image ${Pii.num(fbCount(html, "\"image\":{"))}, message ${Pii.num(fbCount(html, "\"message\":{"))}]")
         // A reel, video or photo whose own id isn't on the page: what's there is some
         // other post's (a feed's, a suggestion's), not this one.
         if (anchors.isEmpty() && id.all { it.isDigit() } && id.isNotEmpty() && !FB_POSTS.containsMatchIn(path)) return null
@@ -1695,7 +1695,7 @@ object LinkMedia {
             renewedAt[link] = now
             val m = try { resolve(link, 0) } catch (e: Throwable) { null }
             if (m == null || m.kind == Kind.NONE) {
-                LogStore.w(TAG, "${site(link)}: a lapsed file address couldn't be renewed")
+                LogStore.w(TAG, "${Pii.url(site(link))}: a lapsed file address couldn't be renewed")
                 return v
             }
             keep(null, link, m)
@@ -1703,7 +1703,7 @@ object LinkMedia {
             val part = samePart(v, m)
             if (part.isNotEmpty() && part != v) renamed[v] = part
             val w = newest(v)
-            LogStore.i(TAG, "${site(link)}: a lapsed file address renewed" + (if (w == v) " (unchanged)" else ""))
+            LogStore.i(TAG, "${Pii.url(site(link))}: a lapsed file address renewed" + (if (w == v) " (unchanged)" else ""))
             return w
         }
     }
@@ -1775,7 +1775,7 @@ object LinkMedia {
             if (code !in 200..299) return code to ""
             code to body(c, max)
         } catch (e: Throwable) {
-            LogStore.w(TAG, "${host(url)}: ${e.javaClass.simpleName}")
+            LogStore.w(TAG, "${Pii.url(host(url))}: ${e.javaClass.simpleName}")
             null
         } finally {
             c?.disconnect()
@@ -1797,7 +1797,7 @@ object LinkMedia {
             if (code !in 200..299) return code to ""
             code to body(c, JSON_MAX)
         } catch (e: Throwable) {
-            LogStore.w(TAG, "${host(url)}: ${e.javaClass.simpleName}")
+            LogStore.w(TAG, "${Pii.url(host(url))}: ${e.javaClass.simpleName}")
             null
         } finally {
             c?.disconnect()
@@ -1807,7 +1807,7 @@ object LinkMedia {
     private fun getJson(url: String, ua: String): Any? {
         val r = get(url, "application/json", JSON_MAX, ua) ?: return null
         if (r.first !in 200..299) {
-            if (r.first != 404) LogStore.w(TAG, "${host(url)}: HTTP ${r.first}")
+            if (r.first != 404) LogStore.w(TAG, "${Pii.url(host(url))}: HTTP ${Pii.num(r.first)}")
             return if (r.first == 404) JSONObject().put("code", 404) else null
         }
         return try { org.json.JSONTokener(r.second).nextValue() } catch (e: Throwable) { null }
@@ -1914,7 +1914,7 @@ object LinkMedia {
                     }
                 }
             } catch (e: Throwable) {
-                LogStore.w(TAG, "cache unreadable: ${e.message}")
+                LogStore.w(TAG, "cache unreadable: ${Pii.err(e.message)}")
             }
             loaded = true
         }
@@ -1937,7 +1937,7 @@ object LinkMedia {
                     lines = keep.size
                 }
             } catch (e: Throwable) {
-                LogStore.w(TAG, "cache unwritable: ${e.message}")
+                LogStore.w(TAG, "cache unwritable: ${Pii.err(e.message)}")
             }
         }
     }

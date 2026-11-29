@@ -1,27 +1,39 @@
 package com.dano.mirrormsg.feedback
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
+import androidx.core.content.ContextCompat
+import com.mirrorapps.kit.LogsMode
 import com.mirrorapps.kit.MirrorAppsKit
+import com.mirrorapps.kit.sessions.SessionChunks
 import com.mirrorapps.kit.sessions.SessionRecorder
 import com.mirrorapps.kit.sessions.SessionSpec
 import com.mirrorapps.kit.sessions.SharingWording
 import org.json.JSONObject
 
 /**
- * "Diagnostic logs": the user's switch for sending MirrorMsg's diagnostic
- * logs to the reviewer, session app `mirrormsg` in the backend's
- * trip-review/SPEC.md. The row and its consent and delete dialogs are
- * mirrorapps-kit's "Share my ..." row (the one Dash uses for its trips); the
- * words are here. Off by default; the owner's code always records, so for
- * it the row is on and can't be switched. Shown on the Feedback screen,
- * only while a code is set.
+ * "Diagnostic logs": MirrorMsg's diagnostic logs for the reviewer, session
+ * app `mirrormsg` in the backend's trip-review/SPEC.md. The row and its
+ * consent and delete dialogs are mirrorapps-kit's "Share my ..." row (the one
+ * Dash uses for its trips); the words are here. Off by default; the owner's
+ * code always records, so for it the row is on and can't be switched. Shown
+ * on the Feedback screen, only while a code is set.
  *
- * The recorder starts with the kit ([MsgFeedback.init]). Nothing adds
- * events or log lines to it yet, so every window is empty and none is
- * uploaded: the switch only tells the backend the user's answer.
+ * What's recorded comes from the app (its `Diag` events and its log, through
+ * [add] and [log]) and from the power receiver here. The "Logs in bug
+ * reports" setting applies: None records nothing and sends nothing
+ * ([ChunkGate] refuses every chunk); Full and Redacted are what
+ * [MsgLogFilter] does to every line and every event text right before upload.
+ *
+ * The recorder starts with the kit ([MsgFeedback.init]), when the app's
+ * process starts.
  */
-internal object MsgDiagnostics {
+object MsgDiagnostics {
 
     /** The session app and chunk source. Wire values: never rename them. */
     private const val SESSION_APP = "mirrormsg"
@@ -32,7 +44,7 @@ internal object MsgDiagnostics {
      */
     const val CONSENT_VERSION = 1
 
-    val recorder = SessionRecorder(
+    internal val recorder = SessionRecorder(
         SessionSpec(
             app = SESSION_APP,
             source = SESSION_APP,
@@ -45,9 +57,94 @@ internal object MsgDiagnostics {
         ),
     )
 
+    @Volatile
+    private var app: Context? = null
+
+    /**
+     * True while recording: the backend says to record for this code, and
+     * "Logs in bug reports" isn't None.
+     */
+    val recording: Boolean
+        get() {
+            if (!recorder.isRecording) return false
+            val c = app ?: return false
+            return MsgFeedback.logsMode(c) != LogsMode.NONE
+        }
+
+    /** One event (`SessionChunks.event`); texts already shaped. [notif] puts it under the notification cap. */
+    fun add(event: JSONObject, notif: Boolean, worthy: Boolean) {
+        if (recording) recorder.add(event, isNotif = notif, worthy = worthy)
+    }
+
+    /** One log line, as the app wrote it (tags in: the upload check shapes them). Must not log. */
+    fun log(t: Long, line: String) {
+        if (recording) recorder.onLog(t, line)
+    }
+
     /** After MirrorAppsKit.init. Safe to call more than once. */
-    fun start(context: Context) {
-        recorder.start(context)
+    internal fun start(context: Context) {
+        val c = context.applicationContext
+        if (app != null) return
+        app = c
+        recorder.start(c)
+        startPower(c)
+    }
+
+    // ---- Power: Doze, battery saver, battery level ------------------------------
+
+    private var powerReceiver: BroadcastReceiver? = null
+
+    private fun startPower(c: Context) {
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent) {
+                power(ctx, intent.action?.substringAfterLast('.')?.lowercase())
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+            addAction(Intent.ACTION_BATTERY_LOW)
+            addAction(Intent.ACTION_BATTERY_OKAY)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        try {
+            ContextCompat.registerReceiver(c, r, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            powerReceiver = r
+        } catch (t: Throwable) {
+            MirrorAppsKit.config.logSource.w("Feedback", "Diagnostic logs: no power events", t)
+        }
+    }
+
+    /** A `power` event: what changed ([why]) and the state now. */
+    private fun power(c: Context, why: String?) {
+        if (!recording) return
+        try {
+            val pm = c.getSystemService(Context.POWER_SERVICE) as PowerManager
+            val bm = c.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            add(
+                SessionChunks.event(
+                    System.currentTimeMillis(),
+                    "power",
+                    linkedMapOf(
+                        "why" to why,
+                        "doze" to pm.isDeviceIdleMode,
+                        "battery_saver" to pm.isPowerSaveMode,
+                        "battery_pct" to bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
+                        "charging" to bm.isCharging,
+                        "unrestricted" to pm.isIgnoringBatteryOptimizations(c.packageName),
+                    ),
+                ),
+                notif = false,
+                worthy = false,
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** The power state now, as a `power` event (the reviewer's starting point). */
+    fun powerNow() {
+        app?.let { power(it, "snapshot") }
     }
 
     private fun clientInfo(): JSONObject {
@@ -59,6 +156,7 @@ internal object MsgDiagnostics {
             .put("platform", "android")
             .put("sdk", Build.VERSION.SDK_INT)
             .put("model", "${Build.MANUFACTURER} ${Build.MODEL}")
+            .put("logs", app?.let { MsgFeedback.logsMode(it).wire } ?: JSONObject.NULL)
     }
 
     /** The words of the "Diagnostic logs" row and its dialogs. */
@@ -73,13 +171,15 @@ internal object MsgDiagnostics {
         // on the backend together.
         consentParagraphs = listOf(
             "When this is on, MirrorMsg sends the developer a record of how it's working " +
-                "while you use it: which apps' notifications it saw and how they were laid " +
+                "while you use it: which networks messages came from and how they were laid " +
                 "out, whether each one reached your watch and how long that took, replies " +
                 "sent from the watch, the watch's connection, battery saver, and the app's " +
                 "own log.",
             "Your messages never leave your phone. Before anything is sent, message text " +
                 "is replaced by its shape (letters become x, digits become 9) and names by " +
                 "their length. Phone numbers, email addresses and access codes are removed.",
+            "\"Logs in bug reports\" on this screen applies too: Redacted also hides ids, " +
+                "links and error details, and None sends nothing at all.",
             "The developer and an AI reviewer will see it. It's used only to find and fix " +
                 "problems so MirrorMsg works better with your apps and your watch. Never " +
                 "sold, never shared, never used for ads.",

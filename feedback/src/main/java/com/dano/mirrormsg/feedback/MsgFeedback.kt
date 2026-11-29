@@ -19,6 +19,7 @@ import com.mirrorapps.kit.LogsMode
 import com.mirrorapps.kit.MirrorAppsKit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import okhttp3.OkHttpClient
 
 /**
  * MirrorMsg's side of mirrorapps-kit's Feedback tab: the hub app id, the
@@ -28,9 +29,11 @@ import kotlinx.coroutines.flow.StateFlow
  * stored) comes in through [Host].
  *
  * A bug report never holds message text, contact or chat names, numbers or
- * account names: the app's log is scrubbed as it's written, logcat is left
- * out ([FeedbackOptions.logcat] = false, because the bridges log there
- * unscrubbed), and the bundle sections are counts and states only.
+ * account names: the app's log is scrubbed as it's written and goes through
+ * [MsgLogFilter] before it's attached ([reportLog]), logcat is left out
+ * ([FeedbackOptions.logcat] = false, because the bridges log there
+ * unscrubbed), and the bundle sections are counts and states only. The
+ * diagnostic logs ([MsgDiagnostics]) pass the same filter on upload.
  */
 object MsgFeedback {
 
@@ -46,6 +49,8 @@ object MsgFeedback {
         val loadCode: () -> String?,
         /** Stores the owner code (null clears it). */
         val saveCode: (String?) -> Unit,
+        /** Code words the log filter keeps besides the log's own (the networks' ids). */
+        val extraWords: () -> Collection<String> = { emptyList() },
     )
 
     private const val PREFS = "mirrormsg_feedback"
@@ -55,6 +60,12 @@ object MsgFeedback {
 
     @Volatile
     private var host: Host? = null
+
+    @Volatile
+    private var mode: LogsMode? = null
+
+    @Volatile
+    private var appContext: Context? = null
 
     val isInitialized: Boolean get() = host != null
 
@@ -66,7 +77,22 @@ object MsgFeedback {
     fun init(context: Context, host: Host) {
         if (this.host != null) return
         val app = context.applicationContext
+        appContext = app
         code.value = runCatching { host.loadCode() }.getOrNull()?.takeIf { it.isNotBlank() }
+        LogWords.extra = host.extraWords
+        // Every diagnostic-logs chunk passes ChunkGate on its way out: checked in
+        // the "Logs in bug reports" mode, or not sent at all when that's None.
+        val http = OkHttpClient.Builder()
+            .addInterceptor(
+                ChunkGate(
+                    mode = { logsMode(app) },
+                    words = { LogWords.get(app) },
+                    onRefused = { why ->
+                        if (why != "logs_none") host.log.w("Feedback", "Diagnostic logs: a chunk failed its check, not sent")
+                    },
+                ),
+            )
+            .build()
         MirrorAppsKit.init(
             app,
             KitConfig(
@@ -76,13 +102,16 @@ object MsgFeedback {
                 logSource = host.log,
                 theme = MsgTheme,
                 bundleContributors = listOf(host.bundle),
+                httpClient = http,
                 feedback = FeedbackOptions(
                     logsMode = { logsMode(app) },
                     setLogsMode = { setLogsMode(app, it) },
                     installIdPrefs = PREFS,
                     logName = "log",
-                    fullLogsText = "Full logs can include the names of networks and chats. " +
-                        "They're only sent with a report you start, never on their own. " +
+                    fullLogsText = "Full logs include the app's own log and its error details. " +
+                        "Message text, names, numbers and email addresses never leave your phone, " +
+                        "whatever you choose: they're replaced by their shape and length first. " +
+                        "Logs go with a report you start, and with diagnostic logs if they're on. " +
                         "You can change this at the top of this screen.",
                     app = APP,
                     logcat = false,
@@ -90,12 +119,27 @@ object MsgFeedback {
             ),
         )
         this.host = host
-        // The "Diagnostic logs" switch on the Feedback screen reads its state.
+        // The "Diagnostic logs" recorder, and the switch on the Feedback screen.
         try {
             MsgDiagnostics.start(app)
+            host.log.i("Feedback", "Diagnostic logs: logs setting ${logsMode(app).wire}")
         } catch (t: Throwable) {
             host.log.w("Feedback", "Diagnostic logs: couldn't start", t)
         }
+    }
+
+    /**
+     * The app's log as a bug report attaches it: every line through
+     * [MsgLogFilter] in the "Logs in bug reports" mode (empty for None, which
+     * attaches no log anyway).
+     */
+    fun reportLog(raw: String): String {
+        val app = appContext ?: return ""
+        val m = logsMode(app)
+        if (m == LogsMode.NONE) return ""
+        val words = LogWords.get(app)
+        val full = m == LogsMode.FULL
+        return raw.lineSequence().joinToString("\n") { MsgLogFilter.line(it, full, words) }
     }
 
     private const val EXTRA_TABS = "com.dano.mirrormsg.feedback.TABS"
@@ -136,14 +180,28 @@ object MsgFeedback {
         code.value = v
     }
 
+    /** "Logs in bug reports"; it applies to the diagnostic logs too. */
     fun logsMode(context: Context): LogsMode {
+        mode?.let { return it }
         val wire = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LOGS, null)
-        return LogsMode.entries.firstOrNull { it.wire == wire } ?: LogsMode.REDACTED
+        return (LogsMode.entries.firstOrNull { it.wire == wire } ?: LogsMode.REDACTED).also { mode = it }
     }
 
     fun setLogsMode(context: Context, mode: LogsMode) {
+        val was = logsMode(context)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_LOGS, mode.wire).apply()
+        this.mode = mode
+        if (mode != was) {
+            host?.log?.i(
+                "Feedback",
+                "Logs setting ${mode.wire}" + when {
+                    mode == LogsMode.NONE -> ": diagnostic logs record and send nothing"
+                    was == LogsMode.NONE -> ": diagnostic logs record again"
+                    else -> ""
+                },
+            )
+        }
     }
 }
 

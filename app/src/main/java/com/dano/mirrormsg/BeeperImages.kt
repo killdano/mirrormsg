@@ -88,7 +88,7 @@ object BeeperImages {
             val saved = save(ctx, key, cap)
             if (saved != null) {
                 LogStore.i(TAG, "Beeper-Img: cached ${cap.bitmap.width}x${cap.bitmap.height} " +
-                    "sender=${cap.sender.take(20)} ts=${cap.tsMs} key=$key")
+                    "sender=${Pii.name(cap.sender.take(20))} ts=${cap.tsMs} key=${Pii.name(key)}")
             }
             prune(ctx)
         } catch (e: Exception) {
@@ -127,7 +127,7 @@ object BeeperImages {
                 }
             }
         } catch (e: Exception) {
-            LogStore.w(TAG, "Beeper-Img: MessagingStyle image read failed: ${e.message}")
+            LogStore.w(TAG, "Beeper-Img: MessagingStyle image read failed: ${Pii.err(e.message)}")
         }
 
         // Fallback: BigPictureStyle / expanded large icon, keyed by the envelope.
@@ -159,11 +159,11 @@ object BeeperImages {
                     mimes.append("[mime=$mime uri=$hasUri]")
                 }
             }
-            LogStore.i(TAG, "Beeper-Img: NO-IMG title=${title.take(20)} " +
-                "template=${template.substringAfterLast('.')} " +
+            LogStore.i(TAG, "Beeper-Img: NO-IMG title=${Pii.name(title.take(20))} " +
+                "template=${Pii.err(template.substringAfterLast('.'))} " +
                 "msgCount=${msgs?.size ?: 0} msgData=$mimes")
         } catch (e: Exception) {
-            LogStore.w(TAG, "Beeper-Img: NO-IMG diag failed: ${e.message}")
+            LogStore.w(TAG, "Beeper-Img: NO-IMG diag failed: ${Pii.err(e.message)}")
         }
     }
 
@@ -276,7 +276,7 @@ object BeeperImages {
                     .put("width", bestW.toString())
                     .put("height", bestH.toString()))
         } catch (e: Exception) {
-            LogStore.w(TAG, "Beeper-Img: mediaContentFor failed: ${e.message}")
+            LogStore.w(TAG, "Beeper-Img: mediaContentFor failed: ${Pii.err(e.message)}")
             null
         }
     }
@@ -313,7 +313,7 @@ object BeeperImages {
                 b64, maxW.toLong(), maxH.toLong(), maxBytes.toLong(), quality.toLong()
             )
         } catch (e: Exception) {
-            LogStore.e(TAG, "Beeper-Img: scaleForWatch failed for $key", e)
+            LogStore.e(TAG, "Beeper-Img: scaleForWatch failed for ${Pii.name(key)}", e)
             errStr("scale failed: ${e.message}")
         }
     }

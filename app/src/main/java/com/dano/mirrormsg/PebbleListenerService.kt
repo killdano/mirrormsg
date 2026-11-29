@@ -362,7 +362,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 System.currentTimeMillis() + BACKFILL_QUIET_MS
             // Tell the watch to hold its span watchdog for v — the fetch may exceed 2s.
             sendSpanAck(v)
-            LogStore.i(TAG, "Backfill: fetching $BACKFILL_BATCH older for $convoId (v=$v total=$total)")
+            LogStore.i(TAG, "Backfill: fetching $BACKFILL_BATCH older for $convoId (v=${Pii.num(v)} total=$total)")
             try {
                 val arr = fetchBelow(svc, convoId, curNow)   // blocking older-history fetch; cursor passed VERBATIM (opaque per-network anchor)
                 if (Rooms.isRoom(convoId) && Rooms.get(convoId) == null) return   // (a room left meanwhile)
@@ -400,9 +400,9 @@ class PebbleListenerService : BasePebbleListenerService() {
             val frame = HashMap<UInt, PebbleDictionaryItem>()
             frame[Schema.KEY_SPAN_ACK] = PebbleDictionaryItem.Int32(v)
             Mirror.sender(this).sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
-            LogStore.i(TAG, "Sent KEY_SPAN_ACK=$v (backfill in progress)")
+            LogStore.i(TAG, "Sent KEY_SPAN_ACK=${Pii.num(v)} (backfill in progress)")
         } catch (e: Exception) {
-            LogStore.w(TAG, "sendSpanAck failed: ${e.message}")
+            LogStore.w(TAG, "sendSpanAck failed: ${Pii.err(e.message)}")
         }
     }
 
@@ -451,7 +451,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 frame[Schema.KEY_REACT_MSG_ID] = PebbleDictionaryItem.Text(watchId)
                 frame[Schema.KEY_REACT_SET]    = PebbleDictionaryItem.Text(set)
                 sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
-                LogStore.i(TAG, "Reaction patch: msg ${id.takeLast(8)}${if (album != null) " (album)" else ""} set=\"$set\" convo $convoId")
+                LogStore.i(TAG, "Reaction patch: msg ${id.takeLast(8)}${if (album != null) " (album)" else ""} set=\"${Pii.msg(set)}\" convo $convoId")
             }
         } catch (e: Exception) {
             LogStore.e(TAG, "pushReactionPatches failed", e)
@@ -468,8 +468,11 @@ class PebbleListenerService : BasePebbleListenerService() {
             // streamMessages defaults spanStart=-1 to the newest window.
             streamMessages(convoId, json, openView, pnRow, reactionOnly)
             LogStore.i(TAG, "Live thread update pushed for convo $convoId (view=$openView${if (reactionOnly) " reactOnly" else ""})")
+            if (!reactionOnly) Diag.event("forward", "via" to "thread", "ms" to Diag.sinceArrival(convoId),
+                "bytes" to json.length, "ok" to true, worthy = true)
         } catch (e: Exception) {
             LogStore.e(TAG, "pushThreadUpdate failed", e)
+            Diag.event("forward", "via" to "thread", "ok" to false, "err" to e.javaClass.simpleName)
         }
     }
 
@@ -583,7 +586,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         // 144-equivalent behavior everywhere it's consumed).
         (data[Schema.KEY_REQ_DISPLAY_W] as? PebbleDictionaryItem.Int32)?.value?.let {
             if (it > 0 && it != Mirror.lastWatchW) LogStore.i(TAG,
-                "Watch display width $it (was ${Mirror.lastWatchW}); emoji substitution " +
+                "Watch display width ${Pii.num(it)} (was ${Pii.num(Mirror.lastWatchW)}); emoji substitution " +
                 (if (it > 144) "off for this watch" else "available"))
             if (it > 0) Mirror.noteWatchWidth(applicationContext, it)
         }
@@ -662,7 +665,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                     val text = DraftStore.take(this, convoId)
                     val target = targetByHash((data[Schema.KEY_REPLY_TO_INDEX] as? PebbleDictionaryItem.Int32)?.value ?: -1, reqHash)
                     if (text.isNotBlank()) {
-                        LogStore.i(TAG, "Draft send: ${text.length} chars (target=$target)")
+                        LogStore.i(TAG, "Draft send: ${text.length} chars (target=${Pii.num(target)})")
                         val route = routeFor(convoId)
                         scope.launch { sendDraft(convoId, route, text, target) }
                     } else {
@@ -684,7 +687,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         // Diagnostic string from the watch (image stride/recv etc.) -> logcat.
         val diag = (data[Schema.KEY_DIAG] as? PebbleDictionaryItem.Text)?.value
         if (diag != null) {
-            LogStore.i(TAG, "WATCH-DIAG: $diag")
+            LogStore.i(TAG, "WATCH-DIAG: ${Pii.err(diag)}")
             return ReceiveResult.Ack
         }
 
@@ -692,7 +695,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         // as a list level.
         val reqNewChat = (data[Schema.KEY_REQ_NEWCHAT] as? PebbleDictionaryItem.Int32)?.value
         if (reqNewChat != null) {
-            LogStore.i(TAG, "Watch: New chat on switcher entry $reqNewChat")
+            LogStore.i(TAG, "Watch: New chat on switcher entry ${Pii.num(reqNewChat)}")
             scope.launch { startPeople(reqNewChat) }
             return ReceiveResult.Ack
         }
@@ -710,7 +713,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 (entry.serviceId != Mirror.activeServiceId ||
                     entry.folderId != Mirror.activeTgFolder ||
                     entry.guildId != Mirror.activeDiscordGuild)) {
-                LogStore.i(TAG, "Watch switched account -> [${entry.label.trim()}] (idx $reqService svc=${entry.serviceId} folder=${entry.folderId} guild=${entry.guildId})")
+                LogStore.i(TAG, "Watch switched account -> [${Pii.name(entry.label.trim())}] (idx $reqService svc=${entry.serviceId} folder=${entry.folderId} guild=${entry.guildId})")
                 Mirror.activeServiceId = entry.serviceId
                 Mirror.activeTgFolder = entry.folderId
                 Mirror.activeDiscordGuild = entry.guildId
@@ -755,7 +758,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         // (a server/bucket); -1 pops one level. Re-streams the new context's page 0.
         val reqEnter = (data[Schema.KEY_REQ_ENTER] as? PebbleDictionaryItem.Int32)?.value
         if (reqEnter != null) {
-            LogStore.i(TAG, "Watch nav request: entry $reqEnter")
+            LogStore.i(TAG, "Watch nav request: entry ${Pii.num(reqEnter)}")
             scope.launch { navigateContext(reqEnter) }
             return ReceiveResult.Ack
         }
@@ -929,7 +932,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 // every request it sends; dropping one here would leave the watch
                 // stuck waiting forever. The imgMutex still prevents two streams
                 // from overlapping on the wire.
-                LogStore.i(TAG, "Watch requested image msg $reqImg${if (item >= 0) " item $item" else ""} (convo $convoId, full=$full, budget=$budget, max=$budgetMax, dispW=$dispW, q=$quality, prio=$priority)")
+                LogStore.i(TAG, "Watch requested image msg ${Pii.num(reqImg)}${if (item >= 0) " item $item" else ""} (convo $convoId, full=$full, budget=$budget, max=$budgetMax, dispW=${Pii.num(dispW)}, q=$quality, prio=$priority)")
                 // Step 110: the message the watch means, by its id; this row may hold
                 // another one here when the watch's rows are behind.
                 val at = rowByHash(convoId, reqImg, reqHash, "Picture")
@@ -957,7 +960,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             } else {
                 // No open chat to resolve it against: answer with an empty picture
                 // so the watch isn't left waiting on its watchdog.
-                LogStore.w(TAG, "Image msg $reqImg requested with no open chat")
+                LogStore.w(TAG, "Image msg ${Pii.num(reqImg)} requested with no open chat")
                 scope.launch { imgMutex.withLock { sendImgNone(null, reqImg, full, item) } }
             }
             return ReceiveResult.Ack
@@ -1009,7 +1012,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                             if (token == lastMarkedRead) return@launch  // idempotent skip
                             val res = svc.markRead(convoId, newestId)
                             lastMarkedRead = token
-                            LogStore.i(TAG, "Thread-read: markRead($convoId) -> $res")
+                            LogStore.i(TAG, "Thread-read: markRead($convoId) -> ${Pii.err(res)}")
                         } catch (e: Exception) {
                             LogStore.e(TAG, "KEY_MARK_THREAD_READ handling failed", e)
                         }
@@ -1086,7 +1089,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                     Mirror.TONE_VOL_NAMES[Mirror.toneVol] +
                     (if (play && tone > 0) ", sent to the watch to try" else ", sent to the watch"))
             } catch (e: Exception) {
-                LogStore.w(TAG, "Notification sound not sent: ${e.message}")
+                LogStore.w(TAG, "Notification sound not sent: ${Pii.err(e.message)}")
             }
         }
     }
@@ -1200,6 +1203,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         val prev = if (emojiOnly && svc.supportsReactionSend) ReactionStore.sentMine(mid) else null
         val remover = svc as? ReactionRemover
         val undo = prev != null && remover != null && emojiKey(prev) == emojiKey(text)
+        val t0 = System.currentTimeMillis()
         val result: String = when {
             undo -> remover!!.removeReaction(net, mid, targetFromMe, prev!!)
             emojiOnly && svc.supportsReactionSend ->
@@ -1208,10 +1212,15 @@ class PebbleListenerService : BasePebbleListenerService() {
                 svc.sendReplyTo(net, mid, targetFromMe, text)
             else -> return false // service hasn't opted in -> normal message
         }
+        // Diagnostic logs (test builds): a reply, reaction or removal from the watch.
+        Diag.event("reply", "svc" to svc.id,
+            "kind" to (if (undo) "unreact" else if (emojiOnly) "reaction" else "reply_to"),
+            "text" to Diag.Text(text), "ms" to System.currentTimeMillis() - t0,
+            "ok" to sendSucceeded(result), "err" to replyError(result), worthy = true)
         if (!sendSucceeded(result)) {
             // (A removal that failed is never sent on as a message: the reaction stays.)
-            if (undo) { LogStore.w(TAG, "Reaction removal failed: $result"); return true }
-            LogStore.w(TAG, "Targeted send failed ($instead): $result")
+            if (undo) { LogStore.w(TAG, "Reaction removal failed: ${Pii.err(result)}"); return true }
+            LogStore.w(TAG, "Targeted send failed ($instead): ${Pii.err(result)}")
             return false
         }
         LogStore.i(TAG, "Sent ${if (undo) "reaction removal" else if (emojiOnly) "reaction" else "reply-to"} to msg ${mid.takeLast(8)} in $convoId")
@@ -1334,7 +1343,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 val result = (svc as? FeedActions)?.sendFeedAction(net, mid, fromMe, action)
                     ?: run { LogStore.w(TAG, "Action ${actionName(action)}: the network takes none"); return }
                 if (!sendSucceeded(result)) {
-                    LogStore.w(TAG, "Action ${actionName(action)} on ..${mid.takeLast(8)} failed: $result")
+                    LogStore.w(TAG, "Action ${actionName(action)} on ..${mid.takeLast(8)} failed: ${Pii.err(result)}")
                     return
                 }
                 LogStore.i(TAG, "Action ${actionName(action)} sent to row $abs (..${mid.takeLast(8)})")
@@ -1351,7 +1360,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             val result = if (liked) remover!!.removeReaction(net, mid, fromMe, prev ?: LIKE_GLYPH)
                          else svc.sendReaction(net, mid, fromMe, LIKE_GLYPH)
             if (!sendSucceeded(result)) {
-                LogStore.w(TAG, "Action $what on ..${mid.takeLast(8)} failed: $result")
+                LogStore.w(TAG, "Action $what on ..${mid.takeLast(8)} failed: ${Pii.err(result)}")
                 return
             }
             LogStore.i(TAG, "Action $what sent to row $abs (..${mid.takeLast(8)})")
@@ -1380,6 +1389,14 @@ class PebbleListenerService : BasePebbleListenerService() {
             if (Rooms.applyLiked(copy, liked)) MessageStore.mergeOne(this, feed, copy)
             return
         }
+    }
+
+    // A send's error for the diagnostic logs: the bridge's "error" field, tagged
+    // (it's bridge text), or null when there's none.
+    private fun replyError(result: String): String? = try {
+        JSONObject(result).optString("error").takeIf { it.isNotEmpty() }?.let { Pii.err(it) }
+    } catch (_: Exception) {
+        if (result.isEmpty()) null else Pii.err(result.take(200))
     }
 
     // A bridge send response is JSON; success carries a non-empty messageId, an
@@ -1430,9 +1447,14 @@ class PebbleListenerService : BasePebbleListenerService() {
             val replyToken = JSONObject().apply {
                 put("p", route.participantID); put("t", route.simTwo); put("n", route.simNumber)
             }.toString()
+            val t0 = System.currentTimeMillis()
             val result = svc.sendMessage(convoId, text, replyToken)
-            LogStore.i(TAG, "Reply sent. Response: $result")
+            LogStore.i(TAG, "Reply sent. Response: ${Pii.err(result)}")
             val refused = try { JSONObject(result).has("error") } catch (_: Exception) { false }
+            // Diagnostic logs (test builds): a message sent from the watch.
+            Diag.event("reply", "svc" to svc.id, "kind" to "message", "text" to Diag.Text(text),
+                "ms" to System.currentTimeMillis() - t0, "ok" to !refused,
+                "err" to (if (refused) replyError(result) else null), worthy = true)
             if (refused) return false
 
             // Re-fetch after a short delay so the sent message lands in the store
@@ -1540,7 +1562,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         if ((mode == Schema.DSET_SEND || mode == Schema.DSET_ADD_SEND) && convoId != People.DRAFT_ID) {
             val full = DraftStore.take(this, convoId)
             if (full.isNotBlank()) {
-                LogStore.i(TAG, "Draft send: ${full.length} chars (target=$target)")
+                LogStore.i(TAG, "Draft send: ${full.length} chars (target=${Pii.num(target)})")
                 val route = routeFor(convoId)
                 scope.launch { sendDraft(convoId, route, full, target) }
             }
@@ -1675,7 +1697,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 if (Mirror.navKinds.getOrNull(entry) == 1 && token.isNotEmpty()) {
                     Mirror.navStack.add(token)
                 } else {
-                    LogStore.w(TAG, "REQ_ENTER on non-ENTER row $entry — ignoring")
+                    LogStore.w(TAG, "REQ_ENTER on non-ENTER row ${Pii.num(entry)} — ignoring")
                     return
                 }
             }
@@ -1684,7 +1706,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             // Drilled context is never cached as root (see refreshConversationList).
             // A drill result is a fresh-context span from the top (frame-0 abs 0).
             streamConvos(json)
-            LogStore.i(TAG, "Nav context -> [${Mirror.navStack.joinToString("/")}]")
+            LogStore.i(TAG, "Nav context -> [${Pii.err(Mirror.navStack.joinToString("/"))}]")
         } catch (e: Exception) {
             LogStore.e(TAG, "navigateContext failed", e)
         }
@@ -1790,7 +1812,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         val c = try { JSONObject(res) } catch (_: Exception) { null }
         val convoId = c?.optString("conversationID").orEmpty()
         if (c == null || convoId.isEmpty()) {
-            LogStore.w(TAG, "New chat: ${svc.id} gave no chat (${(c?.optString("error") ?: c?.optString("dcError")).orEmpty().take(120)})")
+            LogStore.w(TAG, "New chat: ${svc.id} gave no chat (${Pii.err((c?.optString("error") ?: c?.optString("dcError")).orEmpty().take(120))})")
             WatchNotice.post(this, "Chat not started", "${svc.displayName} couldn't start that chat.")
             return
         }
@@ -1817,7 +1839,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             if (added > 0 && Mirror.currentOpenConvoId == convoId)
                 streamMessages(convoId, MessageStore.loadAsThreadJson(this, convoId), pnRow = pnRow)
         } catch (e: Exception) {
-            LogStore.w(TAG, "New chat: the chat's messages didn't come (${e.message?.take(120)})")
+            LogStore.w(TAG, "New chat: the chat's messages didn't come (${Pii.err(e.message?.take(120))})")
         }
     }
 
@@ -1989,7 +2011,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             Mirror.currentOpenConvoId = room.id
             pruneRoomParses()
             Mirror.backfillCursor[room.id] = ""          // its replies' first page
-            LogStore.i(TAG, "Room ${Rooms.depth()} opened at row $abs: post ..${row.postId.takeLast(8)}, ${row.drill} replies")
+            LogStore.i(TAG, "Room ${Rooms.depth()} opened at row $abs: post ..${row.postId.takeLast(8)}, ${Pii.num(row.drill)} replies")
             streamMessages(room.id, "{}")
             room.id
         }
@@ -2007,7 +2029,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             val rows = buildTrimmedCached(r.below)
             val at = rows.indexOfFirst { it.postId == r.postId && it.drill >= 0 }.takeIf { it >= 0 }
                 ?: r.anchor.coerceIn(0, maxOf(0, rows.size - 1))
-            LogStore.i(TAG, "Back out of a room to depth ${Rooms.depth()}: lands on row $at")
+            LogStore.i(TAG, "Back out of a room to depth ${Rooms.depth()}: lands on row ${Pii.num(at)}")
             streamMessages(r.below, if (Rooms.isRoom(r.below)) "{}" else MessageStore.loadAsThreadJson(this, r.below),
                 landAbs = at, roomNav = true)
             pruneRoomParses()
@@ -2449,7 +2471,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                                 LogStore.i(TAG, "VIDPARSE fmt=$fmt mime=$mime poster=" +
                                     (if (posterB64.isNotEmpty()) "inline(${posterB64.length})"
                                      else if (posterID.isNotEmpty()) "id(${posterID.length})" else "none") +
-                                    " keys=$keys")
+                                    " keys=${Pii.err(keys)}")
                             }
                             continue
                         }
@@ -2603,7 +2625,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             }
             val isImageMsg = mediaID.isNotEmpty() || mediaDataB64.isNotEmpty() || sawMediaPart
             if (isImageMsg) {
-                LogStore.i(TAG, "IMGPARSE v3: mediaID=${if (mediaID.isEmpty()) "<none>" else "present(${mediaID.length})"} inline=${mediaDataB64.length} isMe=$isMe fmt=${mediaFmt.ifEmpty { "-" }} mime=${mediaMime.ifEmpty { "-" }} anim=$animated")
+                LogStore.i(TAG, "IMGPARSE v3: mediaID=${if (mediaID.isEmpty()) "<none>" else "present(${mediaID.length})"} inline=${mediaDataB64.length} isMe=$isMe fmt=${Pii.err(mediaFmt.ifEmpty { "-" })} mime=${Pii.err(mediaMime.ifEmpty { "-" })} anim=$animated")
             }
             // A video-only message (no still image, no text) shows a placeholder
             // so it doesn't fall through to "[Image]" and trigger a doomed decode. So does
@@ -2968,7 +2990,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             return
         }
         val madeH = try { JSONObject(json).optInt("h", h) } catch (_: Exception) { h }
-        LogStore.i(TAG, "Album msg $msgIdx: collage of ${mm.album.size} (${w}x$madeH${if (full) ", whole" else ""})")
+        LogStore.i(TAG, "Album msg $msgIdx: collage of ${mm.album.size} (${w}x${Pii.num(madeH)}${if (full) ", whole" else ""})")
         streamImage(convoId, msgIdx, ALBUM_PREFIX + mm.messageId, "", "", mm.incoming, mm.sender, full,
             budget, budgetMax, 1, dispW, false, rowWatchId(mm), item = item, stillJson = json)
     }
@@ -3009,7 +3031,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                     if (pic != null) synchronized(albumTiles) { albumTiles[key] = pic; tiles[k] = pic }
                     else LogStore.w(TAG, "Album msg $msgIdx: no picture for item ${k + 1}")
                 } catch (e: Throwable) {
-                    LogStore.w(TAG, "Album msg $msgIdx: item ${k + 1}'s picture failed: ${e.message}")
+                    LogStore.w(TAG, "Album msg $msgIdx: item ${k + 1}'s picture failed: ${Pii.err(e.message)}")
                 }
             }.apply { isDaemon = true; start() })
         }
@@ -3123,7 +3145,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             val detail = try {
                 Mirror.activeService()?.detailText(Rooms.netConvo(convoId), row.messageId.ifEmpty { row.postId }, full) ?: full
             } catch (t: Throwable) {
-                LogStore.w(TAG, "detailText failed for msg $msgIndex: ${t.message}")
+                LogStore.w(TAG, "detailText failed for msg $msgIndex: ${Pii.err(t.message)}")
                 full
             }
             // The watch caps its full-text buffer; keep it bounded to a sane size.
@@ -3199,7 +3221,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             LogStore.e(TAG, "streamImageByIndex failed", e)
             try { imgMutex.withLock { sendImgNone(convoId, msgIndex, full, item) } }
             catch (e2: CancellationException) { throw e2 }
-            catch (e2: Exception) { LogStore.w(TAG, "No-picture reply failed: ${e2.message}") }
+            catch (e2: Exception) { LogStore.w(TAG, "No-picture reply failed: ${Pii.err(e2.message)}") }
         }
     }
 
@@ -3245,7 +3267,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         if (idx in t.indices && hashMatches(t[idx], hash)) return idx
         val at = t.indexOfFirst { hashMatches(it, hash) }
         if (at >= 0) {
-            LogStore.i(TAG, "$what: the watch's row $idx is row $at here (its rows are behind)")
+            LogStore.i(TAG, "$what: the watch's row $idx is row ${Pii.num(at)} here (its rows are behind)")
             resyncGently(convoId)
         } else {
             LogStore.w(TAG, "$what: the watch's row $idx isn't in this chat here")
@@ -3281,13 +3303,13 @@ class PebbleListenerService : BasePebbleListenerService() {
         val last = lastResyncAt[convoId] ?: 0L
         if (now - last < 5_000L) return
         lastResyncAt[convoId] = now
-        LogStore.i(TAG, "Picture request missed ($why): resyncing the open chat")
+        LogStore.i(TAG, "Picture request missed (${Pii.err(why)}): resyncing the open chat")
         scope.launch {
             try {
                 streamMessages(convoId,
                     MessageStore.loadAsThreadJson(this@PebbleListenerService, convoId), landAbs = 0)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { LogStore.w(TAG, "Resync failed: ${e.message}") }
+            catch (e: Exception) { LogStore.w(TAG, "Resync failed: ${Pii.err(e.message)}") }
         }
     }
 
@@ -3428,7 +3450,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 d.append(" matched=").append(matched).append('/').append(count)
                     .append(" row0=..").append(if (count > 0) trimmed[0].messageId.takeLast(12) else "-")
                     .append(" alias=").append(ReactionStore.aliasDebug(convoId, if (count > 0) trimmed[0].ts else 0L))
-                LogStore.i(TAG, d.toString())
+                LogStore.i(TAG, Pii.err(d.toString()))
             }
             fun assemble(withTitle: Boolean, withSnippet: Boolean, n: Int): Pair<String, List<Int>> {
                 val b = StringBuilder()
@@ -3481,11 +3503,11 @@ class PebbleListenerService : BasePebbleListenerService() {
                 assemble(withTitle, withSnippet, effCount).let { blob = it.first; imgIndices = it.second }
             }
             if (!withTitle || !withSnippet)
-                LogStore.w(TAG, "Thread blob: dropped reply fields on an oversized single message (${bytesOf(blob)}B)")
+                LogStore.w(TAG, "Thread blob: dropped reply fields on an oversized single message (${Pii.num(bytesOf(blob))}B)")
             if (effCount < count)
-                LogStore.i(TAG, "Thread blob trimmed $count->$effCount msgs to fit inbox (${bytesOf(blob)}B); watch refills remainder (reply fields preserved)")
+                LogStore.i(TAG, "Thread blob trimmed $count->$effCount msgs to fit inbox (${Pii.num(bytesOf(blob))}B); watch refills remainder (reply fields preserved)")
             if (bytesOf(blob) > BLOB_BYTE_BUDGET)
-                LogStore.w(TAG, "Thread blob STILL over budget at ${bytesOf(blob)}B with 1 msg — single message exceeds inbox")
+                LogStore.w(TAG, "Thread blob STILL over budget at ${Pii.num(bytesOf(blob))}B with 1 msg — single message exceeds inbox")
 
             val frame = HashMap<UInt, PebbleDictionaryItem>()
             frame[Schema.KEY_OP]          = PebbleDictionaryItem.Int32(Schema.OP_MSG)
@@ -3700,13 +3722,13 @@ class PebbleListenerService : BasePebbleListenerService() {
             // A linked picture (a picker's GIF, a pasted image): the bridge has
             // nothing stored under a url, so it's fetched here and encoded as a
             // still by the same shared path the animated branch above uses.
-            LogStore.i(TAG, "Downloading linked image for msg $msgIdx (full=$full w=$maxW)")
+            LogStore.i(TAG, "Downloading linked image for msg $msgIdx (full=$full w=${Pii.num(maxW)})")
             val env = MediaUrls.encodeStillForWatch(applicationContext, mediaID,
                 maxW, maxH, maxBytes, q)
             val d = if (env.isNotEmpty()) JSONObject(env).optJSONObject("data") else null
             d?.toString() ?: ""
         } else if (mediaID.startsWith(CLIP_PREFIX)) {
-            LogStore.i(TAG, "Still of a clip for msg $msgIdx (full=$full w=$maxW)")
+            LogStore.i(TAG, "Still of a clip for msg $msgIdx (full=$full w=${Pii.num(maxW)})")
             val id = mediaID.removePrefix(CLIP_PREFIX)
             val bytes = Clips.clipBytes(applicationContext, id) { f -> mediaToFile(svc, id, decryptionKeyB64, f) }
             val env = if (bytes != null)
@@ -3714,7 +3736,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             val d = if (env.isNotEmpty()) JSONObject(env).optJSONObject("data") else null
             d?.toString() ?: ""
         } else if (mediaID.isNotEmpty()) {
-            LogStore.i(TAG, "Downloading image for msg $msgIdx, mediaID=$mediaID (full=$full w=$maxW cur=$curBudget max=$maxBudget)")
+            LogStore.i(TAG, "Downloading image for msg $msgIdx, mediaID=$mediaID (full=$full w=${Pii.num(maxW)} cur=$curBudget max=$maxBudget)")
             val r = svc.downloadImage(
                 mediaID, decryptionKeyB64, maxW, maxH, maxBytes, q)
             // Discord holds its picture links in memory only (see DiscordService.
@@ -3788,7 +3810,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         try {
             val svc = Mirror.activeService()
             if (convoId == null || svc == null || pw <= 0 || ph <= 0 || vw <= 0 || vh <= 0 || s <= 256) {
-                LogStore.w(TAG, "PATCH $seq: nothing to crop (convo=${convoId != null} s=$s pic=${pw}x$ph)")
+                LogStore.w(TAG, "PATCH $seq: nothing to crop (convo=${convoId != null} s=${Pii.num(s)} pic=${pw}x$ph)")
                 sendPatchNone(seq)
                 return
             }
@@ -3818,7 +3840,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                     true, bigW, 0, PATCH_ENCODE_BYTES, 1, 0, 0)
                 val r = if (json.trimStart().startsWith("{")) JSONObject(json) else null
                 if (r == null || !r.has("w") || r.optInt("fmt", 0) != 1) {
-                    LogStore.w(TAG, "PATCH $seq: encode failed (${r?.optString("error", "") ?: json.take(80)})")
+                    LogStore.w(TAG, "PATCH $seq: encode failed (${Pii.err(r?.optString("error", "") ?: json.take(80))})")
                     null
                 } else {
                     val w = r.getInt("w"); val h = r.getInt("h")
@@ -3826,10 +3848,10 @@ class PebbleListenerService : BasePebbleListenerService() {
                     val pal = Base64.decode(r.optString("palette", ""), Base64.DEFAULT)
                     val d = r.optInt("depth", 4)
                     if (w <= 0 || h <= 0 || px.size % h != 0 || (d != 1 && d != 2 && d != 4)) {
-                        LogStore.w(TAG, "PATCH $seq: odd encode ${w}x$h d$d ${px.size}B")
+                        LogStore.w(TAG, "PATCH $seq: odd encode ${w}x$h d${Pii.num(d)} ${px.size}B")
                         null
                     } else {
-                        LogStore.i(TAG, "PATCH $seq: encoded ${w}x$h d$d in ${System.currentTimeMillis() - t0}ms")
+                        LogStore.i(TAG, "PATCH $seq: encoded ${w}x$h d${Pii.num(d)} in ${System.currentTimeMillis() - t0}ms")
                         BigEncode(key, w, h, d, px.size / h, px, pal).also { bigEncode = it }
                     }
                 }
@@ -3896,8 +3918,8 @@ class PebbleListenerService : BasePebbleListenerService() {
                 val stream = if (comp) rc!!.index + rc.compressed else tight
                 val rn = if (comp) rc!!.index.size / 2 else 0
                 val need = 16 + stream.size + 4
-                LogStore.i(TAG, "PATCH $seq: crop ${cw}x$ch of ${big.w}x${big.h} lv$lv -> ${w}x$h d$nd " +
-                    "${if (comp) "comp" else "raw"} ${stream.size}B, room $room")
+                LogStore.i(TAG, "PATCH $seq: crop ${cw}x$ch of ${Pii.num(big.w)}x${Pii.num(big.h)} lv$lv -> ${w}x$h d$nd " +
+                    "${if (comp) "comp" else "raw"} ${stream.size}B, room ${Pii.num(room)}")
                 if (need > room || stream.size >= PATCH_LEN_MAX) continue
                 val hdr = java.nio.ByteBuffer.allocate(32 + pal.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
                 hdr.put(1.toByte()).put(0.toByte()).putShort(seq.toShort())
@@ -3923,7 +3945,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 LogStore.i(TAG, "PATCH $seq: sent")
                 return
             }
-            LogStore.w(TAG, "PATCH $seq: no size fits room $room")
+            LogStore.w(TAG, "PATCH $seq: no size fits room ${Pii.num(room)}")
             sendPatchNone(seq)
         } catch (e: CancellationException) {
             throw e   // a newer hold took over: it answers the watch
@@ -4070,7 +4092,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        LogStore.w(TAG, "Preview warm-up failed for msg $i: ${e.message}")
+                        LogStore.w(TAG, "Preview warm-up failed for msg $i: ${Pii.err(e.message)}")
                     }
                 }
             }
@@ -4184,7 +4206,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    LogStore.w(TAG, "Unified media fetch failed for msg $msgIdx (${e.message}) — falling back to still")
+                    LogStore.w(TAG, "Unified media fetch failed for msg $msgIdx (${Pii.err(e.message)}) — falling back to still")
                     ""
                 }
                 if (envJson.isNotEmpty() && envJson.trimStart().startsWith("{")) {
@@ -4224,7 +4246,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             // empty/null/non-JSON return is visible too (JSONObject() would
             // otherwise throw before we could log what came back).
             if (resultJson.isEmpty() || !resultJson.trimStart().startsWith("{")) {
-                LogStore.e(TAG, "IMG SCALER returned non-JSON for msg $msgIdx — len=${resultJson.length} raw='${resultJson.take(200)}'")
+                LogStore.e(TAG, "IMG SCALER returned non-JSON for msg $msgIdx — len=${resultJson.length} raw='${Pii.err(resultJson.take(200))}'")
             }
             val result = JSONObject(resultJson)
             // DIAGNOSTIC: the scaler is expected to return {w,h,pixels,fmt,palette}.
@@ -4236,7 +4258,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             if (!result.has("w")) {
                 val errField = result.optString("error", "")
                 val preview = if (resultJson.length > 300) resultJson.substring(0, 300) + "…(${resultJson.length} chars)" else resultJson
-                LogStore.e(TAG, "IMG SCALER returned no 'w' for msg $msgIdx — error='${errField}' raw=$preview")
+                LogStore.e(TAG, "IMG SCALER returned no 'w' for msg $msgIdx — error='${Pii.err(errField)}' raw=${Pii.err(preview)}")
             }
             val w = result.getInt("w"); val h = result.getInt("h")
             val pixels = Base64.decode(result.getString("pixels"), Base64.DEFAULT)
@@ -4436,7 +4458,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             out.add(mapOf(Schema.KEY_IMG_END to PebbleDictionaryItem.Int32(msgIdx)))
             val (msgs, lost) = sendFrames(sender, out)
             LogStore.i(TAG, "Image stream complete for msg $msgIdx (${if (banded) "$nbands bands" else "single"}, " +
-                "enc=$encoding, ${out.size} frames in $msgs messages, lost=$lost)")
+                "enc=$encoding, ${out.size} frames in ${Pii.num(msgs)} messages, lost=$lost)")
         } catch (e: CancellationException) {
             throw e   // a newer request took over: it answers the watch
         } catch (e: Exception) {
@@ -4448,7 +4470,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             } catch (e2: CancellationException) {
                 throw e2
             } catch (e2: Exception) {
-                LogStore.w(TAG, "No-picture reply failed: ${e2.message}")
+                LogStore.w(TAG, "No-picture reply failed: ${Pii.err(e2.message)}")
             }
         }
     }
@@ -4653,7 +4675,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    LogStore.w(TAG, "Full picture made-ahead failed for msg $msgIdx: ${e.message}")
+                    LogStore.w(TAG, "Full picture made-ahead failed for msg $msgIdx: ${Pii.err(e.message)}")
                 }
             }
         }
@@ -4677,7 +4699,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             val res = try {
                 sender.sendDataToPebble(Schema.WATCH_UUID, data, watches = null)
             } catch (e: Exception) {
-                LogStore.w(TAG, "sendImgFrame attempt ${attempt + 1} threw: ${e.message}")
+                LogStore.w(TAG, "sendImgFrame attempt ${attempt + 1} threw: ${Pii.err(e.message)}")
                 null
             }
             val ok = res != null &&
@@ -4685,7 +4707,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             if (ok) return true
             delay(120L * (attempt + 1))
         }
-        LogStore.w(TAG, "sendImgFrame: frame lost after 3 attempts (keys=${data.keys})")
+        LogStore.w(TAG, "sendImgFrame: frame lost after 3 attempts (keys=${Pii.err(data.keys)})")
         return false
     }
 
@@ -4785,6 +4807,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         Mirror.watchAppOpen = true
         LogStore.init(applicationContext)
         LogStore.i(TAG, "Watchapp opened — pushing conversations")
+        Diag.event("conn", "what" to "app_open")
         scope.launch { pushConversations() }
     }
 
@@ -4991,7 +5014,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             frame[Schema.KEY_SOUND] = PebbleDictionaryItem.Int32(Mirror.pushTone)
             frame[Schema.KEY_TONE_VOL] = PebbleDictionaryItem.Int32(Mirror.toneVol + 1)
             sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
-            LogStore.i(TAG, "Reported services to watch: [$labels] active=$activeIdx flags=$serviceFlags")
+            LogStore.i(TAG, "Reported services to watch: [${Pii.name(labels)}] active=$activeIdx flags=${Pii.num(serviceFlags)}")
         } catch (e: Exception) {
             LogStore.e(TAG, "reportServiceList failed", e)
         }
@@ -5179,8 +5202,8 @@ class PebbleListenerService : BasePebbleListenerService() {
         if (people) frame[Schema.KEY_PEOPLE] = PebbleDictionaryItem.Int32(threadToken(People.DRAFT_ID))
         attachFirstFrameConfig(frame)
         sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
-        LogStore.i(TAG, "Streamed convo blob [$s,${s + packed}) of $total to watch " +
-            "(frame0 abs=$s, $packed rows, ${blobBytes}B)")
+        LogStore.i(TAG, "Streamed convo blob [${Pii.num(s)},${Pii.num(s + packed)}) of $total to watch " +
+            "(frame0 abs=${Pii.num(s)}, ${Pii.num(packed)} rows, ${blobBytes}B)")
         // Photos the watch asked for before the phone knew their rows (step 90).
         for ((dd, keys) in Avatars.takeWaiting()) scope.launch { answerAvatars(dd, keys) }
     }
@@ -5264,7 +5287,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                     Mirror.sender(this@PebbleListenerService).sendDataToPebble(Schema.WATCH_UUID,
                         mapOf(Schema.KEY_AV_DATA to PebbleDictionaryItem.Bytes(out.toByteArray())), watches = null)
                 } catch (e: Exception) {
-                    LogStore.w(TAG, "Contact photos not sent: ${e.message}")
+                    LogStore.w(TAG, "Contact photos not sent: ${Pii.err(e.message)}")
                     return
                 }
             }
@@ -5353,6 +5376,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             // A chat opened from a map app's message card no longer brings it back.
             MapCard.onWatchAppClosed()
             LogStore.i(TAG, "Watchapp closed")
+            Diag.event("conn", "what" to "app_closed")
         }
     }
 }

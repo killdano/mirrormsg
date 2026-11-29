@@ -82,7 +82,7 @@ class CamSendService : Service() {
             val ledger = CamChats.ledger(app)
             when (val d = ledger.decide(req, chosen.map { it.key }, System.currentTimeMillis())) {
                 is CamLedger.Decision.Refuse -> {
-                    LogStore.i(TAG, "${req.kind}: ${d.error}")
+                    LogStore.i(TAG, "${req.kind}: ${Pii.err(d.error)}")
                     reply(replyTo, 0, d.error)
                 }
                 is CamLedger.Decision.Send -> {

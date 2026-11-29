@@ -105,17 +105,17 @@ class MainActivity : Activity() {
         override fun onEvent(eventType: String, jsonPayload: String) {
             when (eventType) {
                 "PAIR_EMOJI" -> {
-                    LogStore.w(TAG, ">>> Confirm THIS emoji on your phone: $jsonPayload")
+                    LogStore.w(TAG, ">>> Confirm THIS emoji on your phone: ${Pii.err(jsonPayload)}")
                     val emoji = try { JSONObject(jsonPayload).optString("emoji") } catch (e: Exception) { "" }
                     runOnUiThread { onPairingEmoji(emoji) }
                 }
                 "MESSAGE"      -> {
-                    LogStore.i(TAG, "MESSAGE $jsonPayload")
+                    LogStore.i(TAG, "MESSAGE ${Pii.msg(jsonPayload)}")
                     // Google's native long-poll: owner is always "google".
                     ingestLiveMessage("google", jsonPayload)
                 }
                 "CONVERSATION" -> {
-                    LogStore.i(TAG, "CONVERSATION $jsonPayload")
+                    LogStore.i(TAG, "CONVERSATION ${Pii.msg(jsonPayload)}")
                     // Conversation list changed — invalidate cached list.
                     Mirror.invalidateConvoList()
                     // Capture the account's own number from the live event (it's
@@ -136,7 +136,7 @@ class MainActivity : Activity() {
                     prefs.edit().remove(PREF_SESSION).apply()
                 }
                 else -> {
-                    LogStore.d(TAG, "$eventType $jsonPayload")
+                    LogStore.d(TAG, "$eventType ${Pii.msg(jsonPayload)}")
                     // The Settings event (gmproto.Settings) fires on every connect
                     // and carries the account's own number. It arrives as protobuf
                     // text (not JSON), so pull formattedPhoneNumber with a regex.
@@ -148,7 +148,7 @@ class MainActivity : Activity() {
                         val num = m?.groupValues?.getOrNull(1) ?: ""
                         if (num.isNotEmpty()) {
                             Mirror.setAccountNumber(this@MainActivity, num)
-                            LogStore.i(TAG, "Captured account number: $num")
+                            LogStore.i(TAG, "Captured account number: ${Pii.name(num)}")
                         }
                     }
                 }
@@ -430,8 +430,8 @@ class MainActivity : Activity() {
      * Logged, so View logs shows where a pairing got to.
      */
     private fun onPairingDiag(a: PairAttempt, type: String, payload: String) {
-        if (type == "PAIR_FAILED") LogStore.w(TAG, "Pairing stopped: $payload")
-        else LogStore.i(TAG, "Pairing: $type $payload")
+        if (type == "PAIR_FAILED") LogStore.w(TAG, "Pairing stopped: ${Pii.err(payload)}")
+        else LogStore.i(TAG, "Pairing: $type ${Pii.err(payload)}")
         val several = try {
             val j = JSONObject(payload)
             j.optInt("devices", 0) > 1 || j.optBoolean("multiDevice", false)
@@ -481,7 +481,7 @@ class MainActivity : Activity() {
     }
 
     private fun pairingExpired(why: String) {
-        LogStore.w(TAG, "Pairing expired ($why).")
+        LogStore.w(TAG, "Pairing expired (${Pii.err(why)}).")
         stopPairAttempt()
         paired = false
         showPairingScreen(PAIR_EXPIRED)
@@ -2723,7 +2723,7 @@ class MainActivity : Activity() {
     }
 
     private fun performLogout(service: MessagingService) {
-        LogStore.i(TAG, "Logging out of ${service.displayName}.")
+        LogStore.i(TAG, "Logging out of ${Pii.name(service.displayName)}.")
         // 1. Let the service clear its own session/state (Google clears its
         //    session + cached number; Facebook clears its fb_session, etc.).
         service.logout(this)
@@ -2955,7 +2955,7 @@ class MainActivity : Activity() {
                         Schema.KEY_UNREAD  to PebbleDictionaryItem.Int32(unread)
                     )
                     val r = sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
-                    LogStore.i(TAG, "convo $i -> $r")
+                    LogStore.i(TAG, "convo $i -> ${Pii.err(r)}")
                     sent++
                     delay(150)
                 }
@@ -2996,7 +2996,7 @@ class MainActivity : Activity() {
                 Schema.KEY_NEWCHAT_MASK   to PebbleDictionaryItem.Int32(Mirror.newChatMask(this, entries))
             )
             sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
-            LogStore.i(TAG, "Pushed service list to watch: [$labels] active=$activeIdx flags=$serviceFlags")
+            LogStore.i(TAG, "Pushed service list to watch: [${Pii.name(labels)}] active=$activeIdx flags=${Pii.num(serviceFlags)}")
         } catch (e: Exception) {
             LogStore.e(TAG, "pushServiceListToWatch failed", e)
         }
@@ -3100,7 +3100,7 @@ class MainActivity : Activity() {
             val noun = if (count == 1) "account" else "accounts"
             val msg = "$count $noun connected · Mirroring live"
             setStatus(msg)
-            LogStore.i(TAG, msg)
+            LogStore.i(TAG, Pii.err(msg))
         }
     }
 
@@ -3243,7 +3243,7 @@ class MainActivity : Activity() {
                 Mirror.bridge = b
                 b.setCookies(cookiesJson)
                 b.setPairingTarget(target.toLong())
-                LogStore.i(TAG, "Gaia pairing — confirm the emoji on your phone… (phone $target)")
+                LogStore.i(TAG, "Gaia pairing — confirm the emoji on your phone… (phone ${Pii.num(target)})")
                 b.startGaiaPairing()
                 if (!a.state.compareAndSet(PairAttempt.WAITING, PairAttempt.PAIRED)) {
                     LogStore.w(TAG, "Pairing went through after it was stopped; dropping it.")
@@ -3268,7 +3268,7 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 if (a.stopped) {
-                    LogStore.i(TAG, "Stopped pairing attempt ended (${e.message}).")
+                    LogStore.i(TAG, "Stopped pairing attempt ended (${Pii.err(e.message)}).")
                     return@thread
                 }
                 LogStore.e(TAG, "Pairing failed", e)
