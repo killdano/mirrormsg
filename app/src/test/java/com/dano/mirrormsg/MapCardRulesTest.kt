@@ -61,13 +61,16 @@ class MapCardRulesTest {
     private val main = listOf("google", "facebook", "whatsapp", "tgnative", "discord", "signalnative",
         "instagram", "xnative")
     private val all = main + listOf("fbmessenger", "wabeeper", "tgbeeper", "dcbeeper", "signal", "igbeeper",
-        "x", "imessage", "linkedin", "slack", "googlechat", "line")
+        "x")
+    // Networks without a colour of their own: the watch's default.
+    private val plain = listOf("imessage", "linkedin", "slack", "googlechat", "line")
 
     @Test fun unknownNetworkIsTheDefault() {
         assertEquals(0, MapCardRules.colorFor(null))
         assertEquals(0, MapCardRules.colorFor(""))
         assertEquals(0, MapCardRules.colorFor("gvoice"))
         assertEquals(0, MapCardRules.colorFor("Google"))
+        for (id in plain) assertEquals(id, 0, MapCardRules.colorFor(id))
     }
 
     @Test fun knownNetworksAreOpaqueGColor8() {
@@ -89,12 +92,15 @@ class MapCardRulesTest {
         assertEquals(colours.toString(), main.size, colours.toSet().size)
     }
 
-    @Test fun brandColours() {
-        assertEquals(0xC7, MapCardRules.colorFor("google"))     // blue
-        assertEquals(0xC9, MapCardRules.colorFor("whatsapp"))   // green
-        assertEquals(0xCB, MapCardRules.colorFor("tgnative"))   // sky blue
-        assertEquals(0xD7, MapCardRules.colorFor("discord"))    // blurple
-        assertEquals(0xC0, MapCardRules.colorFor("xnative"))    // black
+    @Test fun networkColours() {
+        assertEquals(0xE7, MapCardRules.colorFor("google"))        // LavenderIndigo
+        assertEquals(0xCD, MapCardRules.colorFor("whatsapp"))      // Malachite
+        assertEquals(0xCB, MapCardRules.colorFor("tgnative"))      // VividCerulean
+        assertEquals(0xC2, MapCardRules.colorFor("facebook"))      // DukeBlue
+        assertEquals(0xC7, MapCardRules.colorFor("signalnative"))  // BlueMoon
+        assertEquals(0xEB, MapCardRules.colorFor("discord"))       // BabyBlueEyes
+        assertEquals(0xC0, MapCardRules.colorFor("xnative"))       // Black, never 0
+        assertEquals(0xF2, MapCardRules.colorFor("instagram"))     // FashionMagenta
     }
 
     // ---- Strings for Dash and for the log ------------------------------------------------
