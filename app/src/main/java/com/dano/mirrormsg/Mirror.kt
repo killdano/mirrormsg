@@ -431,9 +431,10 @@ object Mirror {
     //   Dithering (smooths gradients): 0 = off (pictures, GIFs, video), 1-100 =
     //     dithered at that strength (100 = full). One slider for what was a switch
     //     plus a strength slider that was greyed out while the switch was off.
-    //   Solid flat areas (switch, on by default): areas whose colour doesn't
-    //     change get one solid palette colour instead of a dither pattern (and
-    //     hard edges stay crisp); gradients keep full dithering. This is the old
+    //   Keep compressible (the solid flat areas switch, on by default): areas
+    //     whose colour doesn't change get one solid palette colour instead of a
+    //     dither pattern (and hard edges stay crisp); gradients keep full
+    //     dithering. This is the old
     //     "Keep images compressible" at 1, the only value worth having: measured,
     //     it leaves photos and skies as they were and roughly halves the watch
     //     memory of screenshots and graphics (full dithering speckles their flat
