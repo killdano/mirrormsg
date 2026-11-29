@@ -573,26 +573,54 @@ class MainActivity : Activity() {
         c.addView(setCard)
 
         // ---- IMAGE QUALITY ------------------------------------------------
-        // One setting (Mirror.imgQuality): the stop sets every encoder dial.
+        // Three sliders (see Mirror's Image quality section): how readily
+        // thumbnails and opened pictures settle for fewer colors (up to 16, fixed),
+        // and Dithering from faster (Off) to more detailed. No intro paragraph: each row's
+        // line says what its current value does.
         sectionLabel(c, p, "Image quality")
         val iqCard = card(p)
-        addStopSliderRow(iqCard, p, "Pictures", Mirror.IMG_QUALITY_NAMES, listOf(
-                "Plain colors: pictures arrive quicker, skies show bands",
-                "Smooth gradients",
-                "Smooth gradients, and previews keep every color"),
-            Mirror.imgQuality, "faster  \u2190          \u2192  sharper") { q ->
-            Mirror.setImgQuality(this, q)
+        val colorsCaption = "fewer colors  \u2190          \u2192  more colors"
+        addSliderRow(iqCard, p, "Thumbnail colors", 10, Mirror.imgThumbCoverage, colorsCaption,
+            { v -> "$v%" }, { v -> colorsLine(v, "thumbnail") }) { v ->
+            Mirror.setImgThumbCoverage(this, v)
+        }
+        addDivider(iqCard, p)
+        addSliderRow(iqCard, p, "Opened picture colors", 10, Mirror.imgFullCoverage, colorsCaption,
+            { v -> "$v%" }, { v -> colorsLine(v, "picture") }) { v ->
+            Mirror.setImgFullCoverage(this, v)
+        }
+        addDivider(iqCard, p)
+        addSliderRow(iqCard, p, "Dithering", 0, Mirror.imgSmooth,
+            "faster  \u2190          \u2192  more detailed", ::smoothValue, ::smoothLine) { v ->
+            Mirror.setImgSmooth(this, v)
         }
         c.addView(iqCard)
     }
 
-    // A slider with a few named stops: the title, a line saying what the current
-    // stop does, the stop's name on the right, and a caption under the bar. The
-    // line and the name follow the thumb live; onChange fires on release.
-    private fun addStopSliderRow(parent: LinearLayout, p: Palette, title: String,
-                                 names: List<String>, lines: List<String>, current: Int,
-                                 caption: String, onChange: (Int) -> Unit) {
-        val last = names.size - 1
+    // ---- Image quality rows -------------------------------------------------
+
+    /** A colors row's line: what its slider does at this value. */
+    private fun colorsLine(pct: Int, what: String): String =
+        if (pct >= 100) "Up to ${Mirror.IMG_COLORS} colors, as many as each $what needs"
+        else "Up to ${Mirror.IMG_COLORS} colors, fewer when a few fill $pct% of the $what"
+
+    private fun smoothValue(v: Int): String = if (v <= 0) "Off" else "$v"
+
+    // Less dithering = lighter pictures that compress better and arrive faster;
+    // more = smoother gradients (skies, shadows).
+    private fun smoothLine(v: Int): String = when {
+        v <= 0 -> "Off: gradients aren't smoothed. Pictures are lightest and arrive fastest, but skies show bands"
+        v >= 100 -> "Smooths gradients like skies and shadows the most. Pictures are bigger and take longer to arrive"
+        else -> "Smooths gradients like skies and shadows. Lower is lighter, compresses better and arrives faster"
+    }
+
+    // A slider row from min to 100: the title, a line saying what the current value
+    // does, the value on the right, and a caption under the bar. The line and the
+    // value follow the thumb live; onChange fires on release.
+    private fun addSliderRow(parent: LinearLayout, p: Palette, title: String, min: Int,
+                             current: Int, caption: String, valueText: (Int) -> String,
+                             lineText: (Int) -> String, onChange: (Int) -> Unit) {
+        val start = current.coerceIn(min, 100)
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, dp(8))
@@ -605,32 +633,31 @@ class MainActivity : Activity() {
         titles.addView(TextView(this).apply {
             text = title; textSize = 16f; setTextColor(p.text)
         })
-        val start = current.coerceIn(0, last)
         val line = TextView(this).apply {
-            text = lines[start]; textSize = 13f; setTextColor(p.subtext)
+            text = lineText(start); textSize = 13f; setTextColor(p.subtext)
         }
         titles.addView(line)
         header.addView(titles, LinearLayout.LayoutParams(0,
             ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val valueLabel = TextView(this).apply {
-            text = names[start]; textSize = 14f; setTextColor(p.subtext)
+            text = valueText(start); textSize = 14f; setTextColor(p.subtext)
         }
         header.addView(valueLabel)
         col.addView(header)
         var shown = start
         val seek = android.widget.SeekBar(this).apply {
-            max = last
-            progress = start
+            max = 100 - min                // 0..max maps to min..100
+            progress = start - min
             setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: android.widget.SeekBar?, prog: Int, fromUser: Boolean) {
-                    val k = prog.coerceIn(0, last)
-                    valueLabel.text = names[k]
-                    line.text = lines[k]
+                    val v = (prog + min).coerceIn(min, 100)
+                    valueLabel.text = valueText(v)
+                    line.text = lineText(v)
                 }
                 override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
                 override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {
-                    val k = (sb?.progress ?: shown).coerceIn(0, last)
-                    if (k != shown) { shown = k; onChange(k) }
+                    val v = ((sb?.progress ?: (shown - min)) + min).coerceIn(min, 100)
+                    if (v != shown) { shown = v; onChange(v) }
                 }
             })
         }
