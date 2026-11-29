@@ -989,6 +989,31 @@ var (
 	cfgDitherIntensity = 100   // 0..100 error-diffusion scale
 )
 
+// Recommended dithering thresholds, measured on the encoder (README,
+// "Recommended dithering settings"). Pass a pair to SetConfig as ditherEdge and
+// ditherStrength.
+//
+// SolidFlat: a pixel whose colour doesn't change across its 5-pixel span gets
+// one solid palette colour; gradients keep full error diffusion; hard edges stay
+// crisp. Photos and skies come out as with DitherAll, while screenshots and flat
+// graphics compress to about half, because full dithering speckles their flat
+// backgrounds and the row compressor can't shorten speckle.
+//
+// DitherAll: every pixel is diffused. The most exact average colour, and the
+// largest compressed size.
+//
+// Raising ditherStrength above SolidFlatStrength saves more only by treating
+// slow gradients as flat: from about 60 the slowest part of a sky turns into a
+// solid band. Lowering ditherIntensity saves the same bytes with an equal or
+// better picture. The built-in defaults (cfgDitherEdge, cfgDitherStrength below)
+// predate these measurements and flatten slow gradients; call SetConfig.
+const (
+	SolidFlatEdge     = 109000
+	SolidFlatStrength = 30
+	DitherAllEdge     = 110000
+	DitherAllStrength = 0
+)
+
 // rgbDist: squared weighted distance, 3:6:1 R:G:B (matches gcolorDist weighting).
 func rgbDist(ar, ag, ab, br, bg, bb int) int {
 	dr, dg, db := ar-br, ag-bg, ab-bb
