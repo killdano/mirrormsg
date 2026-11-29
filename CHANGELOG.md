@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- One line per user-visible change, in plain words. -->
+- After you sign back in to Google Messages, the watch shows your Google chats instead of an empty list, and opening the watch app brings its chat list up to date.
 - Signing in to Google Messages no longer stops with "Pairing didn't finish" while you are still entering your password or confirming the sign-in on your phone.
 - MirrorMap Dash can send your Dash Cam link to the chats you pick.
 - Calls from the watch: call a text, WhatsApp, Signal or Telegram chat from the watch's reply menu. The call starts on your phone. Turn it on in Settings.
