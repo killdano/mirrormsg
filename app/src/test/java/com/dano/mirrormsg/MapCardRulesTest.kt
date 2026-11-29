@@ -93,14 +93,14 @@ class MapCardRulesTest {
     }
 
     @Test fun networkColours() {
-        assertEquals(0xE7, MapCardRules.colorFor("google"))        // LavenderIndigo
+        assertEquals(0xE3, MapCardRules.colorFor("google"))        // VividViolet
         assertEquals(0xCD, MapCardRules.colorFor("whatsapp"))      // Malachite
         assertEquals(0xCB, MapCardRules.colorFor("tgnative"))      // VividCerulean
         assertEquals(0xC2, MapCardRules.colorFor("facebook"))      // DukeBlue
-        assertEquals(0xC7, MapCardRules.colorFor("signalnative"))  // BlueMoon
+        assertEquals(0xC3, MapCardRules.colorFor("signalnative"))  // Blue
         assertEquals(0xEB, MapCardRules.colorFor("discord"))       // BabyBlueEyes
         assertEquals(0xC0, MapCardRules.colorFor("xnative"))       // Black, never 0
-        assertEquals(0xF2, MapCardRules.colorFor("instagram"))     // FashionMagenta
+        assertEquals(0xF6, MapCardRules.colorFor("instagram"))     // BrilliantRose
     }
 
     // ---- Strings for Dash and for the log ------------------------------------------------
