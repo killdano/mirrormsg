@@ -16,6 +16,6 @@
 - Start a new chat from the watch with someone on Google Messages, WhatsApp, Telegram, Signal or Discord: New chat at the top of the watch's account switcher lists your contacts, and saying or typing part of a name finds them.
 - The Emoji substitution setting shows only for the Pebble Time and Time Steel. The Time 2 shows every emoji as sent.
 - Google Messages pairing no longer stops with "Pairing didn't finish" right after the emoji appears.
-- Image quality is now one setting, from Faster to Sharper. Tall pictures no longer come out squashed.
+- The Image quality settings are simpler: three rows instead of eight, in plain words, with compression always on. Tall pictures no longer come out squashed.
 - When MirrorMap or MirrorMov is open on a Pebble Time 2, a new message shows as a small card inside it instead of closing it (needs MirrorMap Dash). Tap the card to open the chat; Back from the chat takes you back to the map.
 - Google Messages chats open with their messages again instead of an empty chat.
