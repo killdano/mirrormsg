@@ -545,6 +545,11 @@ class PebbleListenerService : BasePebbleListenerService() {
         try {
             if (People.active()) return   // New chat's people on the watch: no chats to refresh
             val svc = Mirror.activeService() ?: return
+            // A live message on another network calls this for the active account,
+            // which may be signed out (the watch hasn't opened since). Its list is
+            // then empty (Google's with no bridge), and caching that as the
+            // account's own list showed an empty list after signing back in.
+            if (!svc.isLoggedIn()) return
             // Pin context BEFORE the fetch: an account switch mid-fetch must not
             // let this list be cached under (or streamed as) the new account's.
             val pinnedKey = Mirror.convoCacheKey()
@@ -4821,10 +4826,22 @@ class PebbleListenerService : BasePebbleListenerService() {
             if (cachedJson != null) {
                 LogStore.i(TAG, "Serving cached conversation list")
                 streamConvos(cachedJson)
+                // Freshen behind the cache, and send the fresh list when it differs
+                // from the one just served, as the account-switch path does. Storing
+                // it without sending left a stale list on the watch: a slow fetch
+                // (Google's is ~4 s) lands before the re-check below compares, so
+                // that check compared against this very list and never sent it, and
+                // an empty list cached while an account was signed out stayed on
+                // the watch after signing back in.
                 scope.launch {
                     try {
                         val fresh = svc.listContext(CONVO_CAP, Mirror.navStack.toList())
-                        if (Mirror.convoCacheKey() == pinnedKey) Mirror.putCachedConvoJson(fresh, pinnedKey)
+                        if (Mirror.convoCacheKey() != pinnedKey) return@launch
+                        Mirror.putCachedConvoJson(fresh, pinnedKey)
+                        if (fresh != cachedJson && Mirror.navStack.isEmpty()) {
+                            streamConvos(fresh)
+                            LogStore.i(TAG, "Open refresh: list changed — re-streamed to watch")
+                        }
                     } catch (e: Exception) { LogStore.e(TAG, "Convo background refresh failed", e) }
                 }
                 // Late async data can land AFTER the cache serve above: an account
@@ -5045,7 +5062,11 @@ class PebbleListenerService : BasePebbleListenerService() {
         Mirror.navContexts.clear()
         for (i in 0 until total) {
             val c = arr.getJSONObject(i)
-            val convoId = c.optString("conversationID")
+            // Google Messages can send a chat's id only in someKindOfGroupID (the bridge
+            // fills conversationID from it now; a list cached before that still lacks it).
+            val convoId = c.optString("conversationID").ifEmpty {
+                c.optJSONObject("someKindOfGroupID")?.optString("conversationID").orEmpty()
+            }
             Mirror.convoOrder.add(convoId)
             // Navigation kind: ENTER (bucket/server/folder) vs OPEN (a real chat).
             // Absent navKind => OPEN, so flat services need no change.

@@ -4,6 +4,7 @@
 
 <!-- One line per user-visible change, in plain words. -->
 - Facebook Messenger chats with one person show that person's name on the watch, instead of "(no name)" or "username".
+- After you sign back in to Google Messages, the watch shows your Google chats instead of an empty list, and opening the watch app brings its chat list up to date.
 - Signing in to Google Messages no longer stops with "Pairing didn't finish" while you are still entering your password or confirming the sign-in on your phone.
 - MirrorMap Dash can send your Dash Cam link to the chats you pick.
 - Calls from the watch: call a text, WhatsApp, Signal or Telegram chat from the watch's reply menu. The call starts on your phone. Turn it on in Settings.
@@ -17,3 +18,4 @@
 - Google Messages pairing no longer stops with "Pairing didn't finish" right after the emoji appears.
 - Image quality is now one setting, from Faster to Sharper. Tall pictures no longer come out squashed.
 - When MirrorMap or MirrorMov is open on a Pebble Time 2, a new message shows as a small card inside it instead of closing it (needs MirrorMap Dash). Tap the card to open the chat; Back from the chat takes you back to the map.
+- Google Messages chats open with their messages again instead of an empty chat.

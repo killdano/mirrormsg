@@ -3218,6 +3218,11 @@ class MainActivity : Activity() {
                 LogStore.i(TAG, "Paired and session saved (${s.length} chars).")
                 b.connect()
                 LogStore.i(TAG, "Connected.")
+                // A new sign-in: drop any Google list cached while signed out (it
+                // was empty) or from the last account, so the watch fetches this
+                // one's, and tell an open watchapp Google is back on its switcher.
+                Mirror.dropCachedConvoLists(this@MainActivity, "google")
+                PebbleListenerService.instance?.refreshSwitcher()
                 runOnUiThread {
                     if (pairing === a) { pairing = null; pairHandler.removeCallbacks(pairExpiry) }
                     webView = null
