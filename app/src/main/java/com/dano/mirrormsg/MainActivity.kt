@@ -873,7 +873,8 @@ class MainActivity : Activity() {
         // ---- IMAGE QUALITY ------------------------------------------------
         // Three sliders and a switch (see Mirror's Image quality section): how
         // readily thumbnails and opened pictures settle for fewer colors (up to 16,
-        // fixed), Dithering from faster (Off) to more detailed, and Solid flat areas.
+        // fixed), Dithering from faster (Off) to more detailed, and Keep compressible
+        // (solid flat areas).
         // No intro paragraph: each row's line says what its current value does.
         sectionLabel(c, p, "Image quality")
         val iqCard = card(p)
@@ -894,7 +895,7 @@ class MainActivity : Activity() {
         }
         addDivider(iqCard, p)
         var solidLine: TextView? = null
-        solidLine = addToggleRow(iqCard, p, "Solid flat areas", solidFlatLine(Mirror.imgSolidFlat),
+        solidLine = addToggleRow(iqCard, p, "Keep compressible", solidFlatLine(Mirror.imgSolidFlat),
             Mirror.imgSolidFlat) { on ->
             Mirror.setImgSolidFlat(this, on)
             solidLine?.text = solidFlatLine(on)
@@ -961,9 +962,10 @@ class MainActivity : Activity() {
 
     private fun smoothValue(v: Int): String = if (v <= 0) "Off" else "$v"
 
+    // The Keep compressible row's line (the solid flat areas switch).
     private fun solidFlatLine(on: Boolean): String =
-        if (on) "Flat backgrounds use one solid color instead of a dot pattern: smaller and cleaner, though the shade can shift slightly"
-        else "Flat backgrounds are dotted to match their exact shade, which makes pictures bigger"
+        if (on) "Solid flat areas stay plain, so images are smaller. Dithering is kept where it matters"
+        else "Off: solid flat areas are dithered too, so images are bigger"
 
     // Less dithering = lighter pictures that compress better and arrive faster;
     // more = smoother gradients (skies, shadows).
