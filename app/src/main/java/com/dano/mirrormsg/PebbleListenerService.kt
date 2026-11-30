@@ -676,7 +676,16 @@ class PebbleListenerService : BasePebbleListenerService() {
         data: PebbleDictionary,
         watch: WatchIdentifier
     ): ReceiveResult {
-        if (watchappUUID != Schema.WATCH_UUID) return ReceiveResult.Nack
+        if (watchappUUID != Schema.WATCH_UUID) {
+            // Another watch app that includes the shared cards says hello (CardHosts):
+            // acked, then answered.
+            if (CardHosts.isHello(data)) {
+                CardHosts.onHello(watchappUUID, data)
+                scope.launch { CardHosts.answer(this@PebbleListenerService, watchappUUID) }
+                return ReceiveResult.Ack
+            }
+            return ReceiveResult.Nack
+        }
 
         // Watch-reported display width (144 Basalt / 200 Emery), stamped on the
         // watchapp-open handshake and on image requests. Cache it before anything
@@ -4928,7 +4937,10 @@ class PebbleListenerService : BasePebbleListenerService() {
     // ---- Auto-push conversations on watchapp open --------------------------
 
     override fun onAppOpened(watchappUUID: UUID, watch: WatchIdentifier) {
-        if (watchappUUID != Schema.WATCH_UUID) return
+        if (watchappUUID != Schema.WATCH_UUID) {
+            CardHosts.onOpened(watchappUUID)
+            return
+        }
         Mirror.watchOpens++
         Mirror.watchAppOpen = true
         LogStore.init(applicationContext)
@@ -5545,6 +5557,8 @@ class PebbleListenerService : BasePebbleListenerService() {
             MapCard.onWatchAppClosed()
             LogStore.i(TAG, "Watchapp closed")
             Diag.event("conn", "what" to "app_closed")
+        } else {
+            CardHosts.onClosed(watchappUUID)
         }
     }
 }
