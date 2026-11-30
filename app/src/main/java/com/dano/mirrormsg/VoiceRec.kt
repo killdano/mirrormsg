@@ -107,7 +107,8 @@ object VoiceRec {
             old
         }
         if (stale != null) LogStore.w(TAG, "REC start ${Pii.num(id)} replaces ${Pii.num(stale.id)}, never ended")
-        LogStore.i(TAG, "REC start ${Pii.num(id)} chat=${if (convoId != null) "ok" else "none"} svc=$serviceId")
+        val hasChat = convoId != null
+        LogStore.i(TAG, "REC start ${Pii.num(id)} chat=$hasChat svc=$serviceId")
         arm(svc)
     }
 
@@ -143,12 +144,12 @@ object VoiceRec {
         val ms = (total * 1000 / BYTES_PER_S).toInt()
         if (c != null) {
             val took = (System.currentTimeMillis() - c.started).coerceAtLeast(1)
-            LogStore.i(TAG, "REC end ${Pii.num(id)} how=$how why=$why bytes=${Pii.num(total)} " +
+            LogStore.i(TAG, "REC end ${Pii.num(id)} how=$how why=${Pii.num(why)} bytes=${Pii.num(total)} " +
                 "have=${Pii.num(c.have)} ms=${Pii.num(ms)} pieces=${Pii.num(c.pieces)} " +
                 "rate=${Pii.num(c.have * 1000 / took)}B/s gapMax=${Pii.num(c.gapMax)}ms " +
                 "peak=${Pii.num(peak)}B fails=${Pii.num(fails)}")
         } else {
-            LogStore.i(TAG, "REC end ${Pii.num(id)} how=$how why=$why bytes=${Pii.num(total)} (no clip here)")
+            LogStore.i(TAG, "REC end ${Pii.num(id)} how=$how why=${Pii.num(why)} bytes=${Pii.num(total)} (no clip here)")
         }
         val ctx = svc.applicationContext
         when (how) {
