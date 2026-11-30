@@ -308,9 +308,9 @@ object MapCard {
         val e = tokens.get(token)
         LogStore.i(TAG, "Card ${Pii.num(token)}: ${MapCardRules.logWord(event)} on ${MapCardRules.logWord(app)}" + if (e == null) " (unknown card)" else "")
         if (event != MapCardRules.EVENT_OPENED) return
-        // Once per card: a repeated "opened" must not open the chat twice.
-        val first = tokens.firstOpen(token) ?: return
+        // A repeated "opened" must not open the chat twice (a second tap later does).
+        val first = tokens.open(token, SystemClock.elapsedRealtime()) ?: return
         val to = app?.takeIf { MapCardRules.validApp(it) } ?: first.app
-        LiveRouter.openFromCard(first.convoId, first.ownerServiceId, to)
+        LiveRouter.openFromCard(first.convoId, first.ownerServiceId, to, first.msgId)
     }
 }
