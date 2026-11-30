@@ -112,8 +112,9 @@ object MapCard {
     suspend fun show(ctx: Context, token: Int, sender: String, text: String, color: Int, buzz: Boolean,
                      photo: ByteArray? = null): String {
         val t0 = SystemClock.elapsedRealtime()
-        val s = MapCardRules.clip(sender, MapCardRules.SENDER_MAX_CHARS)
-        val t = MapCardRules.clip(text, MapCardRules.TEXT_MAX_CHARS)
+        // The map apps draw with the watch's fonts: emoji they lack become the closest they have.
+        val s = MapCardRules.clip(EmojiSub.forFonts(sender), MapCardRules.SENDER_MAX_CHARS)
+        val t = MapCardRules.clip(EmojiSub.forFonts(text), MapCardRules.TEXT_MAX_CHARS)
         val dd = MapCardRules.PHOTO_PX
         val ph = photo?.takeIf { it.size == dd * dd }
         val data = Bundle().apply {
