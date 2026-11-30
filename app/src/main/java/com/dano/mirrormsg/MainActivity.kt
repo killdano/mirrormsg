@@ -70,6 +70,15 @@ class MainActivity : Activity() {
         private const val PREF_SESSION = "session"
         // The home tab showing, kept across a recreation (rotation, fold).
         private const val STATE_TAB = "home_tab"
+
+        // The home tabs in the order they're drawn: label and activeTab value. The
+        // Feedback screen (test builds) draws the same row from these labels.
+        internal val HOME_TABS = listOf("Networks" to 0, "Status" to 2, "Settings" to 1)
+
+        // An activeTab value to show: the tab tapped on a Feedback screen that the
+        // share sheet opened over another app (test builds, FeedbackFlavor).
+        internal const val EXTRA_HOME_TAB = "com.dano.mirrormsg.HOME_TAB"
+
         // False only when the process is freshly (re)created — i.e. a cold start /
         // launch-after-complete-close, NOT a foreground resume or config-change
         // Activity recreation (companion statics survive those within one process).
@@ -210,8 +219,10 @@ class MainActivity : Activity() {
             LogStore.i(TAG, "Cold start: reset sub-account SHOW ALL lamps to hidden")
         }
         // Land on Networks, except when Android recreated this screen (a rotation,
-        // a fold or unfold): then stay on the tab that was showing.
-        val keptTab = savedInstanceState?.getInt(STATE_TAB, 0) ?: 0
+        // a fold or unfold): then stay on the tab that was showing. Opened for a
+        // tab (EXTRA_HOME_TAB): that one.
+        val keptTab = savedInstanceState?.getInt(STATE_TAB, 0)
+            ?: intent?.getIntExtra(EXTRA_HOME_TAB, 0) ?: 0
         activeTab = if (homeTabs.any { it.second == keptTab }) keptTab else 0
         LogStore.i(TAG, "App started")
         startHeapTimer()
@@ -246,6 +257,12 @@ class MainActivity : Activity() {
     override fun onNewIntent(newIntent: Intent) {
         super.onNewIntent(newIntent)
         setIntent(newIntent)
+        // A tab tapped on a Feedback screen over another app (test builds): onResume,
+        // which runs next, draws it.
+        if (newIntent.hasExtra(EXTRA_HOME_TAB)) {
+            val tab = newIntent.getIntExtra(EXTRA_HOME_TAB, 0)
+            if (homeTabs.any { it.second == tab }) activeTab = tab
+        }
         handleNotificationLaunch(newIntent)
     }
 
@@ -392,9 +409,7 @@ class MainActivity : Activity() {
 
     private var activeTab = 0   // 0=Networks, 1=Settings, 2=Status; launch default chosen in onCreate by license state
 
-    // The home tabs in the order they're drawn: label and activeTab value. The
-    // Feedback screen (test builds) draws the same row from these labels.
-    private val homeTabs = listOf("Networks" to 0, "Status" to 2, "Settings" to 1)
+    private val homeTabs = HOME_TABS
 
     // ---- Google pairing: attempts, the pairing screens, expiry ------------
     // One Gaia pairing attempt at a time, each on its own bridge. An attempt that
