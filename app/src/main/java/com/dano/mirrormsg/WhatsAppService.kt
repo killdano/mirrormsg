@@ -324,6 +324,25 @@ class WhatsAppService : MessagingService, ReactionRemover {
         return result
     }
 
+    // A voice note (VoiceRec, from the watch's microphone): any chat. whatsmeow won't loop
+    // our own send back, so it's echoed into the store like a sent text, as the bridge
+    // shows a received one ("[Voice message]").
+    override fun sendsVoiceNotes(conversationId: String): Boolean = true
+
+    override fun sendVoiceNote(conversationId: String, oggOpus: java.io.File, seconds: Int, waveform: ByteArray): String {
+        val result = try {
+            ensureBridge()?.sendVoice(conversationId, oggOpus.absolutePath, seconds.toLong(),
+                android.util.Base64.encodeToString(waveform, android.util.Base64.NO_WRAP))
+                ?: return "{\"error\":\"whatsapp bridge unavailable\"}"
+        } catch (e: Throwable) {
+            LogStore.e(TAG, "WhatsApp voice note failed", e)
+            return org.json.JSONObject().put("error", e.message ?: "failed").toString()
+        }
+        val sentId = try { org.json.JSONObject(result).optString("messageId") } catch (_: Throwable) { "" }
+        optimisticEcho(conversationId, "[Voice message]", sentId, "")
+        return result
+    }
+
     // Detail-view reply: send text quoting targetMessageId. whatsmeow won't loop our
     // own send back, so we optimistically insert it — tagged with replyTo.id so the
     // phone's thread builder resolves the quoted sender/text from the store and shows

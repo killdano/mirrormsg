@@ -427,6 +427,13 @@ object LiveRouter {
             Diag.event("route", "svc" to ownerServiceId, "via" to "muted", worthy = true)
             return
         }
+        // The watch is recording a voice message (VoiceRec): a notification or a force-open
+        // now would stop its microphone, so this one waits until the recording is over.
+        if (VoiceRec.hold { routeIncoming(convoId, sender, body, groupName, false, hasImage, ownerServiceId, msgId, mediaRef) }) {
+            LogStore.i(TAG, "routeIncoming: held while the watch records a voice message")
+            Diag.event("route", "svc" to ownerServiceId, "via" to "held", worthy = true)
+            return
+        }
         val mode = Mirror.notifyMode
         // ONE decision -> ONE delivery. Every notify-worthy message gets exactly
         // one of the two base behaviors (never both):
