@@ -45,6 +45,13 @@ object MsgFeedback {
         val loadCode: () -> String?,
         /** Stores the owner code (null clears it). */
         val saveCode: (String?) -> Unit,
+        /**
+         * The home screen's other tabs, in order, for a Feedback screen the
+         * share sheet opened ([SharedPictures]): it draws them like [open]'s.
+         */
+        val homeTabs: List<String> = emptyList(),
+        /** Opens the home screen on the tab at this position in [homeTabs]. */
+        val openHome: (Activity, Int) -> Unit = { _, _ -> },
     )
 
     private const val PREFS = "mirrormsg_feedback"
@@ -121,6 +128,29 @@ object MsgFeedback {
         intent.getStringArrayExtra(EXTRA_TABS)?.toList().orEmpty()
 
     internal fun tabResult(position: Int): Intent = Intent().putExtra(EXTRA_TAB, position)
+
+    /** The home tabs a Feedback screen opened from the share sheet draws. */
+    internal fun homeTabs(): List<String> = host?.homeTabs.orEmpty()
+
+    /** A home tab tapped on a Feedback screen the share sheet opened: the app's home screen on that tab. */
+    internal fun openHome(activity: Activity, position: Int) {
+        val h = host ?: return
+        try {
+            h.openHome(activity, position)
+        } catch (t: Throwable) {
+            h.log.w("Feedback", "Share sheet: couldn't open the home screen", t)
+        }
+    }
+
+    /** Pictures shared to "MirrorMsg Feedback": into the chat's draft ([SharedPictures]). */
+    internal fun shareIn(activity: Activity, intent: Intent) {
+        val h = host ?: return
+        try {
+            SharedPictures.attach(activity, intent, h.log)
+        } catch (t: Throwable) {
+            h.log.w("Feedback", "Share sheet: couldn't attach the shared pictures", t)
+        }
+    }
 
     /** Saves the owner code; blank clears it. */
     fun setOwnerCode(value: String?) {
