@@ -44,6 +44,18 @@ object Mirror {
     // notification chosen by the routing must ALERT regardless of watch state
     // ("new message = pebble system notification, nothing can change it").
     @Volatile var watchAppOpen: Boolean = false
+    // Watchapp opens and closes so far (PebbleListenerService's onAppOpened/onAppClosed
+    // count them). Work started for one open checks these before it sends: the list
+    // refreshes behind an open stop once the app has closed, and a force-open stops
+    // when the app it launched has closed since.
+    @Volatile var watchOpens: Int = 0
+    @Volatile var watchCloses: Int = 0
+    // Force-opens under way (launch to pushForceOpen's end), and how many lists
+    // force-opens have streamed so far. A list refresh behind an open doesn't stream
+    // once a force-open has streamed one since the open's push began: the force-open
+    // fetched the newer list.
+    val forceOpensUnderWay = java.util.concurrent.atomic.AtomicInteger(0)
+    val forceListsSent = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile var currentOpenRoute: SimRoute? = null
     // Last display width the connected watch reported (via KEY_REQ_DISPLAY_W on its
     // requests): 144 Basalt / 200 Emery. 0 until the first request carries it. Used
