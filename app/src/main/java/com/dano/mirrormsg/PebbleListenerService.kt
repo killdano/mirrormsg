@@ -458,7 +458,8 @@ class PebbleListenerService : BasePebbleListenerService() {
         }
     }
 
-    suspend fun pushThreadUpdate(convoId: String, openView: Int = Schema.VIEW_CHAT, pnRow: Int = -1, reactionOnly: Boolean = false) {
+    suspend fun pushThreadUpdate(convoId: String, openView: Int = Schema.VIEW_CHAT, pnRow: Int = -1, reactionOnly: Boolean = false,
+                                 openMsgId: String? = null) {
         try {
             val json = MessageStore.loadAsThreadJson(this, convoId)
             // A reaction/badge re-push holds the reader's current page; a live NEW
@@ -466,7 +467,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             // reactionOnly rides along (the watch keeps its scroll position and just
             // repaints reaction badges for resident rows). No page concept anymore —
             // streamMessages defaults spanStart=-1 to the newest window.
-            streamMessages(convoId, json, openView, pnRow, reactionOnly)
+            streamMessages(convoId, json, openView, pnRow, reactionOnly, openMsgId = openMsgId)
             LogStore.i(TAG, "Live thread update pushed for convo $convoId (view=$openView${if (reactionOnly) " reactOnly" else ""})")
         } catch (e: Exception) {
             LogStore.e(TAG, "pushThreadUpdate failed", e)
@@ -486,7 +487,7 @@ class PebbleListenerService : BasePebbleListenerService() {
      * streamImage's Mirror.activeService() resolves to the owning adapter, so a
      * Beeper image is served by Beeper instead of by whatever account was active.
      */
-    suspend fun pushForceOpen(convoId: String, openView: Int, ownerServiceId: String) {
+    suspend fun pushForceOpen(convoId: String, openView: Int, ownerServiceId: String, openMsgId: String? = null) {
         try {
             Mirror.currentMsgPage = 0   // force-open lands on the newest page
             // 1) Switch active account to the owner (persisted; flips the multiplexer).
@@ -531,7 +532,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             streamConvoSpan(json, 0, total)
             val pnRow = abs                                   // absolute convo row
             // 4) Push the enhanced frame with the resolved row index.
-            pushThreadUpdate(convoId, openView, pnRow)
+            pushThreadUpdate(convoId, openView, pnRow, openMsgId = openMsgId)
             pushDraft(convoId)   // the chat's draft, if it has one, in its bar
             LogStore.i(TAG, "pushForceOpen: convo $convoId owner=$ownerServiceId abs=$abs pnRow=$pnRow view=$openView")
         } catch (e: Exception) {
@@ -3123,7 +3124,8 @@ class PebbleListenerService : BasePebbleListenerService() {
                                        reactionOnly: Boolean = false,
                                        spanStart: Int = -1, spanCount: Int = 0,
                                        grew: Boolean = false,
-                                       landAbs: Int = -1, roomNav: Boolean = false) {
+                                       landAbs: Int = -1, roomNav: Boolean = false,
+                                       openMsgId: String? = null) {
         if (!watchSendAllowed()) return
         try {
             // Google embeds the reaction set on each message but only the live path
@@ -3323,13 +3325,27 @@ class PebbleListenerService : BasePebbleListenerService() {
                         if (trimmed[it].animated) "${it}a" else if (trimmed[it].poster) "${it}v"
                         else if (trimmed[it].voice) "${it}u" else "$it"
                     })
+            // A card tapped on a map app (openMsgId): that message's enhanced view, named by
+            // the FNV-1a of its field-10 id, as the watch hashes it. Only when it's among the
+            // rows this frame carries; otherwise the chat, as before.
+            var view = openView
+            if (openMsgId != null) {
+                val row = trimmed.take(effCount).firstOrNull { it.messageId == openMsgId }
+                if (row != null) {
+                    frame[Schema.KEY_OPEN_MSG] = PebbleDictionaryItem.Int32(
+                        threadToken(rowWatchId(row).replace(RS, "").replace(US, "")))
+                } else {
+                    view = Schema.VIEW_CHAT
+                    LogStore.i(TAG, "Card's message not among the rows pushed: opening the chat")
+                }
+            }
             // Tell the watch which view to land on (chat thread vs enhanced).
-            frame[Schema.KEY_OPEN_VIEW] = PebbleDictionaryItem.Int32(openView)
+            frame[Schema.KEY_OPEN_VIEW] = PebbleDictionaryItem.Int32(view)
             // A force-open names the notification sound (step 89): the Time 2 plays it with
             // its buzz when it opens the message, and a video in it follows the watch's sound
             // switch (0 = none: no sound, the video starts silent). Sent as 0 too: the watch's
             // own default is on.
-            if (openView == Schema.VIEW_ENHANCED)
+            if (view == Schema.VIEW_ENHANCED)
                 frame[Schema.KEY_PUSH_TONE] = PebbleDictionaryItem.Int32(Mirror.pushTone)
             // On a force-open (PN), tell the watch the convo's row index in the
             // just-pushed list so it sets s_open_row to match — needed for reply

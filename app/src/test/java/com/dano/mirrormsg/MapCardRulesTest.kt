@@ -160,14 +160,21 @@ class MapCardRulesTest {
         assertEquals("a", t.get(Int.MAX_VALUE)!!.convoId)
     }
 
-    @Test fun aCardOpensOnce() {
+    @Test fun aRepeatedOpenIsIgnoredButALaterTapOpensAgain() {
         val t = CardTokens()
-        val a = t.add("c1", "google")
-        val e = t.firstOpen(a)
+        val a = t.add("c1", "google", "m1")
+        val e = t.open(a, 10_000)
         assertNotNull(e)
         assertEquals("c1", e!!.convoId)
-        assertNull(t.firstOpen(a))
-        assertNull(t.firstOpen(99))
+        assertEquals("m1", e.msgId)
+        assertNull(t.open(a, 10_000 + MapCardRules.REOPEN_MS - 1))
+        assertNotNull(t.open(a, 10_000 + MapCardRules.REOPEN_MS))
+        assertNull(t.open(99, 10_000))
+    }
+
+    @Test fun aCardWithoutItsMessageHasNoId() {
+        val t = CardTokens()
+        assertEquals("", t.get(t.add("c1", "google"))!!.msgId)
     }
 
     @Test fun entriesHideTheChat() {
