@@ -903,6 +903,8 @@ object Schema {
                                      //   a reply (KEY_REPLY_TEXT) is text, never a reaction
     const val IMGCAP_CARD_OPEN = 128 //   a card tapped on a map app opens that message's
                                      //   enhanced view (KEY_OPEN_MSG)
+    const val IMGCAP_VOICE_MSG = 256 //   voice messages: a Voice message row in its reply
+                                     //   menu (KEY_THREAD_VOICE), the sound in KEY_REC
     val KEY_GIF_TABLE: UInt = 113u   // phone->watch (GIF_START): per frame [u16 bytes]
                                      //   [u16 delay ms][u8 bit0 delta, bit1 comp]; then
                                      //   KEY_GIF_FRAME -1 chunks, KEY_IMG_SEQ = offset
@@ -1157,6 +1159,13 @@ object Schema {
     val KEY_REQ_NEWCHAT: UInt     = 152u // watch->phone: the people of switcher entry v
     val KEY_PEOPLE: UInt          = 153u // phone->watch (every list frame of the people):
                                         // the screen's token, which its draft ops name
+    // Voice messages (VoiceRec.kt): recorded on the watch, streamed here while it records,
+    // sent as the network's voice note on Send. Byte layouts in VoiceRec.
+    val KEY_THREAD_VOICE: UInt    = 160u // phone->watch (every thread frame of a chat a voice
+                                        // message can go to, to a watch that says
+                                        // IMGCAP_VOICE_MSG): 1
+    val KEY_REC: UInt             = 161u // watch->phone (bytes): start, a piece of sound, end
+    val KEY_REC_DATA: UInt        = 162u // watch->phone (bytes, with a piece): the sound
     val KEY_THREAD_GREW: UInt     = 138u // phone->watch (OP_MSG of a feed, step 95): these rows
                                         // were fetched in the background and go below what
                                         // the watch holds, its view unmoved (KEY_LIST_ABS =

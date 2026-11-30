@@ -634,6 +634,13 @@ class PebbleListenerService : BasePebbleListenerService() {
         val reqHash = (data[KEY_REQ_HASH] as? PebbleDictionaryItem.Int32)?.value ?: 0
         if (Media.engine.onWatchMessage(this, data, reqHash)) return ReceiveResult.Ack
 
+        // A voice message from the watch's microphone (VoiceRec): its start, a piece of its
+        // sound (kept in order as it comes), or its end.
+        (data[Schema.KEY_REC] as? PebbleDictionaryItem.Bytes)?.value?.let { rec ->
+            VoiceRec.onWatch(this, rec, (data[Schema.KEY_REC_DATA] as? PebbleDictionaryItem.Bytes)?.value)
+            return ReceiveResult.Ack
+        }
+
         val replyText = (data[Schema.KEY_REPLY_TEXT] as? PebbleDictionaryItem.Text)?.value
         if (replyText != null) {
             val row = (data[Schema.KEY_REQ_OPEN] as? PebbleDictionaryItem.Int32)?.value
@@ -3613,6 +3620,10 @@ class PebbleListenerService : BasePebbleListenerService() {
             if ((Mirror.watchCaps and Schema.IMGCAP_CALL) != 0 &&
                 Calls.target(convoId, Mirror.activeService()?.id) != null)
                 frame[Schema.KEY_THREAD_CALL] = PebbleDictionaryItem.Int32(1)
+            // A chat a voice message can go to (VoiceRec): a Voice message row, the same way.
+            if ((Mirror.watchCaps and Schema.IMGCAP_VOICE_MSG) != 0 &&
+                VoiceRec.canSend(Mirror.activeService(), convoId))
+                frame[Schema.KEY_THREAD_VOICE] = PebbleDictionaryItem.Int32(1)
             // A reply room (step 99): how deep, on its every frame (and the feed's after a
             // Back); where the watch lands.
             if (roomNav || Rooms.isRoom(convoId))

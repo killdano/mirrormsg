@@ -49,6 +49,17 @@ interface MediaEngine {
 
     fun zoomEnded(svc: PebbleListenerService) {}
 
+    /** Whether a voice message recorded on the watch can go to [convoId] on [svc] (VoiceRec). */
+    fun sendsVoice(svc: MessagingService, convoId: String): Boolean = false
+
+    /**
+     * Send the watch's recording [adpcm] to [convoId] on [svc] as the network's voice note:
+     * 8 kHz mono 4-bit IMA ADPCM (low nibble first, one stream from predictor 0 and index
+     * 0), [ms] long. Null when it went, else a short reason the user is shown.
+     */
+    suspend fun sendVoice(ctx: Context, svc: MessagingService, convoId: String, adpcm: File, ms: Int): String? =
+        "Voice messages can't be sent here"
+
     /** A zoomed view of [mm]; false leaves it to the still path. */
     suspend fun zoom(svc: PebbleListenerService, msvc: MessagingService, convoId: String, idx: Int,
                      mm: PebbleListenerService.MsgRow, seq: Int, x0: Int, y0: Int, s: Int,
