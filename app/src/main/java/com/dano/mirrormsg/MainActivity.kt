@@ -65,6 +65,8 @@ class MainActivity : Activity() {
     companion object {
         private const val TAG = "MirrorMsgSpike"
         private const val PREF_SESSION = "session"
+        // The home tab showing, kept across a recreation (rotation, fold).
+        private const val STATE_TAB = "home_tab"
         // False only when the process is freshly (re)created — i.e. a cold start /
         // launch-after-complete-close, NOT a foreground resume or config-change
         // Activity recreation (companion statics survive those within one process).
@@ -191,7 +193,10 @@ class MainActivity : Activity() {
             }
             LogStore.i(TAG, "Cold start: reset sub-account SHOW ALL lamps to hidden")
         }
-        activeTab = 0                        // land on Networks
+        // Land on Networks, except when Android recreated this screen (a rotation,
+        // a fold or unfold): then stay on the tab that was showing.
+        val keptTab = savedInstanceState?.getInt(STATE_TAB, 0) ?: 0
+        activeTab = if (keptTab in 0..2) keptTab else 0   // the tabs renderHome draws
         LogStore.i(TAG, "App started")
         startHeapTimer()
         // Android 13+ needs runtime permission to post notifications.
@@ -233,6 +238,13 @@ class MainActivity : Activity() {
         // Re-render so the notification-permission checkmark reflects any change
         // made in system settings, and day/night theme stays current.
         if (homeShowing) renderHome()
+    }
+
+    // Rotating or folding the phone recreates this screen; onCreate reads the
+    // tab back from here.
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(STATE_TAB, activeTab)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
