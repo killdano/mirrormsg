@@ -583,7 +583,7 @@ object LiveRouter {
         val quiet = System.currentTimeMillis() + MapCardRules.PHOTO_WAIT_MS + MapCardRules.SHOW_TIMEOUT_MS +
             FORCE_OPEN_QUIET_MS
         Mirror.forceOpenQuietUntil[convoId] = quiet
-        val token = MapCard.tokens.add(convoId, ownerServiceId)
+        val token = MapCard.tokens.add(convoId, ownerServiceId, msgId)
         // The card shows who it's from; with no name, the network's.
         val name = sender.ifBlank { ServiceRegistry.byId(ctx, ownerServiceId)?.displayName.orEmpty() }
         // The watch buzzes for a card as for the force-open it replaces: that always
@@ -626,9 +626,13 @@ object LiveRouter {
      * in the MirrorMsg watchapp as a force-open does, on the chat view. With the map app
      * known ([app]), Back from that chat brings it back (MapCard.onThreadClosed).
      */
-    fun openFromCard(convoId: String, ownerServiceId: String, app: String?) {
-        LogStore.i(TAG, "Card opened: opening the chat on the watch (owner=$ownerServiceId, from=${app ?: "?"})")
-        forceOpenWatch(convoId, Schema.VIEW_CHAT, ownerServiceId)
+    fun openFromCard(convoId: String, ownerServiceId: String, app: String?, msgId: String = "") {
+        // A watch that opens a card's own message (IMGCAP_CARD_OPEN) gets its enhanced view;
+        // an older watch, or a card without its message's id, the chat as before.
+        val exact = msgId.isNotEmpty() && (Mirror.watchCaps and Schema.IMGCAP_CARD_OPEN) != 0
+        LogStore.i(TAG, "Card opened: opening the ${if (exact) "message" else "chat"} on the watch (owner=$ownerServiceId, from=${app ?: "?"})")
+        if (exact) forceOpenWatch(convoId, Schema.VIEW_ENHANCED, ownerServiceId, openMsgId = msgId)
+        else forceOpenWatch(convoId, Schema.VIEW_CHAT, ownerServiceId)
         if (app != null) MapCard.markReturn(convoId, app)
     }
 
@@ -760,7 +764,8 @@ object LiveRouter {
      * push streams the full thread itself, so nothing is lost by skipping it.
      */
     private fun forceOpenWatch(convoId: String, openView: Int = Schema.VIEW_CHAT,
-                               ownerServiceId: String = Mirror.activeServiceId) {
+                               ownerServiceId: String = Mirror.activeServiceId,
+                               openMsgId: String? = null) {
         val ctx = Mirror.appContext ?: return
         // Another chat taking the screen ends a "back to the map" return (MapCard).
         MapCard.onForceOpen(convoId)
@@ -782,7 +787,7 @@ object LiveRouter {
                     // to the owner, refresh that account's list + rail, then push the
                     // enhanced frame carrying the convo's row index (KEY_PN_ROW).
                     val svc = PebbleListenerService.instance
-                    svc?.pushForceOpen(convoId, openView, ownerServiceId)
+                    svc?.pushForceOpen(convoId, openView, ownerServiceId, openMsgId)
                     Diag.event("forward", "svc" to ownerServiceId, "via" to "ian",
                         "ms" to Diag.sinceArrival(convoId), "launched" to launched.toString(),
                         "wasOpen" to wasOpen, "ok" to (svc != null), worthy = true)

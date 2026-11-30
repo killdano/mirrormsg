@@ -901,6 +901,8 @@ object Schema {
     const val IMGCAP_CALL = 16       //   calls: a Call row in its reply menu (KEY_THREAD_CALL)
     const val IMGCAP_REACT = 32      //   reactions come only as KEY_REQ_REACT: an emoji in
                                      //   a reply (KEY_REPLY_TEXT) is text, never a reaction
+    const val IMGCAP_CARD_OPEN = 128 //   a card tapped on a map app opens that message's
+                                     //   enhanced view (KEY_OPEN_MSG)
     const val IMGCAP_VOICE_MSG = 256 //   voice messages: a Voice message row in its reply
                                      //   menu (KEY_THREAD_VOICE), the sound in KEY_REC
     val KEY_GIF_TABLE: UInt = 113u   // phone->watch (GIF_START): per frame [u16 bytes]
@@ -1046,6 +1048,10 @@ object Schema {
     val KEY_ACTIVE_SERVICE: UInt = 56u    // phone->watch: index of the active service
     val KEY_HEAP_GUARD: UInt = 57u        // phone->watch (convo frame): low-heap byte floor (0=off)
     val KEY_REQ_SERVICE: UInt   = 57u     // watch->phone: switch to service index N
+    val KEY_OPEN_MSG: UInt = 158u         // phone->watch (OP_MSG force-open, VIEW_ENHANCED; only to a
+                                          // watch that says IMGCAP_CARD_OPEN): FNV-1a of the stable
+                                          // id (thread field 10) of the message a map app's card was
+                                          // tapped for. The watch opens its enhanced view, quietly.
     val KEY_PN_ROW: UInt = 58u            // phone->watch (OP_MSG force-open): row index of the PN's
                                           // convo in the just-pushed list, so the watch sets s_open_row
                                           // to match (reply routing fallback + thread-cache key correctness)

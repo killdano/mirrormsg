@@ -4,6 +4,7 @@
 
 <!-- One line per user-visible change, in plain words. -->
 - Voice messages from the watch: record one on a Pebble Time 2 or Round 2 and it goes as a voice note, in chats that take them. The watch shows whether it went.
+- Tapping a message card in a map app on a Pebble Time 2 opens that message on the watch, not just its chat.
 - Message cards in MirrorMap and MirrorMov show emoji: ones the watch can't draw become the closest it can.
 - Night mode for the watch is now On, Off or Auto in Settings. Auto matches your phone's dark theme, and an open watch app switches as soon as the phone's theme changes.
 - Facebook Messenger chats with one person show that person's name on the watch, instead of "(no name)" or "username".

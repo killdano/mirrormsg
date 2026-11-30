@@ -66,6 +66,8 @@ object MapCardRules {
     const val MARK_TTL_MS = 30L * 60 * 1000
     /** Tokens remembered, so an event for an older card still finds its chat. */
     const val MAX_TOKENS = 8
+    // A card's "opened" again within this is a repeat, not a second tap (CardTokens.open).
+    const val REOPEN_MS = 5_000L
     /** The sender's photo on the card: its size on the watch, in px. */
     const val PHOTO_PX = 41
     /**
@@ -138,11 +140,11 @@ object MapCardRules {
  * Int.MAX_VALUE they start again at 1. Thread-safe.
  */
 class CardTokens(private val max: Int = MapCardRules.MAX_TOKENS, start: Int = 0) {
-    class Entry(val convoId: String, val ownerServiceId: String) {
+    class Entry(val convoId: String, val ownerServiceId: String, val msgId: String = "") {
         /** The map app Dash said the card went to (from its RESULT), if it said. */
         @Volatile var app: String? = null
-        /** The card was opened (guarded by the table's lock). */
-        var opened: Boolean = false
+        /** When the card was last opened, [MapCardRules.REOPEN_MS] apart (guarded by the table's lock; 0 never). */
+        var openedAt: Long = 0
         // The chat id never in a log line.
         override fun toString(): String = "Entry(owner=$ownerServiceId, app=$app)"
     }
@@ -150,22 +152,27 @@ class CardTokens(private val max: Int = MapCardRules.MAX_TOKENS, start: Int = 0)
     private var last = start
     private val entries = LinkedHashMap<Int, Entry>()
 
-    /** A new token for a card about [convoId] of [ownerServiceId]. */
-    @Synchronized fun add(convoId: String, ownerServiceId: String): Int {
+    /** A new token for a card about message [msgId] of [convoId] of [ownerServiceId]. */
+    @Synchronized fun add(convoId: String, ownerServiceId: String, msgId: String = ""): Int {
         last = if (last <= 0 || last == Int.MAX_VALUE) 1 else last + 1
         entries.remove(last)
-        entries[last] = Entry(convoId, ownerServiceId)
+        entries[last] = Entry(convoId, ownerServiceId, msgId)
         while (entries.size > max) entries.remove(entries.keys.first())
         return last
     }
 
     @Synchronized fun get(token: Int): Entry? = if (token > 0) entries[token] else null
 
-    /** [token]'s entry the first time its card is opened; null after that, or when unknown. */
-    @Synchronized fun firstOpen(token: Int): Entry? {
+    /**
+     * [token]'s entry when its card is opened at [nowMs] (a monotonic clock); null when
+     * unknown, or when it was opened less than [MapCardRules.REOPEN_MS] before: a repeated
+     * "opened" must not open the chat twice, but a card brought back on the watch and
+     * tapped again opens it again.
+     */
+    @Synchronized fun open(token: Int, nowMs: Long): Entry? {
         val e = get(token) ?: return null
-        if (e.opened) return null
-        e.opened = true
+        if (e.openedAt != 0L && nowMs - e.openedAt < MapCardRules.REOPEN_MS) return null
+        e.openedAt = if (nowMs == 0L) 1L else nowMs
         return e
     }
 
