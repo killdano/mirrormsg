@@ -323,20 +323,26 @@ class MainActivity : Activity() {
         LogStore.i(TAG, "Opened from notification for convo $convoId (owner=${owner ?: "?"}) — opening watchapp")
         // startAppOnTheWatch is a suspend fun, so run it in a coroutine.
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            // A force-open under way: the watchapp open's own list refreshes leave the
+            // list to it (PebbleListenerService.openRefreshMayStream).
+            Mirror.forceOpensUnderWay.incrementAndGet()
             try {
                 val sender = Mirror.sender(this@MainActivity)
                 // Set the open-convo target so the watch lands on this thread.
                 Mirror.currentOpenConvoId = convoId
+                val closes = Mirror.watchCloses
                 val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
                 LogStore.i(TAG, "startAppOnTheWatch -> $launched")
                 // Give the watchapp a moment to boot, then push this thread: on its own
                 // account (switching to it) when the notification says which.
                 kotlinx.coroutines.delay(1200)
                 val pls = PebbleListenerService.instance
-                if (owner != null) pls?.pushForceOpen(convoId, Schema.VIEW_CHAT, owner)
+                if (owner != null) pls?.pushForceOpen(convoId, Schema.VIEW_CHAT, owner, closesAtLaunch = closes)
                 else pls?.pushThreadUpdate(convoId)
             } catch (e: Exception) {
                 LogStore.e(TAG, "notification watch-open failed", e)
+            } finally {
+                Mirror.forceOpensUnderWay.decrementAndGet()
             }
         }
     }
