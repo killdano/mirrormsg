@@ -524,6 +524,36 @@ class PebbleListenerService : BasePebbleListenerService() {
         MessageStore.version(this, convoId) != threadSent[convoId]
 
     /**
+     * [MessageStore.merge] for a chat the watch may be showing, answering how many
+     * messages it would see differently: new ones, and stored ones that just gained
+     * their media or text (a status change alone shows nothing on the watch).
+     */
+    private fun mergeForWatch(convoId: String, msgs: JSONArray): Int = synchronized(MessageStore) {
+        MessageStore.merge(this, convoId, msgs)
+        MessageStore.lastMergeChanged
+    }
+
+    /**
+     * The open chat's newest span after a reply went out ([what] names the path), only
+     * when the watch lacks something: [changed] messages the refresh's merge just
+     * brought, or ones the chat's last thread push didn't carry. The network's echo of
+     * the sent message has usually reached the watch already as a live push (and the
+     * watch asked for what it needed of it); the same span again was only a second
+     * redraw over it.
+     */
+    private suspend fun pushAfterSend(convoId: String, changed: Int, what: String) {
+        if (Mirror.currentOpenConvoId != convoId) return
+        // Taken before the load, as in pushThreadUpdate.
+        val ver = MessageStore.version(this, convoId)
+        if (changed == 0 && ver == threadSent[convoId]) {
+            LogStore.i(TAG, "$what: convo $convoId already sent with its newest messages; not sent again")
+            return
+        }
+        streamMessages(convoId, MessageStore.loadAsThreadJson(this, convoId))
+        threadSent[convoId] = ver
+    }
+
+    /**
      * A force-open that was asked for while another for the same chat was under way
      * (LiveRouter rides a burst of messages on the one under way). That one has just
      * sent the chat's list and thread, so this sends only the chat's newest span,
@@ -1163,12 +1193,10 @@ class PebbleListenerService : BasePebbleListenerService() {
                 delay(800)
                 val json = svc.fetchMessages(convoId, FETCH_COUNT, "")
                 val msgs = JSONObject(json).optJSONArray("messages") ?: JSONArray()
-                MessageStore.merge(this@PebbleListenerService, convoId, msgs)
+                val changed = mergeForWatch(convoId, msgs)
                 Mirror.invalidateConvoList()
                 refreshConversationList()
-                if (Mirror.currentOpenConvoId == convoId) {
-                    streamMessages(convoId, MessageStore.loadAsThreadJson(this@PebbleListenerService, convoId))
-                }
+                pushAfterSend(convoId, changed, "Reply refresh")
             } catch (e: Exception) {
                 LogStore.e(TAG, "refreshAfterReply failed", e)
             }
@@ -1369,10 +1397,11 @@ class PebbleListenerService : BasePebbleListenerService() {
             }
         } else {
             // A reply optimistically inserts itself in the service; re-push the open
-            // thread after a beat so the watch reflects it.
+            // thread after a beat so the watch reflects it, unless a live push has
+            // already carried it there.
             if (Mirror.currentOpenConvoId == convoId) {
                 delay(700)
-                streamMessages(convoId, MessageStore.loadAsThreadJson(this, convoId))
+                pushAfterSend(convoId, 0, "Reply-to refresh")
             }
         }
         return true
@@ -1573,15 +1602,12 @@ class PebbleListenerService : BasePebbleListenerService() {
             if (refused) return false
 
             // Re-fetch after a short delay so the sent message lands in the store
-            // and gets pushed to the watch.
+            // and gets pushed to the watch (when its live echo hasn't already).
             delay(800)
             try {
                 val json = svc.fetchMessages(convoId, FETCH_COUNT, "")
                 val msgs = JSONObject(json).optJSONArray("messages") ?: JSONArray()
-                MessageStore.merge(this, convoId, msgs)
-                if (Mirror.currentOpenConvoId == convoId) {
-                    streamMessages(convoId, MessageStore.loadAsThreadJson(this, convoId))
-                }
+                pushAfterSend(convoId, mergeForWatch(convoId, msgs), "Post-send refresh")
             } catch (e: Exception) {
                 LogStore.e(TAG, "post-send refresh failed", e)
             }
