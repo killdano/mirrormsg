@@ -1961,7 +1961,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 val f = svc.fetchMessages(convoId, FETCH_COUNT, "")
                 MessageStore.merge(this, convoId, JSONObject(f).optJSONArray("messages") ?: JSONArray())
             } catch (e: Exception) {
-                LogStore.w(TAG, "New chat: the chat's messages didn't come (${e.message?.take(120)})")
+                LogStore.w(TAG, "New chat: the chat's messages didn't come (${Pii.err(e.message?.take(120))})")
                 0
             }
             LogStore.i(TAG, "New chat: ${if (hasStored) "stored" else "none stored"}, catch-up added $added " +
