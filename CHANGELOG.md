@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- One line per user-visible change, in plain words. -->
+- A reply sent from the watch shows up in the chat once, without the chat being sent to the watch again two more times right after.
 - Starting a new chat from the watch with someone you already text opens your conversation with its messages, instead of an empty chat first.
 - When a new message opens the watch app, the phone sends the chat list once instead of several times, so the message and its pictures arrive sooner. Two quick messages in one chat open the watch once, and nothing more is sent after you close the watch app.
 - Voice messages from the watch: record one on a Pebble Time 2 or Round 2 and it goes as a voice note, in chats that take them. The watch shows whether it went.
