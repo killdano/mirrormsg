@@ -70,20 +70,36 @@ object Diag {
 
     // ---- Message timing ---------------------------------------------------------
 
-    /** When the newest incoming message of each chat arrived, for the time to the watch. */
-    private val arrived = object : LinkedHashMap<String, Long>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 64
+    /** A chat's newest incoming message: when it arrived, and the ways that already reported it. */
+    private class Arrival(val t: Long) {
+        val reported = HashSet<String>(4)
+    }
+
+    /** The newest incoming message of each chat, for the time to the watch. */
+    private val arrived = object : LinkedHashMap<String, Arrival>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Arrival>?): Boolean = size > 64
     }
 
     /** A new incoming message in chat [convoId] is on its way to the watch. */
     fun arrivedNow(convoId: String) {
         if (!active) return
-        synchronized(arrived) { arrived[convoId] = System.currentTimeMillis() }
+        synchronized(arrived) { arrived[convoId] = Arrival(System.currentTimeMillis()) }
     }
 
-    /** Milliseconds since the newest incoming message of [convoId] arrived, or -1. */
-    fun sinceArrival(convoId: String): Long {
-        val t = synchronized(arrived) { arrived[convoId] } ?: return -1
+    /**
+     * Milliseconds since the newest incoming message of [convoId] arrived, for
+     * the first `forward` by way of [via] after it; -1 when none arrived, or when
+     * that way already reported it. A later push that no new message caused (the
+     * user's own reply, a re-sync, a repaint) would otherwise count from an
+     * arrival the watch had long had. Each way (notification, force-open, thread,
+     * coalesced) reports it once: one message can go to the watch by more than one.
+     */
+    fun sinceArrival(convoId: String, via: String): Long {
+        val t = synchronized(arrived) {
+            val a = arrived[convoId] ?: return -1
+            if (!a.reported.add(via)) return -1
+            a.t
+        }
         return System.currentTimeMillis() - t
     }
 }
