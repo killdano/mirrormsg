@@ -350,7 +350,7 @@ object Notifier {
         mgr.notify(notifIdFor(convoId), n)
         // Diagnostic logs (test builds): the Pebble app mirrors this to the watch.
         Diag.event("forward", "svc" to ownerServiceId, "via" to "notification",
-            "ms" to Diag.sinceArrival(convoId), "pic" to (picture != null), worthy = true)
+            "ms" to Diag.sinceArrival(convoId, "notification"), "pic" to (picture != null), worthy = true)
 
         // No photo on the phone yet for a chat that may have one: fetch it in the
         // background, so the chat's next notification has it. (This one isn't posted

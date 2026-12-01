@@ -788,7 +788,7 @@ object LiveRouter {
         if (rides) {
             LogStore.i(TAG, "forceOpenWatch: one for convo $convoId is under way; this one rides on it (view=$openView)")
             Diag.event("forward", "svc" to ownerServiceId, "via" to "coalesced",
-                "ms" to Diag.sinceArrival(convoId), worthy = true)
+                "ms" to Diag.sinceArrival(convoId, "coalesced"), worthy = true)
             return
         }
         Mirror.forceOpensUnderWay.incrementAndGet()
@@ -863,7 +863,7 @@ object LiveRouter {
         val svc = PebbleListenerService.instance
         svc?.pushForceOpen(convoId, openView, ownerServiceId, openMsgId, closesAtLaunch)
         Diag.event("forward", "svc" to ownerServiceId, "via" to "ian",
-            "ms" to Diag.sinceArrival(convoId), "launched" to launched.toString(),
+            "ms" to Diag.sinceArrival(convoId, "ian"), "launched" to launched.toString(),
             "wasOpen" to wasOpen, "ok" to (svc != null), worthy = true)
     }
 

@@ -506,7 +506,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             streamMessages(convoId, json, openView, pnRow, reactionOnly, openMsgId = openMsgId)
             threadSent[convoId] = ver
             LogStore.i(TAG, "Live thread update pushed for convo $convoId (view=$openView${if (reactionOnly) " reactOnly" else ""})")
-            if (!reactionOnly) Diag.event("forward", "via" to "thread", "ms" to Diag.sinceArrival(convoId),
+            if (!reactionOnly) Diag.event("forward", "via" to "thread", "ms" to Diag.sinceArrival(convoId, "thread"),
                 "bytes" to json.length, "ok" to true, worthy = true)
         } catch (e: Exception) {
             LogStore.e(TAG, "pushThreadUpdate failed", e)
