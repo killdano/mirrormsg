@@ -8,7 +8,10 @@ import android.os.Build
 import android.text.InputType
 import android.widget.EditText
 import android.widget.FrameLayout
+import com.dano.mirrormsg.Diag
 import com.dano.mirrormsg.LogStore
+import com.dano.mirrormsg.MainActivity
+import com.dano.mirrormsg.ServiceRegistry
 import com.dano.mirrormsg.Vault
 import com.dano.mirrormsg.testbuild.TestBuilds
 import com.mirrorapps.kit.KitHost
@@ -22,6 +25,10 @@ import com.mirrorapps.kit.KitLog
  * Feedback screen asks for it only while none is set; Settings > Test builds
  * changes or clears it ([editOwnerCode]). The release source set has a no-op
  * copy of this object.
+ *
+ * The kit is set up when the app's process starts ([start], from TestBuildApp),
+ * so the diagnostic logs ([MsgDiagSink]) record whether or not the Feedback
+ * screen was opened.
  */
 internal object FeedbackFlavor {
     val available: Boolean = true
@@ -36,6 +43,21 @@ internal object FeedbackFlavor {
      * Opens the Feedback screen as the home screen's last tab: it draws [tabs]
      * (the other tabs' labels, in order) with Feedback selected after them.
      */
+    /**
+     * When the app's process starts: sets up the kit and the diagnostic logs.
+     * Without a code nothing is recorded or asked; with one, the backend says
+     * whether to record (always for the owner's code).
+     */
+    fun start(context: Context) {
+        try {
+            init(context)
+            Diag.sink = MsgDiagSink
+            MsgDiagnostics.powerNow()
+        } catch (t: Throwable) {
+            LogStore.e(TAG, "Feedback: diagnostic logs didn't start", t)
+        }
+    }
+
     fun open(activity: Activity, tabs: List<String>) {
         try {
             init(activity)
@@ -131,9 +153,30 @@ internal object FeedbackFlavor {
                     Vault.putString(prefs, KEY_CODE, it ?: "")
                     if (!it.isNullOrBlank()) TestBuilds.ownerCodeSet()
                 },
+                // The networks' ids ("whatsapp", "tgnative") are code words, never accounts.
+                extraWords = { ServiceRegistry.available(app).map { it.id } },
+                // A Feedback screen the share sheet opened ("MirrorMsg Feedback") draws
+                // the home tabs too; a tap on one opens the home screen on it.
+                homeTabs = MainActivity.HOME_TABS.map { it.first },
+                openHome = { activity, position -> openHome(activity, position) },
             ),
         )
         LogStore.i(TAG, "Feedback: kit set up")
+    }
+
+    /**
+     * A home tab tapped on a Feedback screen that the share sheet opened over
+     * another app: MirrorMsg's home screen, in its own task, on that tab.
+     * Whatever MirrorMsg had open over its home screen (its own Feedback
+     * screen, say) closes, as the tab row there would.
+     */
+    private fun openHome(activity: Activity, position: Int) {
+        val tab = MainActivity.HOME_TABS.getOrNull(position)?.second ?: return
+        activity.startActivity(
+            Intent(activity, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_HOME_TAB, tab),
+        )
     }
 
     private const val TAG = "Feedback"
@@ -141,7 +184,10 @@ internal object FeedbackFlavor {
 
 /**
  * The kit logs into the app's log, and a bug report attaches that log. Every
- * line in it was scrubbed when it was written (LogStore.scrub).
+ * line in it was scrubbed when it was written (LogStore.scrub), and goes
+ * through the log filter before it's attached (MsgFeedback.reportLog): tagged
+ * names and message text become lengths and shapes, and any word that isn't
+ * one of the app's own log words becomes its shape.
  */
 private object MsgKitLog : KitLog {
     override fun d(tag: String, message: String) = LogStore.d(tag, message)
@@ -149,5 +195,5 @@ private object MsgKitLog : KitLog {
     override fun w(tag: String, message: String, t: Throwable?) =
         LogStore.w(tag, message + (t?.let { " :: ${it.javaClass.simpleName}" } ?: ""))
 
-    override fun snapshotForReport(): String = LogStore.dump()
+    override fun snapshotForReport(): String = MsgFeedback.reportLog(LogStore.dumpTagged())
 }

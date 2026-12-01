@@ -45,7 +45,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
 
     init {
         // The watch shows the Following timeline newest on top (held in memory, so every launch).
-        try { Mirror.setFeed(FEED_ID) } catch (t: Throwable) { LogStore.w(TAG, "X: feed mode not set: ${t.message}") }
+        try { Mirror.setFeed(FEED_ID) } catch (t: Throwable) { LogStore.w(TAG, "X: feed mode not set: ${Pii.err(t.message)}") }
     }
 
     override fun isLoggedIn(): Boolean =
@@ -113,7 +113,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
         val raw = try {
             b.fetchMessages(conversationId, count, cursor)
         } catch (e: Throwable) {
-            LogStore.w(TAG, "X fetchMessages failed: ${e.message}")
+            LogStore.w(TAG, "X fetchMessages failed: ${Pii.err(e.message)}")
             return EMPTY_MESSAGES
         }
         val obj = try { JSONObject(raw) } catch (_: Throwable) { return EMPTY_MESSAGES }
@@ -200,7 +200,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
         val obj = try {
             JSONObject(b.tweetReplyPage(postId, cursor))
         } catch (t: Throwable) {
-            LogStore.w(TAG, "X replies failed: ${t.message}")
+            LogStore.w(TAG, "X replies failed: ${Pii.err(t.message)}")
             return EMPTY_MESSAGES
         }
         val rows = obj.optJSONArray("messages") ?: JSONArray()
@@ -221,7 +221,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
         return try {
             b.markRead(conversationId, messageId)
         } catch (t: Throwable) {
-            LogStore.w(TAG, "X markRead failed: ${t.message}")
+            LogStore.w(TAG, "X markRead failed: ${Pii.err(t.message)}")
             errJson(t.message ?: "mark read failed")
         }
     }
@@ -275,7 +275,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
                         fpsFloor.toLong(), maxFrames.toLong(), gifBytes.toLong(), startRung.toLong())
                 }
             } catch (t: Throwable) {
-                LogStore.w(TAG, "X GIF encode failed: ${t.message}")
+                LogStore.w(TAG, "X GIF encode failed: ${Pii.err(t.message)}")
                 ""
             }
         }
@@ -287,7 +287,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
                 fpsFloor.toLong(), maxFrames.toLong(), gifBytes.toLong(), startRung.toLong()
             )
         } catch (t: Throwable) {
-            LogStore.w(TAG, "X downloadMediaForWatch failed: ${t.message}")
+            LogStore.w(TAG, "X downloadMediaForWatch failed: ${Pii.err(t.message)}")
             ""
         }
     }
@@ -303,7 +303,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
         return try {
             b.downloadMediaToFile(id, path)
         } catch (t: Throwable) {
-            LogStore.w(TAG, "X media file failed: ${t.message}")
+            LogStore.w(TAG, "X media file failed: ${Pii.err(t.message)}")
             -1L
         }
     }
@@ -412,10 +412,10 @@ class XService : MessagingService, ReplySource, ReactionRemover {
                         "LOGGED_OUT" -> {
                             sessionExpired = true
                             LogStore.w(TAG, "X rejected the saved session: " +
-                                JSONObject(jsonPayload).optString("reason").take(200))
+                                Pii.err(JSONObject(jsonPayload).optString("reason").take(200)))
                         }
-                        "XDIAG" -> LogStore.i(TAG, "X: " + JSONObject(jsonPayload).optString("d"))
-                        "XLOG" -> LogStore.w(TAG, "X lib: " + JSONObject(jsonPayload).optString("z"))
+                        "XDIAG" -> LogStore.i(TAG, "X: " + Pii.err(JSONObject(jsonPayload).optString("d")))
+                        "XLOG" -> LogStore.w(TAG, "X lib: " + Pii.err(JSONObject(jsonPayload).optString("z")))
                     }
                 } catch (t: Throwable) {
                     LogStore.e(TAG, "X event $eventType failed", t)
@@ -492,7 +492,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
                 } catch (t: Throwable) {
                     if (gen != connectGen || sessionExpired) return
                     try { b.disconnect() } catch (_: Throwable) {}
-                    LogStore.w(TAG, "X connect failed (${t.message}); retrying in ${waitMs / 1000}s")
+                    LogStore.w(TAG, "X connect failed (${Pii.err(t.message)}); retrying in ${waitMs / 1000}s")
                 }
                 try { Thread.sleep(waitMs) } catch (_: InterruptedException) { return }
                 waitMs = minOf(waitMs * 2, 300_000L)
@@ -515,7 +515,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
                 try {
                     b.downloadMediaToFile(id, f.path) > 0
                 } catch (t: Throwable) {
-                    LogStore.w(TAG, "X media download failed: ${t.message}")
+                    LogStore.w(TAG, "X media download failed: ${Pii.err(t.message)}")
                     false
                 }
             }
@@ -689,7 +689,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
                 Mirror.putCachedConvoJson(rootJson(), "$ID|0|")
                 prefs.edit().putBoolean(ROOT_V2, true).apply()
             } catch (t: Throwable) {
-                LogStore.w(TAG, "X root list cache update failed: ${t.message}")
+                LogStore.w(TAG, "X root list cache update failed: ${Pii.err(t.message)}")
             }
         }
 
@@ -775,7 +775,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
                 val raw = try {
                     b.fetchFeed(request, count.coerceIn(1L, FEED_PAGE))
                 } catch (t: Throwable) {
-                    LogStore.w(TAG, "X feed failed: ${t.message}")
+                    LogStore.w(TAG, "X feed failed: ${Pii.err(t.message)}")
                     null
                 } ?: break
                 val obj = try { JSONObject(raw) } catch (_: Throwable) { null } ?: break
@@ -901,7 +901,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
                 b.likeTweet(postId)
                 JSONObject().put("messageId", target).toString()
             } catch (t: Throwable) {
-                LogStore.w(TAG, "X like failed: ${t.message}")
+                LogStore.w(TAG, "X like failed: ${Pii.err(t.message)}")
                 errJson(t.message ?: "like failed")
             }
         }
@@ -914,7 +914,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
                 b.unlikeTweet(postId)
                 JSONObject().put("messageId", target).toString()
             } catch (t: Throwable) {
-                LogStore.w(TAG, "X unlike failed: ${t.message}")
+                LogStore.w(TAG, "X unlike failed: ${Pii.err(t.message)}")
                 errJson(t.message ?: "unlike failed")
             }
         }
@@ -926,7 +926,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
             val result = try {
                 b.replyToTweet(postId, text)
             } catch (t: Throwable) {
-                LogStore.w(TAG, "X reply to a post failed: ${t.message}")
+                LogStore.w(TAG, "X reply to a post failed: ${Pii.err(t.message)}")
                 return errJson(t.message ?: "reply failed")
             }
             val sentId = (try { JSONObject(result).optString("messageId") } catch (_: Throwable) { "" })
@@ -944,7 +944,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
                         .put("replyCount", 0L)
                     MessageStore.merge(ctx, FEED_ID, JSONArray().put(feedStoreMessage(r)))
                 } catch (t: Throwable) {
-                    LogStore.w(TAG, "X reply echo failed: ${t.message}")
+                    LogStore.w(TAG, "X reply echo failed: ${Pii.err(t.message)}")
                 }
             }
             return JSONObject().put("messageId", sentId).toString()
@@ -957,7 +957,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
             val raw = try {
                 b.tweetReplies(postId, REPLIES_SHOWN)
             } catch (t: Throwable) {
-                LogStore.w(TAG, "X replies failed: ${t.message}")
+                LogStore.w(TAG, "X replies failed: ${Pii.err(t.message)}")
                 return null
             }
             val arr = try { JSONObject(raw).optJSONArray("replies") } catch (_: Throwable) { null } ?: return null
@@ -1015,7 +1015,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
                 Mirror.invalidateConvoList()
                 svc.scope.launch { svc.refreshConversationList() }
             } catch (t: Throwable) {
-                LogStore.w(TAG, "X list refresh failed: ${t.message}")
+                LogStore.w(TAG, "X list refresh failed: ${Pii.err(t.message)}")
             }
         }
 
@@ -1035,7 +1035,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
                         }
                     }
                 } catch (t: Throwable) {
-                    LogStore.w(TAG, "X conversation cache unreadable: ${t.message}")
+                    LogStore.w(TAG, "X conversation cache unreadable: ${Pii.err(t.message)}")
                 }
                 convosLoaded = true
             }
@@ -1062,7 +1062,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
                     tmp.renameTo(dst)
                 }
             } catch (t: Throwable) {
-                LogStore.w(TAG, "X conversation cache write failed: ${t.message}")
+                LogStore.w(TAG, "X conversation cache write failed: ${Pii.err(t.message)}")
             }
         }
 

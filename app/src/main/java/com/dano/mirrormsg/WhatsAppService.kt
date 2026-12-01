@@ -67,7 +67,7 @@ class WhatsAppService : MessagingService, ReactionRemover {
                     ReactionStore.handleBridgeEvent(jsonPayload)
                     try {
                         val o = org.json.JSONObject(jsonPayload)
-                        LogStore.i(TAG, "WA reaction ${o.optString("op")} msg=..${o.optString("msg").takeLast(8)}")
+                        LogStore.i(TAG, "WA reaction ${Pii.err(o.optString("op"))} msg=..${Pii.err(o.optString("msg").takeLast(8))}")
                     } catch (_: Exception) {}
                     // The reaction is now in the store, but it rides on no message, so
                     // nothing re-pushes the thread. If a WhatsApp thread is open, refresh
@@ -109,7 +109,7 @@ class WhatsAppService : MessagingService, ReactionRemover {
                     try { waBridge?.consolidateLidChats() } catch (_: Throwable) {}
                 }
                 // Diagnostic strings from the bridge -> exportable log.
-                "DIAG" -> LogStore.i(TAG, jsonPayload)
+                "DIAG" -> LogStore.i(TAG, Pii.err(jsonPayload))
                 else -> { /* EVENT goType=… traffic — ignored in normal operation */ }
             }
         }
@@ -159,7 +159,7 @@ class WhatsAppService : MessagingService, ReactionRemover {
             b.connect()   // throws on hard failure; "already connected" is benign
             true
         } catch (e: Throwable) {
-            LogStore.w(TAG, "WhatsApp connect: ${e.message}")
+            LogStore.w(TAG, "WhatsApp connect: ${Pii.err(e.message)}")
             connected
         }
     }
@@ -222,7 +222,7 @@ class WhatsAppService : MessagingService, ReactionRemover {
         val b = ensureBridge() ?: return false
         if (connected) { pairingListener?.invoke("CONNECTED", "{}"); return true }
         return try { b.connect(); true } catch (e: Throwable) {
-            LogStore.w(TAG, "WhatsApp beginPairing: ${e.message}"); connected
+            LogStore.w(TAG, "WhatsApp beginPairing: ${Pii.err(e.message)}"); connected
         }
     }
 
@@ -321,6 +321,25 @@ class WhatsAppService : MessagingService, ReactionRemover {
         } catch (e: Throwable) {
             LogStore.e(TAG, "optimistic echo of sent WhatsApp message failed", e)
         }
+        return result
+    }
+
+    // A voice note (VoiceRec, from the watch's microphone): any chat. whatsmeow won't loop
+    // our own send back, so it's echoed into the store like a sent text, as the bridge
+    // shows a received one ("[Voice message]").
+    override fun sendsVoiceNotes(conversationId: String): Boolean = true
+
+    override fun sendVoiceNote(conversationId: String, oggOpus: java.io.File, seconds: Int, waveform: ByteArray): String {
+        val result = try {
+            ensureBridge()?.sendVoice(conversationId, oggOpus.absolutePath, seconds.toLong(),
+                android.util.Base64.encodeToString(waveform, android.util.Base64.NO_WRAP))
+                ?: return "{\"error\":\"whatsapp bridge unavailable\"}"
+        } catch (e: Throwable) {
+            LogStore.e(TAG, "WhatsApp voice note failed", e)
+            return org.json.JSONObject().put("error", e.message ?: "failed").toString()
+        }
+        val sentId = try { org.json.JSONObject(result).optString("messageId") } catch (_: Throwable) { "" }
+        optimisticEcho(conversationId, "[Voice message]", sentId, "")
         return result
     }
 

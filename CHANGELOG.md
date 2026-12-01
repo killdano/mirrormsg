@@ -3,6 +3,14 @@
 ## Unreleased
 
 <!-- One line per user-visible change, in plain words. -->
+- When a new message opens the watch app, the phone sends the chat list once instead of several times, so the message and its pictures arrive sooner. Two quick messages in one chat open the watch once, and nothing more is sent after you close the watch app.
+- Voice messages from the watch: record one on a Pebble Time 2 or Round 2 and it goes as a voice note, in chats that take them. The watch shows whether it went.
+- Tapping a message card in a map app on a Pebble Time 2 opens that message on the watch, not just its chat.
+- Message cards in MirrorMap and MirrorMov show emoji: ones the watch can't draw become the closest it can.
+- Night mode for the watch is now On, Off or Auto in Settings. Auto matches your phone's dark theme, and an open watch app switches as soon as the phone's theme changes.
+- Facebook Messenger chats with one person show that person's name on the watch, instead of "(no name)" or "username".
+- After you sign back in to Google Messages, the watch shows your Google chats instead of an empty list, and opening the watch app brings its chat list up to date.
+- Signing in to Google Messages no longer stops with "Pairing didn't finish" while you are still entering your password or confirming the sign-in on your phone.
 - MirrorMap Dash can send your Dash Cam link to the chats you pick.
 - Calls from the watch: call a text, WhatsApp, Signal or Telegram chat from the watch's reply menu. The call starts on your phone. Turn it on in Settings.
 - Reactions picked on the watch always go as reactions, and emoji picked to write always go as text.
@@ -13,4 +21,7 @@
 - Start a new chat from the watch with someone on Google Messages, WhatsApp, Telegram, Signal or Discord: New chat at the top of the watch's account switcher lists your contacts, and saying or typing part of a name finds them.
 - The Emoji substitution setting shows only for the Pebble Time and Time Steel. The Time 2 shows every emoji as sent.
 - Google Messages pairing no longer stops with "Pairing didn't finish" right after the emoji appears.
-- Image quality is now one setting, from Faster to Sharper. Tall pictures no longer come out squashed.
+- The Image quality settings are simpler: four controls instead of eight, in plain words. Flat backgrounds in pictures, like those in screenshots, now show as one clean color and take less watch memory. Tall pictures no longer come out squashed.
+- When MirrorMap or MirrorMov is open on a Pebble Time 2, a new message shows as a small card inside it, with the sender's photo, in a colour for its network chosen to stay easy to read, instead of closing it (needs MirrorMap Dash). Tap the card to open the chat; Back from the chat takes you back to the map.
+- Google Messages chats open with their messages again instead of an empty chat.
+- Rotating or folding your phone keeps the app on the tab you were on instead of going back to Networks.

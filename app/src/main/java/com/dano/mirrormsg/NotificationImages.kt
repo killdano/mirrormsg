@@ -97,7 +97,7 @@ object NotificationImages {
                 // "dimensions" is the source photo's real size. If it's much larger
                 // than the inline preview, this stage carries a placeholder and the
                 // full media reference is still coming — worth waiting for.
-                LogStore.i(TAG, "mediaContent has no id; fields=${keys.joinToString(",")} dimensions=${media.opt("dimensions")} size=${media.opt("size")} name=${media.optString("mediaName")}")
+                LogStore.i(TAG, "mediaContent has no id; fields=${Pii.err(keys.joinToString(","))} dimensions=${Pii.err(media.opt("dimensions"))} size=${Pii.err(media.opt("size"))} name=${Pii.msg(media.optString("mediaName"))}")
             }
         }
         val ref = Ref(mediaId, keyB64, inlineB64)
@@ -152,7 +152,7 @@ object NotificationImages {
             }
             val o = JSONObject(json)
             if (!o.has("w")) {
-                LogStore.w(TAG, "Notification image fetch failed: ${o.optString("error", "no w")}")
+                LogStore.w(TAG, "Notification image fetch failed: ${Pii.err(o.optString("error", "no w"))}")
                 return inline
             }
             val bmp = fromGColor8(o)
@@ -162,7 +162,7 @@ object NotificationImages {
             }
             return inline
         } catch (e: Throwable) {
-            LogStore.w(TAG, "Notification image unavailable: ${e.message}")
+            LogStore.w(TAG, "Notification image unavailable: ${Pii.err(e.message)}")
             return null
         }
     }
@@ -180,7 +180,7 @@ object NotificationImages {
             val opts = BitmapFactory.Options().apply { inSampleSize = sample }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
         } catch (e: Throwable) {
-            LogStore.w(TAG, "Inline image decode failed: ${e.message}")
+            LogStore.w(TAG, "Inline image decode failed: ${Pii.err(e.message)}")
             null
         }
     }

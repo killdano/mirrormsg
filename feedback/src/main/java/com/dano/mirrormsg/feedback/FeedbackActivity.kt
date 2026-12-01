@@ -3,6 +3,7 @@ package com.dano.mirrormsg.feedback
 import android.annotation.SuppressLint
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -51,32 +52,50 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mirrorapps.kit.KitColors
 import com.mirrorapps.kit.feedback.FeedbackPane
+import com.mirrorapps.kit.sessions.SessionSharingSection
 
 /**
  * The Feedback screen, the last tab of the app's home screen: MirrorMsg's
  * header and the home tabs (Feedback selected), the owner code card while no
- * code is set (Settings > Test builds changes or clears a saved one), then
- * the kit's Feedback chat, which shows "Logs in bug reports" at its top (the
- * same chat as the other apps). A tap on another tab closes it, and the home
- * screen shows that tab. Test builds only.
+ * code is set (Settings > Test builds changes or clears a saved one), the
+ * "Diagnostic logs" switch once one is ([MsgDiagnostics]), then the kit's
+ * Feedback chat, which shows "Logs in bug reports" at its top (the same chat
+ * as the other apps). A tap on another tab closes it, and the home screen
+ * shows that tab. Test builds only.
+ *
+ * It's also "MirrorMsg Feedback" in Android's share sheet (the ShareToFeedback
+ * alias): the shared pictures go into the chat's draft ([SharedPictures]),
+ * and the screen opens over the app that shared them, so Back returns there.
+ * A home tab tapped on it opens MirrorMsg's home screen on that tab.
  */
 class FeedbackActivity : ComponentActivity() {
+    /** Opened from the share sheet rather than from the home screen's tab row. */
+    private var fromShare = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        fromShare = SharedPictures.isShare(intent)
         // Recreated on its own after the process died: the app sets the kit
-        // up when it opens this screen, so go back to the app.
+        // up when it opens this screen, so go back to the app. (The test
+        // builds' Application sets it up when the process starts, so a share
+        // finds it ready.)
         if (!MsgFeedback.isInitialized) {
+            if (fromShare) Toast.makeText(this, "Feedback isn't ready. Open MirrorMsg and share again.", Toast.LENGTH_LONG).show()
             finish()
             return
         }
         // A tab of the home screen: no slide in or out (below Android 14,
-        // MsgFeedback.open and showTab turn the slide off).
-        if (Build.VERSION.SDK_INT >= 34) {
+        // MsgFeedback.open and showTab turn the slide off). From the share
+        // sheet it opens like any other screen.
+        if (!fromShare && Build.VERSION.SDK_INT >= 34) {
             overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
         }
         enableEdgeToEdge()
-        val tabs = MsgFeedback.tabs(intent)
+        val tabs = if (fromShare) MsgFeedback.homeTabs() else MsgFeedback.tabs(intent)
+        // The shared pictures, once: not again when a rotation or a fold
+        // recreates the screen.
+        if (fromShare && savedInstanceState == null) MsgFeedback.shareIn(this, intent)
         setContent {
             val dark = isSystemInDarkTheme()
             val scheme = if (dark) {
@@ -93,6 +112,12 @@ class FeedbackActivity : ComponentActivity() {
     /** A home tab tapped here: close, and the home screen shows it. */
     private fun showTab(position: Int) {
         if (isFinishing) return
+        if (fromShare) {
+            // Over another app: MirrorMsg's home screen, in its own task, on that tab.
+            MsgFeedback.openHome(this, position)
+            finish()
+            return
+        }
         setResult(RESULT_OK, MsgFeedback.tabResult(position))
         finish()
         if (Build.VERSION.SDK_INT < 34) {
@@ -118,6 +143,8 @@ private fun FeedbackScreen(tabs: List<String>, onTab: (Int) -> Unit) {
         if (code == null) {
             OwnerCodeCard(c)
             Spacer(modifier = Modifier.height(8.dp))
+        } else {
+            DiagnosticLogsRow()
         }
         FeedbackPane(modifier = Modifier.weight(1f))
     }
@@ -215,6 +242,20 @@ private fun RowScope.HomeTab(c: KitColors, label: String, selected: Boolean, onC
             softWrap = false,
             style = ViewText,
         )
+    }
+}
+
+/**
+ * "Diagnostic logs": the kit's "Share my ..." row with MirrorMsg's words
+ * ([MsgDiagnostics.wording]), lined up with the chat's "Logs in bug reports"
+ * row under it. Off by default, consent dialog to turn it on, "Delete my
+ * logs" under it; on and locked for the owner's code. The kit draws it only
+ * while a code is set, and the caller draws this only then.
+ */
+@Composable
+private fun DiagnosticLogsRow() {
+    Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp)) {
+        SessionSharingSection(recorder = MsgDiagnostics.recorder, wording = MsgDiagnostics.wording)
     }
 }
 

@@ -74,7 +74,7 @@ class ReplyReceiver : BroadcastReceiver() {
                         }
                         if (reactionSucceeded(rres)) {
                             LogStore.i("MirrorMsgSpike",
-                                "ReplyReceiver: reacted \"$text\" to msg ${targetId.takeLast(8)} in $convoId via ${svc.id}")
+                                "ReplyReceiver: reacted \"${Pii.msg(text)}\" to msg ${targetId.takeLast(8)} in $convoId via ${svc.id}")
                             // Optimistically reflect the reaction so an open thread on
                             // the watch shows the badge; the network's own feedback
                             // reconciles it to the true count shortly after. Keyed under
@@ -85,11 +85,11 @@ class ReplyReceiver : BroadcastReceiver() {
                             return@launch
                         }
                         LogStore.w("MirrorMsgSpike",
-                            "ReplyReceiver: reaction rejected, sending as message: $rres")
+                            "ReplyReceiver: reaction rejected, sending as message: ${Pii.err(rres)}")
                         // fall through to plain send
                     } else {
                         LogStore.i("MirrorMsgSpike",
-                            "ReplyReceiver: no incoming message to react to — sending \"$text\" as message")
+                            "ReplyReceiver: no incoming message to react to — sending \"${Pii.msg(text)}\" as message")
                         // fall through to plain send
                     }
                 }
@@ -108,7 +108,7 @@ class ReplyReceiver : BroadcastReceiver() {
                     put("p", route.participantID); put("t", route.simTwo); put("n", route.simNumber)
                 }.toString()
                 val result = svc.sendMessage(convoId, text, replyToken)
-                LogStore.i("MirrorMsgSpike", "ReplyReceiver: reply sent. Response: $result")
+                LogStore.i("MirrorMsgSpike", "ReplyReceiver: reply sent. Response: ${Pii.err(result)}")
                 // Best-effort: if the service is alive, let it refresh the thread
                 // so the sent message shows on the watch. Not required for sending.
                 PebbleListenerService.instance?.refreshAfterReply(convoId)

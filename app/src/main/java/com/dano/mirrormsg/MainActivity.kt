@@ -68,6 +68,17 @@ class MainActivity : Activity() {
     companion object {
         private const val TAG = "MirrorMsgSpike"
         private const val PREF_SESSION = "session"
+        // The home tab showing, kept across a recreation (rotation, fold).
+        private const val STATE_TAB = "home_tab"
+
+        // The home tabs in the order they're drawn: label and activeTab value. The
+        // Feedback screen (test builds) draws the same row from these labels.
+        internal val HOME_TABS = listOf("Networks" to 0, "Status" to 2, "Settings" to 1)
+
+        // An activeTab value to show: the tab tapped on a Feedback screen that the
+        // share sheet opened over another app (test builds, FeedbackFlavor).
+        internal const val EXTRA_HOME_TAB = "com.dano.mirrormsg.HOME_TAB"
+
         // False only when the process is freshly (re)created — i.e. a cold start /
         // launch-after-complete-close, NOT a foreground resume or config-change
         // Activity recreation (companion statics survive those within one process).
@@ -105,17 +116,17 @@ class MainActivity : Activity() {
         override fun onEvent(eventType: String, jsonPayload: String) {
             when (eventType) {
                 "PAIR_EMOJI" -> {
-                    LogStore.w(TAG, ">>> Confirm THIS emoji on your phone: $jsonPayload")
+                    LogStore.w(TAG, ">>> Confirm THIS emoji on your phone: ${Pii.err(jsonPayload)}")
                     val emoji = try { JSONObject(jsonPayload).optString("emoji") } catch (e: Exception) { "" }
                     runOnUiThread { onPairingEmoji(emoji) }
                 }
                 "MESSAGE"      -> {
-                    LogStore.i(TAG, "MESSAGE $jsonPayload")
+                    LogStore.i(TAG, "MESSAGE ${Pii.msg(jsonPayload)}")
                     // Google's native long-poll: owner is always "google".
                     ingestLiveMessage("google", jsonPayload)
                 }
                 "CONVERSATION" -> {
-                    LogStore.i(TAG, "CONVERSATION $jsonPayload")
+                    LogStore.i(TAG, "CONVERSATION ${Pii.msg(jsonPayload)}")
                     // Conversation list changed — invalidate cached list.
                     Mirror.invalidateConvoList()
                     // Capture the account's own number from the live event (it's
@@ -136,7 +147,7 @@ class MainActivity : Activity() {
                     prefs.edit().remove(PREF_SESSION).apply()
                 }
                 else -> {
-                    LogStore.d(TAG, "$eventType $jsonPayload")
+                    LogStore.d(TAG, "$eventType ${Pii.msg(jsonPayload)}")
                     // The Settings event (gmproto.Settings) fires on every connect
                     // and carries the account's own number. It arrives as protobuf
                     // text (not JSON), so pull formattedPhoneNumber with a regex.
@@ -148,7 +159,7 @@ class MainActivity : Activity() {
                         val num = m?.groupValues?.getOrNull(1) ?: ""
                         if (num.isNotEmpty()) {
                             Mirror.setAccountNumber(this@MainActivity, num)
-                            LogStore.i(TAG, "Captured account number: $num")
+                            LogStore.i(TAG, "Captured account number: ${Pii.name(num)}")
                         }
                     }
                 }
@@ -207,7 +218,12 @@ class MainActivity : Activity() {
             }
             LogStore.i(TAG, "Cold start: reset sub-account SHOW ALL lamps to hidden")
         }
-        activeTab = 0                        // land on Networks
+        // Land on Networks, except when Android recreated this screen (a rotation,
+        // a fold or unfold): then stay on the tab that was showing. Opened for a
+        // tab (EXTRA_HOME_TAB): that one.
+        val keptTab = savedInstanceState?.getInt(STATE_TAB, 0)
+            ?: intent?.getIntExtra(EXTRA_HOME_TAB, 0) ?: 0
+        activeTab = if (homeTabs.any { it.second == keptTab }) keptTab else 0
         LogStore.i(TAG, "App started")
         startHeapTimer()
         // Android 13+ needs runtime permission to post notifications.
@@ -241,6 +257,12 @@ class MainActivity : Activity() {
     override fun onNewIntent(newIntent: Intent) {
         super.onNewIntent(newIntent)
         setIntent(newIntent)
+        // A tab tapped on a Feedback screen over another app (test builds): onResume,
+        // which runs next, draws it.
+        if (newIntent.hasExtra(EXTRA_HOME_TAB)) {
+            val tab = newIntent.getIntExtra(EXTRA_HOME_TAB, 0)
+            if (homeTabs.any { it.second == tab }) activeTab = tab
+        }
         handleNotificationLaunch(newIntent)
     }
 
@@ -263,6 +285,13 @@ class MainActivity : Activity() {
     override fun onPause() {
         activityResumed = false
         super.onPause()
+    }
+
+    // Rotating or folding the phone recreates this screen; onCreate reads the
+    // tab back from here.
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(STATE_TAB, activeTab)
     }
 
     // A home tab tapped on the Feedback screen (test builds): that screen has
@@ -311,20 +340,26 @@ class MainActivity : Activity() {
         LogStore.i(TAG, "Opened from notification for convo $convoId (owner=${owner ?: "?"}) — opening watchapp")
         // startAppOnTheWatch is a suspend fun, so run it in a coroutine.
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            // A force-open under way: the watchapp open's own list refreshes leave the
+            // list to it (PebbleListenerService.openRefreshMayStream).
+            Mirror.forceOpensUnderWay.incrementAndGet()
             try {
                 val sender = Mirror.sender(this@MainActivity)
                 // Set the open-convo target so the watch lands on this thread.
                 Mirror.currentOpenConvoId = convoId
+                val closes = Mirror.watchCloses
                 val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
                 LogStore.i(TAG, "startAppOnTheWatch -> $launched")
                 // Give the watchapp a moment to boot, then push this thread: on its own
                 // account (switching to it) when the notification says which.
                 kotlinx.coroutines.delay(1200)
                 val pls = PebbleListenerService.instance
-                if (owner != null) pls?.pushForceOpen(convoId, Schema.VIEW_CHAT, owner)
+                if (owner != null) pls?.pushForceOpen(convoId, Schema.VIEW_CHAT, owner, closesAtLaunch = closes)
                 else pls?.pushThreadUpdate(convoId)
             } catch (e: Exception) {
                 LogStore.e(TAG, "notification watch-open failed", e)
+            } finally {
+                Mirror.forceOpensUnderWay.decrementAndGet()
             }
         }
     }
@@ -374,9 +409,7 @@ class MainActivity : Activity() {
 
     private var activeTab = 0   // 0=Networks, 1=Settings, 2=Status; launch default chosen in onCreate by license state
 
-    // The home tabs in the order they're drawn: label and activeTab value. The
-    // Feedback screen (test builds) draws the same row from these labels.
-    private val homeTabs = listOf("Networks" to 0, "Status" to 2, "Settings" to 1)
+    private val homeTabs = HOME_TABS
 
     // ---- Google pairing: attempts, the pairing screens, expiry ------------
     // One Gaia pairing attempt at a time, each on its own bridge. An attempt that
@@ -430,8 +463,8 @@ class MainActivity : Activity() {
      * Logged, so View logs shows where a pairing got to.
      */
     private fun onPairingDiag(a: PairAttempt, type: String, payload: String) {
-        if (type == "PAIR_FAILED") LogStore.w(TAG, "Pairing stopped: $payload")
-        else LogStore.i(TAG, "Pairing: $type $payload")
+        if (type == "PAIR_FAILED") LogStore.w(TAG, "Pairing stopped: ${Pii.err(payload)}")
+        else LogStore.i(TAG, "Pairing: $type ${Pii.err(payload)}")
         val several = try {
             val j = JSONObject(payload)
             j.optInt("devices", 0) > 1 || j.optBoolean("multiDevice", false)
@@ -481,7 +514,7 @@ class MainActivity : Activity() {
     }
 
     private fun pairingExpired(why: String) {
-        LogStore.w(TAG, "Pairing expired ($why).")
+        LogStore.w(TAG, "Pairing expired (${Pii.err(why)}).")
         stopPairAttempt()
         paired = false
         showPairingScreen(PAIR_EXPIRED)
@@ -806,10 +839,14 @@ class MainActivity : Activity() {
         // WATCH SETTINGS — toggles. (Live fetching is always on now.)
         sectionLabel(c, p, "Watch settings")
         val setCard = card(p)
-        addToggleRow(setCard, p, "Night mode",
-            "Dark theme on the Pebble", Mirror.nightMode) { on ->
-            Mirror.setNightMode(this, on)
-            pushConversationsToWatch()
+        // Night mode on the watch: On, Off, or Auto (this phone's dark theme; the watch
+        // switches when it flips). A pick reaches an open watch app at once.
+        val nightOrder = listOf(Mirror.NIGHT_ON, Mirror.NIGHT_OFF, Mirror.NIGHT_AUTO)
+        addChoiceRow(setCard, p, "Night mode",
+            "Dark theme on the Pebble. Auto matches this phone's dark theme",
+            listOf("On", "Off", "Auto"), nightOrder.indexOf(Mirror.nightSetting).coerceAtLeast(0)) { pick ->
+            Mirror.setNightSetting(this, nightOrder[pick])
+            PebbleListenerService.instance?.sendNightMode("setting")
         }
         addDivider(setCard, p)
         // Only for the Time / Time Steel (or before the watch has said which it is):
@@ -871,15 +908,34 @@ class MainActivity : Activity() {
         c.addView(setCard)
 
         // ---- IMAGE QUALITY ------------------------------------------------
-        // One setting (Mirror.imgQuality): the stop sets every encoder dial.
+        // Three sliders and a switch (see Mirror's Image quality section): how
+        // readily thumbnails and opened pictures settle for fewer colors (up to 16,
+        // fixed), Dithering from faster (Off) to more detailed, and Keep compressible
+        // (solid flat areas).
+        // No intro paragraph: each row's line says what its current value does.
         sectionLabel(c, p, "Image quality")
         val iqCard = card(p)
-        addStopSliderRow(iqCard, p, "Pictures", Mirror.IMG_QUALITY_NAMES, listOf(
-                "Plain colors: pictures arrive quicker, skies show bands",
-                "Smooth gradients",
-                "Smooth gradients, and previews keep every color"),
-            Mirror.imgQuality, "faster  \u2190          \u2192  sharper") { q ->
-            Mirror.setImgQuality(this, q)
+        val colorsCaption = "fewer colors  \u2190          \u2192  more colors"
+        addSliderRow(iqCard, p, "Thumbnail colors", 10, Mirror.imgThumbCoverage, colorsCaption,
+            { v -> "$v%" }, { v -> colorsLine(v, "thumbnail") }) { v ->
+            Mirror.setImgThumbCoverage(this, v)
+        }
+        addDivider(iqCard, p)
+        addSliderRow(iqCard, p, "Opened picture colors", 10, Mirror.imgFullCoverage, colorsCaption,
+            { v -> "$v%" }, { v -> colorsLine(v, "picture") }) { v ->
+            Mirror.setImgFullCoverage(this, v)
+        }
+        addDivider(iqCard, p)
+        addSliderRow(iqCard, p, "Dithering", 0, Mirror.imgSmooth,
+            "faster  \u2190          \u2192  more detailed", ::smoothValue, ::smoothLine) { v ->
+            Mirror.setImgSmooth(this, v)
+        }
+        addDivider(iqCard, p)
+        var solidLine: TextView? = null
+        solidLine = addToggleRow(iqCard, p, "Keep compressible", solidFlatLine(Mirror.imgSolidFlat),
+            Mirror.imgSolidFlat) { on ->
+            Mirror.setImgSolidFlat(this, on)
+            solidLine?.text = solidFlatLine(on)
         }
         c.addView(iqCard)
 
@@ -934,13 +990,35 @@ class MainActivity : Activity() {
         parent.addView(row)
     }
 
-    // A slider with a few named stops: the title, a line saying what the current
-    // stop does, the stop's name on the right, and a caption under the bar. The
-    // line and the name follow the thumb live; onChange fires on release.
-    private fun addStopSliderRow(parent: LinearLayout, p: Palette, title: String,
-                                 names: List<String>, lines: List<String>, current: Int,
-                                 caption: String, onChange: (Int) -> Unit) {
-        val last = names.size - 1
+    // ---- Image quality rows -------------------------------------------------
+
+    /** A colors row's line: what its slider does at this value. */
+    private fun colorsLine(pct: Int, what: String): String =
+        if (pct >= 100) "Up to ${Mirror.IMG_COLORS} colors, as many as each $what needs"
+        else "Up to ${Mirror.IMG_COLORS} colors, fewer when a few fill $pct% of the $what"
+
+    private fun smoothValue(v: Int): String = if (v <= 0) "Off" else "$v"
+
+    // The Keep compressible row's line (the solid flat areas switch).
+    private fun solidFlatLine(on: Boolean): String =
+        if (on) "Solid flat areas stay plain, so images are smaller. Dithering is kept where it matters"
+        else "Off: solid flat areas are dithered too, so images are bigger"
+
+    // Less dithering = lighter pictures that compress better and arrive faster;
+    // more = smoother gradients (skies, shadows).
+    private fun smoothLine(v: Int): String = when {
+        v <= 0 -> "Off: gradients aren't smoothed. Pictures are lightest and arrive fastest, but skies show bands"
+        v >= 100 -> "Smooths gradients like skies and shadows the most. Pictures are bigger and take longer to arrive"
+        else -> "Smooths gradients like skies and shadows. Lower is lighter, compresses better and arrives faster"
+    }
+
+    // A slider row from min to 100: the title, a line saying what the current value
+    // does, the value on the right, and a caption under the bar. The line and the
+    // value follow the thumb live; onChange fires on release.
+    private fun addSliderRow(parent: LinearLayout, p: Palette, title: String, min: Int,
+                             current: Int, caption: String, valueText: (Int) -> String,
+                             lineText: (Int) -> String, onChange: (Int) -> Unit) {
+        val start = current.coerceIn(min, 100)
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, dp(8))
@@ -953,32 +1031,31 @@ class MainActivity : Activity() {
         titles.addView(TextView(this).apply {
             text = title; textSize = 16f; setTextColor(p.text)
         })
-        val start = current.coerceIn(0, last)
         val line = TextView(this).apply {
-            text = lines[start]; textSize = 13f; setTextColor(p.subtext)
+            text = lineText(start); textSize = 13f; setTextColor(p.subtext)
         }
         titles.addView(line)
         header.addView(titles, LinearLayout.LayoutParams(0,
             ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val valueLabel = TextView(this).apply {
-            text = names[start]; textSize = 14f; setTextColor(p.subtext)
+            text = valueText(start); textSize = 14f; setTextColor(p.subtext)
         }
         header.addView(valueLabel)
         col.addView(header)
         var shown = start
         val seek = android.widget.SeekBar(this).apply {
-            max = last
-            progress = start
+            max = 100 - min                // 0..max maps to min..100
+            progress = start - min
             setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: android.widget.SeekBar?, prog: Int, fromUser: Boolean) {
-                    val k = prog.coerceIn(0, last)
-                    valueLabel.text = names[k]
-                    line.text = lines[k]
+                    val v = (prog + min).coerceIn(min, 100)
+                    valueLabel.text = valueText(v)
+                    line.text = lineText(v)
                 }
                 override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
                 override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {
-                    val k = (sb?.progress ?: shown).coerceIn(0, last)
-                    if (k != shown) { shown = k; onChange(k) }
+                    val v = ((sb?.progress ?: (shown - min)) + min).coerceIn(min, 100)
+                    if (v != shown) { shown = v; onChange(v) }
                 }
             })
         }
@@ -2685,7 +2762,7 @@ class MainActivity : Activity() {
     }
 
     private fun performLogout(service: MessagingService) {
-        LogStore.i(TAG, "Logging out of ${service.displayName}.")
+        LogStore.i(TAG, "Logging out of ${Pii.name(service.displayName)}.")
         // 1. Let the service clear its own session/state (Google clears its
         //    session + cached number; Facebook clears its fb_session, etc.).
         service.logout(this)
@@ -2917,7 +2994,7 @@ class MainActivity : Activity() {
                         Schema.KEY_UNREAD  to PebbleDictionaryItem.Int32(unread)
                     )
                     val r = sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
-                    LogStore.i(TAG, "convo $i -> $r")
+                    LogStore.i(TAG, "convo $i -> ${Pii.err(r)}")
                     sent++
                     delay(150)
                 }
@@ -2958,7 +3035,7 @@ class MainActivity : Activity() {
                 Schema.KEY_NEWCHAT_MASK   to PebbleDictionaryItem.Int32(Mirror.newChatMask(this, entries))
             )
             sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
-            LogStore.i(TAG, "Pushed service list to watch: [$labels] active=$activeIdx flags=$serviceFlags")
+            LogStore.i(TAG, "Pushed service list to watch: [${Pii.name(labels)}] active=$activeIdx flags=${Pii.num(serviceFlags)}")
         } catch (e: Exception) {
             LogStore.e(TAG, "pushServiceListToWatch failed", e)
         }
@@ -3062,7 +3139,7 @@ class MainActivity : Activity() {
             val noun = if (count == 1) "account" else "accounts"
             val msg = "$count $noun connected · Mirroring live"
             setStatus(msg)
-            LogStore.i(TAG, msg)
+            LogStore.i(TAG, Pii.err(msg))
         }
     }
 
@@ -3114,10 +3191,15 @@ class MainActivity : Activity() {
         wv.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (url == null || webView !== wv) return
+                val uri = try { android.net.Uri.parse(url) } catch (_: Exception) { null }
                 // Host and path only: the query can name the account.
-                val page = try { android.net.Uri.parse(url).let { "${it.host}${it.path}" } } catch (_: Exception) { "?" }
+                val page = uri?.let { "${it.host}${it.path}" } ?: "?"
                 LogStore.i(TAG, "Pairing: sign-in page loaded: $page")
-                if (url.contains("messages.google.com/web") && !paired && harvesting !== wv) {
+                // The Messages site itself, by host and path. Google's own sign-in
+                // pages carry its address in their query (continue=...), and matching
+                // the whole URL started the cookie check while the user was still
+                // signing in.
+                if (GoogleSignIn.isMessagesPage(url) && !paired && harvesting !== wv) {
                     harvesting = wv
                     tryHarvest(wv, 0)
                 }
@@ -3130,28 +3212,31 @@ class MainActivity : Activity() {
 
     /**
      * Pairs with the sign-in cookies once __Secure-3PSID is there. Google can set
-     * it a moment after the page has loaded, with no further page load to wait
-     * for, so look again every second for 15 s rather than leave the sign-in page
-     * up with nothing happening.
+     * it a moment after the Messages page has loaded, with no further page load
+     * to wait for, so look again every second for as long as the sign-in page is
+     * up. It never gives up by itself: the user may still be signing in, and back
+     * (or Cancel) leaves the page.
      */
     private fun tryHarvest(wv: WebView, tries: Int) {
         if (paired || webView !== wv) return
-        val cookies = harvestCookies()
-        if (!cookies.contains("__Secure-3PSID")) {
+        if (!hasSignInCookie()) {
             if (tries == 0) LogStore.w(TAG, "At messages page but __Secure-3PSID not set yet; waiting.")
-            if (tries < 15) {
-                pairHandler.postDelayed({ tryHarvest(wv, tries + 1) }, 1000L)
-            } else {
-                LogStore.w(TAG, "Pairing: the sign-in cookie never arrived; pairing not started.")
-                webView = null
-                showPairingScreen(PAIR_FAILED, detail = "The Google sign-in didn't finish.")
-                try { wv.destroy() } catch (_: Exception) {}   // off screen now
-            }
+            else if (tries % 30 == 0) LogStore.w(TAG, "Pairing: still no sign-in cookie after ${tries}s; the sign-in page stays up.")
+            pairHandler.postDelayed({ tryHarvest(wv, tries + 1) }, 1000L)
             return
         }
+        val cookies = harvestCookies()
         paired = true
         LogStore.i(TAG, "Login complete; harvested cookies. Pairing…")
         pairWithCookies(cookies)
+    }
+
+    /** Whether the Google sign-in cookie is set yet. Quiet: tryHarvest asks every second. */
+    private fun hasSignInCookie(): Boolean {
+        val cm = CookieManager.getInstance()
+        return COOKIE_URLS.any { u ->
+            cm.getCookie(u)?.split("; ")?.any { it.startsWith("__Secure-3PSID=") } == true
+        }
     }
 
     private fun harvestCookies(): String {
@@ -3197,7 +3282,7 @@ class MainActivity : Activity() {
                 Mirror.bridge = b
                 b.setCookies(cookiesJson)
                 b.setPairingTarget(target.toLong())
-                LogStore.i(TAG, "Gaia pairing — confirm the emoji on your phone… (phone $target)")
+                LogStore.i(TAG, "Gaia pairing — confirm the emoji on your phone… (phone ${Pii.num(target)})")
                 b.startGaiaPairing()
                 if (!a.state.compareAndSet(PairAttempt.WAITING, PairAttempt.PAIRED)) {
                     LogStore.w(TAG, "Pairing went through after it was stopped; dropping it.")
@@ -3210,6 +3295,11 @@ class MainActivity : Activity() {
                 LogStore.i(TAG, "Paired and session saved (${s.length} chars).")
                 b.connect()
                 LogStore.i(TAG, "Connected.")
+                // A new sign-in: drop any Google list cached while signed out (it
+                // was empty) or from the last account, so the watch fetches this
+                // one's, and tell an open watchapp Google is back on its switcher.
+                Mirror.dropCachedConvoLists(this@MainActivity, "google")
+                PebbleListenerService.instance?.refreshSwitcher()
                 runOnUiThread {
                     if (pairing === a) { pairing = null; pairHandler.removeCallbacks(pairExpiry) }
                     webView = null
@@ -3217,7 +3307,7 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 if (a.stopped) {
-                    LogStore.i(TAG, "Stopped pairing attempt ended (${e.message}).")
+                    LogStore.i(TAG, "Stopped pairing attempt ended (${Pii.err(e.message)}).")
                     return@thread
                 }
                 LogStore.e(TAG, "Pairing failed", e)

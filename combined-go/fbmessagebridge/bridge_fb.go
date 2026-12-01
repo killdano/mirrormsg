@@ -186,6 +186,16 @@ type Bridge struct {
 	contactMu    sync.Mutex
 	contactNames map[int64]string
 
+	// Names for 1:1 chats whose person no row has named yet (see dmName).
+	// unnamed: the chats sent to the phone without a name. nameAsked: when a
+	// person's row was last asked for. nameQueue: people waiting to be asked,
+	// worked through by one goroutine at a time (nameRunning). Guarded by
+	// contactMu, in-memory.
+	unnamed     map[int64]struct{}
+	nameAsked   map[int64]int64
+	nameQueue   []int64
+	nameRunning bool
+
 	// Chat photos (see harvestAvatars), harvested from the same rows as the
 	// names. contactPic: a person's profile picture addresses, by contactId.
 	// threadPic: a group's own picture, by thread key (a group without one isn't
@@ -869,9 +879,7 @@ func (b *Bridge) emitTableDeltas(tbl *table.LSTable, live bool) {
 		// person (its thread key is that contact's id). Groups keep their title.
 		name := t.ThreadName
 		if name == "" && t.ThreadType.IsOneToOne() {
-			if cn := b.lookupContact(t.ThreadKey); cn != "" {
-				name = cn
-			}
+			name = b.dmName(t.ThreadKey)
 		}
 		out := map[string]any{
 			"threadKey":  t.ThreadKey,
@@ -887,8 +895,13 @@ func (b *Bridge) emitTableDeltas(tbl *table.LSTable, live bool) {
 // (the verify-row and full-contact variants), plus group PARTICIPANT rows —
 // which carry a display name for every member of a group thread even when that
 // person isn't one of your own contacts. Preferring a full name, falling back to
-// first name. Used to name 1:1 DM threads and resolve group message senders.
+// first name. Used to name 1:1 DM threads and resolve group message senders. A
+// 1:1 chat that went to the phone unnamed gets its name now (THREADNAME).
 func (b *Bridge) harvestContacts(tbl *table.LSTable) {
+	if tbl == nil {
+		return
+	}
+	var named []int64
 	put := func(id int64, name, first string) {
 		n := name
 		if n == "" {
@@ -899,8 +912,17 @@ func (b *Bridge) harvestContacts(tbl *table.LSTable) {
 		}
 		b.contactMu.Lock()
 		b.contactNames[id] = n
+		if _, waiting := b.unnamed[id]; waiting {
+			delete(b.unnamed, id)
+			named = append(named, id)
+		}
 		b.contactMu.Unlock()
 	}
+	defer func() {
+		for _, id := range named {
+			b.nameChat(id, b.lookupContact(id))
+		}
+	}()
 	for _, c := range tbl.LSVerifyContactRowExists {
 		if c != nil {
 			put(c.ContactId, c.Name, c.FirstName)
@@ -923,6 +945,198 @@ func (b *Bridge) lookupContact(id int64) string {
 	b.contactMu.Lock()
 	defer b.contactMu.Unlock()
 	return b.contactNames[id]
+}
+
+// ---- Names for 1:1 chats ----------------------------------------------------
+//
+// A 1:1 chat is named after the other person: its thread key is their id, for
+// an encrypted chat too. Their name comes from the contact rows a sync brings
+// (harvestContacts), but a sync doesn't bring every person's row: an encrypted
+// chat isn't in the cookie inbox at all, so its person's row never comes with
+// it, and a thread row can come in an earlier delta than its person's. Such a
+// chat goes to the phone unnamed, and the bridge asks Messenger for the
+// person's full row (GetContactsFullTask, what mautrix-meta asks for a person
+// it has no name for). When a name comes, by that answer or by a later sync,
+// the phone gets THREADNAME {threadKey, threadName} for the chat.
+
+// fbNameBatch is how many people one ask covers (the web client asks for up to
+// five at once).
+const fbNameBatch = 5
+
+// fbNameRetryMs is how long before the same person is asked for again.
+const fbNameRetryMs = 10 * 60 * 1000
+
+// fbNameWait is how long the asking waits first, so the rest of a sync's rows
+// land and the people they name aren't asked for; also the gap between asks.
+var fbNameWait = 3 * time.Second
+
+// fbRealName is n, or "" when it's one of the placeholders Messenger puts where
+// a name goes: an encrypted message's push name is "username" (whatsmeow skips
+// it for Messenger too) or "-".
+func fbRealName(n string) string {
+	n = strings.TrimSpace(n)
+	if n == "-" || n == "username" {
+		return ""
+	}
+	return n
+}
+
+// dmName is the name of the 1:1 chat with this thread key: the other person's.
+// "" when no row has named them yet: then the chat is remembered as unnamed
+// and their row is asked for.
+func (b *Bridge) dmName(threadKey int64) string {
+	if threadKey <= 0 {
+		return ""
+	}
+	b.contactMu.Lock()
+	if n := b.contactNames[threadKey]; n != "" {
+		delete(b.unnamed, threadKey)
+		b.contactMu.Unlock()
+		return n
+	}
+	if b.unnamed == nil {
+		b.unnamed = make(map[int64]struct{})
+	}
+	b.unnamed[threadKey] = struct{}{}
+	b.contactMu.Unlock()
+	b.askNames(threadKey)
+	return ""
+}
+
+// nameChat tells the phone the name of a chat it was sent without one, and puts
+// it on the saved encrypted chat, if there is one, for the next start.
+func (b *Bridge) nameChat(threadKey int64, name string) {
+	if name == "" {
+		return
+	}
+	b.emit("THREADNAME", map[string]any{"threadKey": threadKey, "threadName": name})
+	go b.renameE2EEConvo(threadKey, name)
+}
+
+// askNames queues these people's rows to be asked for, each at most once every
+// fbNameRetryMs, and starts the asking if it isn't running.
+func (b *Bridge) askNames(ids ...int64) {
+	now := time.Now().UnixMilli()
+	b.contactMu.Lock()
+	if b.nameAsked == nil {
+		b.nameAsked = make(map[int64]int64)
+	}
+	for _, id := range ids {
+		if last := b.nameAsked[id]; last > 0 && now-last < fbNameRetryMs {
+			continue
+		}
+		b.nameAsked[id] = now
+		b.nameQueue = append(b.nameQueue, id)
+	}
+	start := len(b.nameQueue) > 0 && !b.nameRunning
+	if start {
+		b.nameRunning = true
+	}
+	b.contactMu.Unlock()
+	if start {
+		go b.runNameQueue()
+	}
+}
+
+// forgetAsked lets these people be asked for again at the next chance (the ask
+// couldn't be sent).
+func (b *Bridge) forgetAsked(ids []int64) {
+	b.contactMu.Lock()
+	for _, id := range ids {
+		delete(b.nameAsked, id)
+	}
+	b.contactMu.Unlock()
+}
+
+// runNameQueue asks for the queued people's rows, fbNameBatch at a time, after
+// waiting fbNameWait, skipping anyone a row has named meanwhile. One runs at a
+// time; it ends when the queue is empty or the bridge stops.
+func (b *Bridge) runNameQueue() {
+	for {
+		select {
+		case <-b.ctx.Done():
+			b.contactMu.Lock()
+			b.nameQueue, b.nameRunning = nil, false
+			b.contactMu.Unlock()
+			return
+		case <-time.After(fbNameWait):
+		}
+		b.contactMu.Lock()
+		var batch []int64
+		for len(b.nameQueue) > 0 && len(batch) < fbNameBatch {
+			id := b.nameQueue[0]
+			b.nameQueue = b.nameQueue[1:]
+			if _, waiting := b.unnamed[id]; waiting && b.contactNames[id] == "" {
+				batch = append(batch, id)
+			}
+		}
+		if len(batch) == 0 && len(b.nameQueue) == 0 {
+			b.nameRunning = false
+			b.contactMu.Unlock()
+			return
+		}
+		b.contactMu.Unlock()
+		if len(batch) > 0 {
+			b.askContacts(batch)
+		}
+	}
+}
+
+// askContacts asks Messenger for these people's full contact rows and takes
+// their names (and picture addresses) from the answer; harvestContacts names
+// their chats. Logs counts only.
+func (b *Bridge) askContacts(ids []int64) {
+	b.mu.Lock()
+	client := b.client
+	b.mu.Unlock()
+	if client == nil {
+		b.forgetAsked(ids)
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			b.emit("DIAG", fmt.Sprintf(`{"names":"error","people":%d,"detail":%q}`, len(ids), fmt.Sprintf("%v", r)))
+		}
+	}()
+	ctx, cancel := context.WithTimeout(b.ctx, 30*time.Second)
+	defer cancel()
+	if werr := client.WaitUntilCanSendMessages(ctx, 10*time.Second); werr != nil {
+		b.forgetAsked(ids)
+		b.emit("DIAG", fmt.Sprintf(`{"names":"error","people":%d,"detail":"not connected"}`, len(ids)))
+		return
+	}
+	tasks := make([]socket.Task, 0, len(ids))
+	for _, id := range ids {
+		tasks = append(tasks, &socket.GetContactsFullTask{ContactID: id})
+	}
+	resp, err := client.ExecuteTasks(ctx, tasks...)
+	if err != nil {
+		b.emit("DIAG", fmt.Sprintf(`{"names":"error","people":%d,"detail":%q}`, len(ids), fbDiagErr(err)))
+		return
+	}
+	b.harvestContacts(resp)
+	b.harvestAvatars(resp)
+	named := 0
+	b.contactMu.Lock()
+	for _, id := range ids {
+		if b.contactNames[id] != "" {
+			named++
+		}
+	}
+	b.contactMu.Unlock()
+	b.emit("DIAG", fmt.Sprintf(`{"names":"asked","people":%d,"named":%d}`, len(ids), named))
+}
+
+// renameE2EEConvo puts a name learned later on a saved encrypted chat, so it
+// comes back named after a restart. Only a row that's there changes.
+func (b *Bridge) renameE2EEConvo(threadKey int64, name string) {
+	b.e2eeMu.Lock()
+	db := b.e2eeDB
+	b.e2eeMu.Unlock()
+	if db == nil || name == "" {
+		return
+	}
+	_, _ = db.Exec(`UPDATE mirror_e2ee_convo SET name = ? WHERE thread_key = ?`, name, threadKey)
 }
 
 // ---- Chat photos ------------------------------------------------------------
@@ -4513,14 +4727,16 @@ func (b *Bridge) e2eeHandler(evt any) bool {
 		// Update the conversation list, but only when this is the newest message
 		// we've seen for the thread, so an out-of-order/backfilled message can't
 		// overwrite the snippet with stale text. Name 1:1 DM threads after the
-		// other person (harvested contact name, else their push name); groups have
-		// no contact-id mapping, so they stay unnamed for now.
+		// other person (harvested contact name, else their push name, which on
+		// Messenger is mostly the placeholder "username"; an unknown person's row
+		// is asked for, see dmName); groups have no contact-id mapping, so they
+		// stay unnamed for now.
 		if b.e2eeNewestForThread(threadKey, tsMs) {
 			name := ""
 			if !e.Info.IsGroup {
-				name = b.lookupContact(threadKey)
+				name = b.dmName(threadKey)
 				if name == "" && !isMe {
-					name = e.Info.PushName
+					name = fbRealName(e.Info.PushName)
 				}
 			}
 			// The list snippet falls back to "[image]" for an uncaptioned photo (and
@@ -4739,6 +4955,13 @@ func (b *Bridge) persistE2EEConvo(threadKey int64, name, snippet string, tsMs in
 		b.emit("FBE2EE", `{"step":"convostore_put","status":"skip","detail":"db nil"}`)
 		return
 	}
+	// A message whose chat couldn't be named keeps the name saved before.
+	if name == "" {
+		var old string
+		if db.QueryRow(`SELECT name FROM mirror_e2ee_convo WHERE thread_key = ?`, threadKey).Scan(&old) == nil {
+			name = fbRealName(old)
+		}
+	}
 	if _, err := db.Exec(`INSERT OR REPLACE INTO mirror_e2ee_convo(thread_key, name, snippet, ts) VALUES(?, ?, ?, ?)`,
 		threadKey, name, snippet, tsMs); err != nil {
 		b.emit("FBE2EE", fmt.Sprintf(`{"step":"convostore_put","status":"warn","detail":%q}`, err.Error()))
@@ -4780,6 +5003,15 @@ func (b *Bridge) reemitPersistedConvos(db *sql.DB) {
 		var name, snippet string
 		if rows.Scan(&tk, &name, &snippet, &ts) != nil {
 			continue
+		}
+		// The saved name may be Messenger's placeholder push name, or none (the
+		// person wasn't known then): name the chat after the person now, asking
+		// for their row when no sync has named them. A known person's current
+		// name wins over the saved one.
+		if name = fbRealName(name); name == "" {
+			name = b.dmName(tk)
+		} else if cn := b.lookupContact(tk); cn != "" {
+			name = cn
 		}
 		b.emit("CONVERSATION", map[string]any{
 			"threadKey":  tk,

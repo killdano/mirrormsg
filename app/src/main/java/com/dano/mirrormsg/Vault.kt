@@ -109,7 +109,7 @@ object Vault {
         if (!isSealed(raw)) {
             seal(raw)?.let {
                 prefs.edit().putString(key, it).apply()
-                LogStore.i(TAG, "Vault: sealed saved login '$key'")
+                LogStore.i(TAG, "Vault: sealed saved login '${Pii.err(key)}'")
             }
             return raw
         }

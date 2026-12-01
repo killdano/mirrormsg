@@ -274,11 +274,11 @@ object MirrorConnections {
         override fun onEvent(eventType: String, jsonPayload: String) {
             when (eventType) {
                 "MESSAGE" -> {
-                    LogStore.i(TAG, "MESSAGE $jsonPayload")
+                    LogStore.i(TAG, "MESSAGE ${Pii.msg(jsonPayload)}")
                     LiveRouter.ingestLiveMessage("google", jsonPayload)
                 }
                 "CONVERSATION" -> {
-                    LogStore.i(TAG, "CONVERSATION $jsonPayload")
+                    LogStore.i(TAG, "CONVERSATION ${Pii.msg(jsonPayload)}")
                     Mirror.invalidateConvoList()
                     if (Mirror.accountNumber.isEmpty()) {
                         try {
@@ -295,7 +295,7 @@ object MirrorConnections {
                     ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
                         .edit().remove("session").apply()
                 }
-                else -> LogStore.d(TAG, "$eventType $jsonPayload")
+                else -> LogStore.d(TAG, "$eventType ${Pii.msg(jsonPayload)}")
             }
         }
     }

@@ -44,6 +44,18 @@ object Mirror {
     // notification chosen by the routing must ALERT regardless of watch state
     // ("new message = pebble system notification, nothing can change it").
     @Volatile var watchAppOpen: Boolean = false
+    // Watchapp opens and closes so far (PebbleListenerService's onAppOpened/onAppClosed
+    // count them). Work started for one open checks these before it sends: the list
+    // refreshes behind an open stop once the app has closed, and a force-open stops
+    // when the app it launched has closed since.
+    @Volatile var watchOpens: Int = 0
+    @Volatile var watchCloses: Int = 0
+    // Force-opens under way (launch to pushForceOpen's end), and how many lists
+    // force-opens have streamed so far. A list refresh behind an open doesn't stream
+    // once a force-open has streamed one since the open's push began: the force-open
+    // fetched the newer list.
+    val forceOpensUnderWay = java.util.concurrent.atomic.AtomicInteger(0)
+    val forceListsSent = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile var currentOpenRoute: SimRoute? = null
     // Last display width the connected watch reported (via KEY_REQ_DISPLAY_W on its
     // requests): 144 Basalt / 200 Emery. 0 until the first request carries it. Used
@@ -169,7 +181,25 @@ object Mirror {
     @Volatile var currentMsgPage: Int = 0
 
     // ---- Settings -----------------------------------------------------------
-    @Volatile var nightMode: Boolean = false
+    // Night mode on the watch: NIGHT_ON, NIGHT_OFF, or NIGHT_AUTO, which follows this
+    // phone's own dark theme. [nightMode] is what the watch is told (KEY_NIGHT_MODE):
+    // under Auto, the phone's theme at the moment it's asked. PebbleListenerService
+    // tells an open watch app when the phone's theme flips.
+    const val NIGHT_OFF = 0
+    const val NIGHT_ON = 1
+    const val NIGHT_AUTO = 2
+    @Volatile var nightSetting: Int = NIGHT_OFF
+    val nightMode: Boolean
+        get() = when (nightSetting) {
+            NIGHT_ON -> true
+            NIGHT_AUTO -> phoneDark(appContext)
+            else -> false
+        }
+    /** The phone's dark theme is on (set by hand or by its schedule). */
+    fun phoneDark(ctx: Context?): Boolean = ctx != null && isDark(ctx.resources.configuration)
+    fun isDark(c: android.content.res.Configuration): Boolean =
+        (c.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
     // When on, outbound text is run through EmojiSub: emoji the Pebble font can't
     // draw are swapped for a close supported glyph (unknown ones pass through).
     // Mirrored into EmojiSub.enabled so the filter can gate itself statically.
@@ -420,71 +450,111 @@ object Mirror {
     // Wire key/type unchanged (KEY_HEAP_GUARD, int bytes). Default 800 B.
     @Volatile var heapGuard: Int = 800
 
-    // ---- Image quality: one setting, "Pictures" ----------------------------
-    // Settings > Image quality has one slider with three stops. Each sets every
-    // encoder dial in pushImageConfig; nothing else is a user setting any more:
-    // how many colours a picture uses (2/4/16), its size (from the room the watch
-    // reports) and whether it goes compressed or plain are picked per picture.
-    //   Faster:   no dithering (pictures, GIFs, video), previews use at most 4
-    //             colours. Smaller transfers; skies and shadows show bands.
-    //   Balanced: the old defaults (16 colours, 72% / 94% coverage, dithered).
-    //   Sharper:  as Balanced, but previews and opened pictures keep every colour
-    //             (100% coverage), so screenshot previews aren't cut to 2.
-    // Compression of the opened picture is always on: the phone sends whichever of
-    // compressed or plain is smaller, so it's never worse than off.
-    const val IMG_FASTER = 0
-    const val IMG_BALANCED = 1
-    const val IMG_SHARPER = 2
-    val IMG_QUALITY_NAMES = listOf("Faster", "Balanced", "Sharper")
-    @Volatile var imgQuality: Int = IMG_BALANCED
-
-    // The eight settings "Pictures" replaced (the first start after the update
-    // carries them over once, then deletes them; see imgQualityFromOld).
-    private val OLD_IMG_KEYS = listOf("imgThumbCap", "imgFullCap", "imgThumbCoverage",
-        "imgFullCoverage", "imgCompress", "imgDither", "imgDitherEdge", "imgDitherStrength",
-        "imgDitherCompress", "imgDitherIntensity")
+    // ---- Image quality ----------------------------------------------------
+    // Settings > Image quality: three sliders. Pushed into the Go encoder by
+    // pushImageConfig at startup and on every change.
+    //   Thumbnail colors / Opened picture colors: coverage, percent 10-100: how much
+    //     of the picture, by area, the significant-colour count must cover before
+    //     the rarest colours are dropped; lower = busy pictures settle for fewer
+    //     colours more often. The encoder picks 2, 4 or 16 colours per picture
+    //     from it.
+    //   Dithering (smooths gradients): 0 = off (pictures, GIFs, video), 1-100 =
+    //     dithered at that strength (100 = full). One slider for what was a switch
+    //     plus a strength slider that was greyed out while the switch was off.
+    //   Keep compressible (the solid flat areas switch, on by default): areas
+    //     whose colour doesn't change get one solid palette colour instead of a
+    //     dither pattern (and hard edges stay crisp); gradients keep full
+    //     dithering. This is the old
+    //     "Keep images compressible" at 1, the only value worth having: measured,
+    //     it leaves photos and skies as they were and roughly halves the watch
+    //     memory of screenshots and graphics (full dithering speckles their flat
+    //     backgrounds, which defeats compression). Higher values flattened slow
+    //     gradients into bands and lost to lowering Dithering at equal memory.
+    // Fixed, no setting: both colour limits are 16 (the coverage sliders already
+    // decide how many a picture uses), and compression of the opened picture is
+    // always on (the phone sends whichever of compressed or plain is smaller, so
+    // it's never worse than off).
+    // Defaults are the old defaults. The coverage keys are the ones the old
+    // settings used, so they carry over as they are.
+    const val IMG_COLORS = 16                 // the colour limit, previews and opened pictures
+    @Volatile var imgThumbCoverage: Int = 72  // percent 10-100
+    @Volatile var imgFullCoverage: Int = 94   // percent 10-100
+    @Volatile var imgSmooth: Int = 100        // 0 = off, 1-100 = dither strength
+    @Volatile var imgSolidFlat: Boolean = true // Solid flat areas
 
     /**
-     * The "Pictures" stop closest to the old Image quality settings (their old
-     * defaults give Balanced). Faster when any of them already meant "smaller and
-     * plainer": dithering off, dither strength below 50, "Keep images compressible"
-     * above 0 with compression on, or a colour limit below 16. Otherwise Sharper
-     * when either colours slider was raised above its default. Otherwise Balanced.
+     * The encoder's dither thresholds (edge, gradient) for the Solid flat areas
+     * switch: the old "Keep images compressible" at 1 (on) or 0 (off), mapped
+     * as it always was (edge = 110000 - v*1000, gradient = v*30). A gradient
+     * threshold of 0 dithers every pixel.
      */
-    internal fun imgQualityFromOld(thumbCap: Int, fullCap: Int, thumbCoverage: Int,
-                                   fullCoverage: Int, compress: Boolean, dither: Boolean,
-                                   ditherCompress: Int, ditherIntensity: Int): Int = when {
-        !dither -> IMG_FASTER
-        ditherIntensity < 50 -> IMG_FASTER
-        compress && ditherCompress > 0 -> IMG_FASTER
-        thumbCap == 2 || thumbCap == 4 || fullCap == 2 || fullCap == 4 -> IMG_FASTER
-        thumbCoverage > 72 || fullCoverage > 94 -> IMG_SHARPER
-        else -> IMG_BALANCED
+    internal fun ditherThresholds(solidFlat: Boolean): Pair<Long, Long> {
+        val v = if (solidFlat) 1 else 0
+        return Pair(110000L - v * 1000L, v * 30L)
     }
 
-    private fun loadImgQuality(prefs: android.content.SharedPreferences): Int {
-        if (prefs.contains("imgQuality")) {
-            return prefs.getInt("imgQuality", IMG_BALANCED).coerceIn(IMG_FASTER, IMG_SHARPER)
-        }
-        // First start since the update: carry the old settings over, once.
-        val q = imgQualityFromOld(
-            prefs.getInt("imgThumbCap", 16),
-            prefs.getInt("imgFullCap", 16),
+    /** The three Image quality settings, for the carry-over below. */
+    internal data class ImgSettings(val thumbCoverage: Int = 72, val fullCoverage: Int = 94,
+                                    val smooth: Int = 100)
+
+    /**
+     * Dithering from the old "Dither gradients" switch and "Dither strength"
+     * slider: Off when the switch was off; otherwise the strength, and never Off
+     * (GIFs and video follow on or off, so a strength of 0 stays on, at 1).
+     */
+    internal fun imgSmoothFromOld(dither: Boolean, strength: Int): Int =
+        if (!dither) 0 else strength.coerceIn(1, 100)
+
+    /**
+     * The settings for a stop of the single "Pictures" slider an earlier test build
+     * had (0 Faster, 1 Balanced, 2 Sharper; it deleted the old settings). Balanced
+     * was the defaults; Faster was no dithering (and previews at most 4 colours,
+     * a limit that's gone); Sharper was both colours sliders at 100%.
+     */
+    internal fun imgSettingsFromStop(stop: Int): ImgSettings = when (stop) {
+        0 -> ImgSettings(smooth = 0)
+        2 -> ImgSettings(thumbCoverage = 100, fullCoverage = 100)
+        else -> ImgSettings()
+    }
+
+    // Settings the card no longer has (deleted on the first start after the update).
+    private val OLD_IMG_KEYS = listOf("imgQuality", "imgThumbCap", "imgFullCap", "imgCompress",
+        "imgDither", "imgDitherEdge", "imgDitherStrength", "imgDitherCompress", "imgDitherIntensity")
+
+    private fun loadImgSettings(prefs: android.content.SharedPreferences) {
+        var s = ImgSettings(
             prefs.getInt("imgThumbCoverage", 72).coerceIn(10, 100),
             prefs.getInt("imgFullCoverage", 94).coerceIn(10, 100),
-            prefs.getBoolean("imgCompress", true),
-            prefs.getBoolean("imgDither", true),
-            prefs.getInt("imgDitherCompress", 0).coerceIn(0, 100),
-            prefs.getInt("imgDitherIntensity", 100).coerceIn(0, 100))
-        val ed = prefs.edit().putInt("imgQuality", q)
-        OLD_IMG_KEYS.forEach { ed.remove(it) }
-        ed.apply()
-        return q
+            prefs.getInt("imgSmooth", 100).coerceIn(0, 100))
+        val stop = prefs.contains("imgQuality")
+        val old = OLD_IMG_KEYS.any { prefs.contains(it) }
+        if (stop) {
+            s = imgSettingsFromStop(prefs.getInt("imgQuality", 1))
+        } else if (old && !prefs.contains("imgSmooth")) {
+            s = s.copy(smooth = imgSmoothFromOld(prefs.getBoolean("imgDither", true),
+                prefs.getInt("imgDitherIntensity", 100)))
+        }
+        if (stop || old) {
+            // First start since the update: keep the carried-over values, once.
+            val ed = prefs.edit()
+                .putInt("imgThumbCoverage", s.thumbCoverage)
+                .putInt("imgFullCoverage", s.fullCoverage)
+                .putInt("imgSmooth", s.smooth)
+            OLD_IMG_KEYS.forEach { ed.remove(it) }
+            ed.apply()
+        }
+        imgThumbCoverage = s.thumbCoverage
+        imgFullCoverage = s.fullCoverage
+        imgSmooth = s.smooth
+        imgSolidFlat = prefs.getBoolean("imgSolidFlat", true)
     }
 
     fun loadSettings(ctx: Context) {
         val prefs = ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-        nightMode = prefs.getBoolean("nightMode", false)
+        // Night mode was an On/Off switch ("nightMode"): its value carries over.
+        nightSetting = if (prefs.contains("nightModeSetting"))
+            prefs.getInt("nightModeSetting", NIGHT_OFF).coerceIn(NIGHT_OFF, NIGHT_AUTO)
+            else if (prefs.getBoolean("nightMode", false)) NIGHT_ON else NIGHT_OFF
         watchCalls = prefs.getBoolean("watchCalls", false)
         emojiSubstitution = prefs.getBoolean("emojiSubstitution", false)
         EmojiSub.enabled = emojiSubstitution
@@ -500,7 +570,7 @@ object Mirror {
         hybridIanWhenOpen = prefs.getBoolean("hybridIanWhenOpen", false)
         thumbLimit = prefs.getInt("thumbLimit", 4).coerceIn(0, 8)
         heapGuard = prefs.getInt("heapGuard", 800)
-        imgQuality = loadImgQuality(prefs)
+        loadImgSettings(prefs)
         pushImageConfig()
         accountNumber = prefs.getString("accountNumber", "") ?: ""
         _activeServiceId = prefs.getString("activeServiceId", "google") ?: "google"
@@ -515,34 +585,56 @@ object Mirror {
             .edit().putInt("thumbLimit", thumbLimit).apply()
     }
 
-    /** Settings > Image quality > Pictures. Applies to the very next picture (no restart). */
-    fun setImgQuality(ctx: Context, q: Int) {
-        imgQuality = q.coerceIn(IMG_FASTER, IMG_SHARPER)
+    // ---- Image quality setters --------------------------------------------
+    // Each persists and re-pushes the config, so a change applies to the very next
+    // picture (no restart).
+    private fun persistInt(ctx: Context, key: String, v: Int) {
         ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-            .edit().putInt("imgQuality", imgQuality).apply()
+            .edit().putInt(key, v).apply()
+    }
+
+    fun setImgThumbCoverage(ctx: Context, percent: Int) {
+        imgThumbCoverage = percent.coerceIn(10, 100)
+        persistInt(ctx, "imgThumbCoverage", imgThumbCoverage); pushImageConfig()
+    }
+
+    fun setImgFullCoverage(ctx: Context, percent: Int) {
+        imgFullCoverage = percent.coerceIn(10, 100)
+        persistInt(ctx, "imgFullCoverage", imgFullCoverage); pushImageConfig()
+    }
+
+    fun setImgSmooth(ctx: Context, v: Int) {
+        imgSmooth = v.coerceIn(0, 100)
+        persistInt(ctx, "imgSmooth", imgSmooth); pushImageConfig()
+    }
+
+    fun setImgSolidFlat(ctx: Context, on: Boolean) {
+        imgSolidFlat = on
+        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
+            .edit().putBoolean("imgSolidFlat", on).apply()
         pushImageConfig()
     }
 
-    // Push the encoder dials for the current stop into the Go encoder. Safe to call
-    // anytime; the Go side clamps anything out of range to its defaults. The GIF
-    // and video encoders read the colour caps and the dither switch from here too.
+    /** Every Image quality setting, for the keys of the phone's picture caches. */
+    fun imgSettingsKey(): String =
+        "$IMG_COLORS|$imgThumbCoverage|$imgFullCoverage|$imgSmooth|$imgSolidFlat"
+
+    // Push the Image quality settings into the Go encoder. Safe to call anytime;
+    // the Go side clamps anything out of range to its defaults. The GIF and video
+    // encoders read the colour limits and the dither switch from here too.
     fun pushImageConfig() {
-        val faster = imgQuality == IMG_FASTER
-        val sharper = imgQuality == IMG_SHARPER
+        val (edgeThresh, gradThresh) = ditherThresholds(imgSolidFlat)
         try {
             fi.mirrormsg.mirrorbridge.Mirrorbridge.setImageConfig(
-                if (sharper) 1.0 else 0.72,       // preview coverage
-                if (sharper) 1.0 else 0.94,       // opened-picture coverage
-                if (faster) 4L else 16L,          // preview colour cap
-                16L,                              // opened-picture colour cap
+                imgThumbCoverage / 100.0,
+                imgFullCoverage / 100.0,
+                IMG_COLORS.toLong(),              // preview colour limit
+                IMG_COLORS.toLong(),              // opened-picture colour limit
                 true,                             // size opened pictures for compression
-                !faster,                          // dither
-                // Dither every pixel that needs it: no edge or flat-area exclusion
-                // (what the old "Keep images compressible" did at 0), at full
-                // strength (the old "Dither strength" at 100).
-                110000L,                          // edge threshold
-                0L,                               // gradient threshold
-                100L,                             // dither intensity
+                imgSmooth > 0,                    // dither
+                edgeThresh,                       // Solid flat areas (see ditherThresholds)
+                gradThresh,
+                imgSmooth.coerceIn(1, 100).toLong(), // dither strength
             )
         } catch (e: Throwable) {
             // Encoder not loaded yet / older AAR without setImageConfig — harmless,
@@ -602,10 +694,12 @@ object Mirror {
             .edit().putBoolean("watchCalls", enabled).apply()
     }
 
-    fun setNightMode(ctx: Context, enabled: Boolean) {
-        nightMode = enabled
-        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-            .edit().putBoolean("nightMode", enabled).apply()
+    fun setNightSetting(ctx: Context, setting: Int) {
+        nightSetting = setting.coerceIn(NIGHT_OFF, NIGHT_AUTO)
+        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE).edit()
+            .putInt("nightModeSetting", nightSetting)
+            .putBoolean("nightMode", nightSetting == NIGHT_ON)   // (what an older build reads)
+            .apply()
     }
 
     fun setEmojiSubstitution(ctx: Context, enabled: Boolean) {
@@ -819,6 +913,10 @@ object Schema {
     const val IMGCAP_CALL = 16       //   calls: a Call row in its reply menu (KEY_THREAD_CALL)
     const val IMGCAP_REACT = 32      //   reactions come only as KEY_REQ_REACT: an emoji in
                                      //   a reply (KEY_REPLY_TEXT) is text, never a reaction
+    const val IMGCAP_CARD_OPEN = 128 //   a card tapped on a map app opens that message's
+                                     //   enhanced view (KEY_OPEN_MSG)
+    const val IMGCAP_VOICE_MSG = 256 //   voice messages: a Voice message row in its reply
+                                     //   menu (KEY_THREAD_VOICE), the sound in KEY_REC
     val KEY_GIF_TABLE: UInt = 113u   // phone->watch (GIF_START): per frame [u16 bytes]
                                      //   [u16 delay ms][u8 bit0 delta, bit1 comp]; then
                                      //   KEY_GIF_FRAME -1 chunks, KEY_IMG_SEQ = offset
@@ -962,6 +1060,10 @@ object Schema {
     val KEY_ACTIVE_SERVICE: UInt = 56u    // phone->watch: index of the active service
     val KEY_HEAP_GUARD: UInt = 57u        // phone->watch (convo frame): low-heap byte floor (0=off)
     val KEY_REQ_SERVICE: UInt   = 57u     // watch->phone: switch to service index N
+    val KEY_OPEN_MSG: UInt = 158u         // phone->watch (OP_MSG force-open, VIEW_ENHANCED; only to a
+                                          // watch that says IMGCAP_CARD_OPEN): FNV-1a of the stable
+                                          // id (thread field 10) of the message a map app's card was
+                                          // tapped for. The watch opens its enhanced view, quietly.
     val KEY_PN_ROW: UInt = 58u            // phone->watch (OP_MSG force-open): row index of the PN's
                                           // convo in the just-pushed list, so the watch sets s_open_row
                                           // to match (reply routing fallback + thread-cache key correctness)
@@ -1069,6 +1171,13 @@ object Schema {
     val KEY_REQ_NEWCHAT: UInt     = 152u // watch->phone: the people of switcher entry v
     val KEY_PEOPLE: UInt          = 153u // phone->watch (every list frame of the people):
                                         // the screen's token, which its draft ops name
+    // Voice messages (VoiceRec.kt): recorded on the watch, streamed here while it records,
+    // sent as the network's voice note on Send. Byte layouts in VoiceRec.
+    val KEY_THREAD_VOICE: UInt    = 160u // phone->watch (every thread frame of a chat a voice
+                                        // message can go to, to a watch that says
+                                        // IMGCAP_VOICE_MSG): 1
+    val KEY_REC: UInt             = 161u // watch->phone (bytes): start, a piece of sound, end
+    val KEY_REC_DATA: UInt        = 162u // watch->phone (bytes, with a piece): the sound
     val KEY_THREAD_GREW: UInt     = 138u // phone->watch (OP_MSG of a feed, step 95): these rows
                                         // were fetched in the background and go below what
                                         // the watch holds, its view unmoved (KEY_LIST_ABS =

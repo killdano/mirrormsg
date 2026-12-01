@@ -7,6 +7,27 @@
             android:exported="false"
             android:label="Feedback"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- "MirrorMsg Feedback" in Android's share sheet, for pictures (one or
+             several): the Feedback screen with them attached to the draft
+             (SharedPictures). This module is debugImplementation, so only test
+             builds have it, like the Feedback screen itself. -->
+        <activity-alias
+            android:name="com.dano.mirrormsg.feedback.ShareToFeedback"
+            android:targetActivity="com.dano.mirrormsg.feedback.FeedbackActivity"
+            android:exported="true"
+            android:label="MirrorMsg Feedback">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity-alias>
     </application>
 
 </manifest>
