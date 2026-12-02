@@ -493,11 +493,19 @@ class MainActivity : Activity() {
             Mirror.setNightMode(this, on)
             pushConversationsToWatch()
         }
-        addDivider(setCard, p)
-        addToggleRow(setCard, p, "Emoji substitution",
-            "Show unsupported emoji as a close supported one", Mirror.emojiSubstitution) { on ->
-            Mirror.setEmojiSubstitution(this, on)
-            pushConversationsToWatch()
+        // Only for the Time / Time Steel (or before the watch has said which it is):
+        // the Time 2 and Round 2 draw every emoji. Redrawn when the watch's width
+        // first arrives or changes.
+        if (Mirror.emojiSubForWatch()) {
+            addDivider(setCard, p)
+            addToggleRow(setCard, p, "Emoji substitution",
+                "Show unsupported emoji as a close supported one", Mirror.emojiSubstitution) { on ->
+                Mirror.setEmojiSubstitution(this, on)
+                pushConversationsToWatch()
+            }
+        }
+        Mirror.onWatchWidthChanged = {
+            runOnUiThread { if (homeShowing && activeTab == 1) renderHome() }
         }
         if (Media.engine.playsVideo) {
             addDivider(setCard, p)
@@ -2889,6 +2897,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         Mirror.onSoundChanged = null   // the Settings picker goes with this screen
+        Mirror.onWatchWidthChanged = null
         webView?.destroy()
         // Leave Mirror.bridge alive — PebbleListenerService may still need it.
         super.onDestroy()
