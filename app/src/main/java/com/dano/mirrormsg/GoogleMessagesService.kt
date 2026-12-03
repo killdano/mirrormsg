@@ -49,7 +49,7 @@ class GoogleMessagesService : MessagingService, ReactionRemover {
         // Logged in iff we have a saved session. (The bridge being connected is
         // a stronger condition handled by connectIfPossible.)
         val prefs = ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-        return (prefs.getString("session", "") ?: "").isNotEmpty()
+        return (prefs.getString(MirrorConnections.PREF_SESSION, "") ?: "").isNotEmpty()
     }
 
     override fun accountLabel(): String = Mirror.accountNumber
@@ -72,7 +72,7 @@ class GoogleMessagesService : MessagingService, ReactionRemover {
     override fun logout(context: Context) {
         // Mirror of the existing performLogout: clear session + cached number.
         context.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-            .edit().remove("session").apply()
+            .edit().remove(MirrorConnections.PREF_SESSION).apply()
         Mirror.setAccountNumber(context, "")
         try { Mirror.closeSender() } catch (_: Exception) {}
         Mirror.bridge = null
@@ -91,6 +91,9 @@ class GoogleMessagesService : MessagingService, ReactionRemover {
     // ---- Universal data surface --------------------------------------------
 
     override fun listConversations(count: Int): String {
+        // A session saved but no bridge (the process started without the app and
+        // its restore hasn't connected): bring it up first, or the list is empty.
+        if (Mirror.bridge == null) MirrorConnections.restoreGoogleNow(ctx, "list")
         val json = Mirror.bridge?.listConversations(count.toLong()) ?: "{\"conversations\":[]}"
         learnAvatars(json)
         return json
@@ -172,6 +175,7 @@ class GoogleMessagesService : MessagingService, ReactionRemover {
     }
 
     override fun fetchMessages(conversationId: String, count: Long, cursor: String): String {
+        if (Mirror.bridge == null) MirrorConnections.restoreGoogleNow(ctx, "thread")
         val resp = Mirror.bridge?.fetchMessages(conversationId, count, cursor) ?: "{\"messages\":[]}"
         // Capture the pagination cursor for backfill (3b). The response carries a
         // top-level "cursor" object ({lastItemID,lastItemTimestamp}) anchoring the
