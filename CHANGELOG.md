@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- One line per user-visible change, in plain words. -->
+- Open on phone opens the chat itself, not the list of chats, for more one-to-one Google Messages chats. Those chats can now be called from the watch too.
 - Google Messages texts reach the watch right away after the phone restarts MirrorMsg in the background (after a reboot, or after the app was swiped away), instead of waiting until you next open the app.
 - A reply sent from the watch shows up in the chat once, without the chat being sent to the watch again two more times right after.
 - Starting a new chat from the watch with someone you already text opens your conversation with its messages, instead of an empty chat first.

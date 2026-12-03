@@ -52,8 +52,32 @@ data class ConvoTarget(
             }
             return ConvoTarget(proto, address ?: "")
         }
+
+        /**
+         * The other person's number in a one-to-one chat, from the participants a
+         * bridge's list gives; "" for a group or a chat without one. Google Messages
+         * lists a hidden stand-in (isVisible false, so absent from its JSON) beside the
+         * person in some chats, with the same number: when any participant is marked
+         * visible only the visible ones count, and one number twice is one person.
+         * Other networks don't mark visibility, so everyone counts there.
+         */
+        fun otherNumber(members: List<ChatMember>): String {
+            val others = members.filter { !it.isMe }
+            val real = if (others.any { it.visible == true }) others.filter { it.visible == true } else others
+            val people = real.mapIndexedTo(HashSet()) { i, m ->
+                when {
+                    m.number.isEmpty() -> "#$i"                          // no number: someone
+                    m.number.any { it.isDigit() } -> m.number.filter { it.isDigit() }
+                    else -> m.number
+                }
+            }
+            return if (people.size == 1) real.firstOrNull { it.number.isNotEmpty() }?.number.orEmpty() else ""
+        }
     }
 }
+
+/** One participant of a chat as a bridge's list gives it ([visible]: null when unmarked). */
+data class ChatMember(val isMe: Boolean, val visible: Boolean?, val number: String)
 
 /** Knows how to build an Android intent that opens one protocol's native app. */
 interface ProtocolHandler {

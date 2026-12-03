@@ -87,6 +87,32 @@ object Calls {
         }
     }
 
+    /** The last [offer] line logged, so each chat's answer is logged once. */
+    @Volatile private var lastOffer = ""
+
+    /**
+     * Whether chat [convoId] gets a Call row on the watch ([watchShows]: the watch said
+     * it has Call rows). Logs the answer and why, once per chat (no ids or numbers).
+     */
+    fun offer(convoId: String, serviceId: String?, watchShows: Boolean): Boolean {
+        val t = if (watchShows) target(convoId, serviceId) else null
+        val why = when {
+            t != null -> "offered (${t.kind.name.lowercase()})"
+            !Mirror.watchCalls -> "not offered: Calls from the watch is off"
+            !watchShows -> "not offered: the watch didn't say it has Call rows"
+            Mirror.isFeed(convoId) -> "not offered: a feed"
+            serviceId == "google" -> "not offered: no single other person with a number"
+            else -> "not offered on ${serviceId ?: "?"}: not a one-to-one chat it can call"
+        }
+        // Off for everything: logged once, not once per chat.
+        val note = if (!Mirror.watchCalls) why else "${convoId.hashCode()}|$why"
+        if (note != lastOffer) {
+            lastOffer = note
+            LogStore.i(TAG, "Call row: $why")
+        }
+        return t != null
+    }
+
     /** The watch picked Call on chat [convoId] (already checked to be the one on its screen). */
     fun start(ctx: Context, convoId: String, serviceId: String?) {
         val t = target(convoId, serviceId)
