@@ -84,15 +84,27 @@ object MapCardRules {
     enum class Action {
         /** The card is up, or will be: nothing more. */
         DONE,
-        /** The map app is on screen but can't show cards: the Pebble notification instead. */
+        /**
+         * The map app is on screen but can't show cards, in a mode that allows a phone
+         * notification: the Pebble notification instead.
+         */
         NOTIFY,
-        /** Anything else (no map app, refused, failed, no answer): force-open as before. */
+        /**
+         * Anything else (no map app, refused, failed, no answer), and a card that can't be
+         * shown in In-app notification mode: force-open as before.
+         */
         FORCE_OPEN,
     }
 
-    fun actionFor(result: String?): Action = when (result) {
+    /**
+     * What to do after Dash's [result], in notification mode [mode] (Mirror.notifyMode at
+     * the time the message was routed). In-app notification mode (Mirror.MODE_FORCE)
+     * never posts a phone notification, so there a card the map app can't show
+     * force-opens, as that mode did before cards; Notification and Hybrid allow one.
+     */
+    fun actionFor(result: String?, mode: Int): Action = when (result) {
         RESULT_SHOWN, RESULT_QUEUED -> Action.DONE
-        RESULT_NOT_SHOWN -> Action.NOTIFY
+        RESULT_NOT_SHOWN -> if (mode == Mirror.MODE_FORCE) Action.FORCE_OPEN else Action.NOTIFY
         else -> Action.FORCE_OPEN
     }
 

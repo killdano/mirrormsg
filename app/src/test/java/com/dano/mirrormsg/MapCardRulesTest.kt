@@ -12,27 +12,44 @@ class MapCardRulesTest {
 
     // ---- Dash's answer -> what MirrorMsg does ----------------------------------------
 
+    private val modes = listOf(Mirror.MODE_NOTIFY, Mirror.MODE_FORCE, Mirror.MODE_HYBRID)
+
     @Test fun shownAndQueuedAreDone() {
-        assertEquals(MapCardRules.Action.DONE, MapCardRules.actionFor("shown"))
-        assertEquals(MapCardRules.Action.DONE, MapCardRules.actionFor("queued"))
+        for (m in modes) {
+            assertEquals("mode $m", MapCardRules.Action.DONE, MapCardRules.actionFor("shown", m))
+            assertEquals("mode $m", MapCardRules.Action.DONE, MapCardRules.actionFor("queued", m))
+        }
     }
 
-    @Test fun notShownIsTheNotification() {
-        assertEquals(MapCardRules.Action.NOTIFY, MapCardRules.actionFor("not_shown"))
+    @Test fun notShownInNotificationModeIsTheNotification() {
+        assertEquals(MapCardRules.Action.NOTIFY, MapCardRules.actionFor("not_shown", Mirror.MODE_NOTIFY))
+    }
+
+    @Test fun notShownInHybridModeIsTheNotification() {
+        assertEquals(MapCardRules.Action.NOTIFY, MapCardRules.actionFor("not_shown", Mirror.MODE_HYBRID))
+    }
+
+    @Test fun notShownInInAppModeForceOpens() {
+        // In-app notification mode never posts a phone notification.
+        assertEquals(MapCardRules.Action.FORCE_OPEN, MapCardRules.actionFor("not_shown", Mirror.MODE_FORCE))
     }
 
     @Test fun everythingElseForceOpens() {
-        for (r in listOf("not_open", "not_allowed", "bad_request", "failed", "timeout", "unavailable",
-                "", "SHOWN", "shown ", "anything")) {
-            assertEquals(r, MapCardRules.Action.FORCE_OPEN, MapCardRules.actionFor(r))
+        for (m in modes) {
+            for (r in listOf("not_open", "not_allowed", "bad_request", "failed", "timeout", "unavailable",
+                    "", "SHOWN", "shown ", "not_shown ", "anything")) {
+                assertEquals("$r, mode $m", MapCardRules.Action.FORCE_OPEN, MapCardRules.actionFor(r, m))
+            }
+            assertEquals("mode $m", MapCardRules.Action.FORCE_OPEN, MapCardRules.actionFor(null, m))
         }
-        assertEquals(MapCardRules.Action.FORCE_OPEN, MapCardRules.actionFor(null))
     }
 
     @Test fun ownResultsAreNotDashs() {
         // MirrorMsg's own "no answer" and "no service" mean force-open too.
-        assertEquals(MapCardRules.Action.FORCE_OPEN, MapCardRules.actionFor(MapCardRules.RESULT_TIMEOUT))
-        assertEquals(MapCardRules.Action.FORCE_OPEN, MapCardRules.actionFor(MapCardRules.RESULT_UNAVAILABLE))
+        for (m in modes) {
+            assertEquals(MapCardRules.Action.FORCE_OPEN, MapCardRules.actionFor(MapCardRules.RESULT_TIMEOUT, m))
+            assertEquals(MapCardRules.Action.FORCE_OPEN, MapCardRules.actionFor(MapCardRules.RESULT_UNAVAILABLE, m))
+        }
     }
 
     @Test fun contractNumbersAndNames() {
