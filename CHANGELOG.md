@@ -5,6 +5,7 @@
 <!-- One line per user-visible change, in plain words. -->
 - The Emoji substitution setting shows only for the Pebble Time and Time Steel. The Time 2 shows every emoji as sent.
 - Rotating or folding your phone keeps the app on the tab you were on instead of going back to Networks.
+- Google Messages texts reach the watch right away after the phone restarts MirrorMsg in the background (after a reboot, or after the app was swiped away), instead of waiting until you next open the app.
 - Reactions picked on the watch always go as reactions, and emoji picked to write always go as text.
 - When a message or reaction sent from the watch doesn't go, the watch shows a notification saying so.
 - MirrorMap Dash can send your Dash Cam link to the chats you pick.
