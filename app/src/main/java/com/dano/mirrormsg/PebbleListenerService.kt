@@ -3571,8 +3571,8 @@ class PebbleListenerService : BasePebbleListenerService() {
                     frame[Schema.KEY_THREAD_ACTIONS] = PebbleDictionaryItem.Int32(actionsField(acts))
             }
             // A chat Calls can call: a Call row in the watch's reply menu, on every frame.
-            if ((Mirror.watchCaps and Schema.IMGCAP_CALL) != 0 &&
-                Calls.target(convoId, Mirror.activeService()?.id) != null)
+            if (Calls.offer(convoId, Mirror.activeService()?.id,
+                    (Mirror.watchCaps and Schema.IMGCAP_CALL) != 0))
                 frame[Schema.KEY_THREAD_CALL] = PebbleDictionaryItem.Int32(1)
             // A reply room (step 99): how deep, on its every frame (and the feed's after a
             // Back); where the watch lands.
@@ -5275,21 +5275,19 @@ class PebbleListenerService : BasePebbleListenerService() {
     // the address blank so the deep link falls back gracefully (no single thread).
     private fun parseConvoTarget(c: JSONObject): ConvoTarget {
         val protocol = c.optString("type")   // "SMS", and later WhatsApp/etc via bridges
-        var number = ""
-        var others = 0
+        val members = ArrayList<ChatMember>()
         val parts = c.optJSONArray("participants")
         if (parts != null) for (i in 0 until parts.length()) {
-            val p = parts.getJSONObject(i)
-            if (p.optBoolean("isMe", false)) continue
-            others++
-            val id = p.optJSONObject("ID")
-            val n = id?.optString("number") ?: ""
-            if (n.isNotEmpty() && number.isEmpty()) number = n
+            val p = parts.optJSONObject(i) ?: continue
+            members.add(ChatMember(
+                isMe = p.optBoolean("isMe", false),
+                visible = if (p.has("isVisible")) p.optBoolean("isVisible", false) else null,
+                number = p.optJSONObject("ID")?.optString("number").orEmpty()))
         }
         // Only deep-link to a specific thread for 1:1 chats; blank address for
         // groups so DeepLink degrades to the inbox instead of the wrong thread.
-        val address = if (others == 1) number else ""
-        return ConvoTarget.from(protocol, address)
+        // (Google's hidden stand-in participants don't make a 1:1 a group.)
+        return ConvoTarget.from(protocol, ConvoTarget.otherNumber(members))
     }
 
     // The convo-list row preview. Prefer the newest message in our OWN store when
