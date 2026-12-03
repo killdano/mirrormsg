@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- One line per user-visible change, in plain words. -->
+- Google Messages texts reach the watch right away after the phone restarts MirrorMsg in the background (after a reboot, or after the app was swiped away), instead of waiting until you next open the app.
 - A reply sent from the watch shows up in the chat once, without the chat being sent to the watch again two more times right after.
 - Starting a new chat from the watch with someone you already text opens your conversation with its messages, instead of an empty chat first.
 - When a new message opens the watch app, the phone sends the chat list once instead of several times, so the message and its pictures arrive sooner. Two quick messages in one chat open the watch once, and nothing more is sent after you close the watch app.

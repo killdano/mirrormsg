@@ -67,7 +67,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val TAG = "MirrorMsgSpike"
-        private const val PREF_SESSION = "session"
+        private const val PREF_SESSION = MirrorConnections.PREF_SESSION   // sealed: Vault
         // The home tab showing, kept across a recreation (rotation, fold).
         private const val STATE_TAB = "home_tab"
 
@@ -3065,25 +3065,33 @@ class MainActivity : Activity() {
         // so adopt the existing one instead. (Interactive login is unaffected: it
         // builds its own bridge through startWebViewLogin, which is what installs
         // the UI-capable sink needed for the pairing emoji.)
-        val existing = Mirror.bridge
-        if (existing != null) {
+        // Both restores hold googleLock from this check until their bridge is up, so
+        // one started by the service while this one connects waits and then adopts.
+        val adopted = synchronized(MirrorConnections.googleLock) {
+            if (Mirror.bridge != null) {
+                true
+            } else {
+                try {
+                    val b = Mirrorbridge.newBridge(savedSession, sink)
+                    Mirror.bridge = b
+                    if (b.isLoggedIn) {
+                        b.connect()
+                        LogStore.i(TAG, "Restored + connected (google).")
+                    } else {
+                        prefs.edit().remove(PREF_SESSION).apply()
+                    }
+                } catch (e: Exception) {
+                    LogStore.e(TAG, "Restore failed; clearing google session.", e)
+                    prefs.edit().remove(PREF_SESSION).apply()
+                }
+                false
+            }
+        }
+        if (adopted) {
             LogStore.i(TAG, "Google bridge already live (headless restore) — adopting it.")
             connectRegisteredServices()
             runOnUiThread { reportConnectionStatus() }
             return
-        }
-        try {
-            val b = Mirrorbridge.newBridge(savedSession, sink)
-            Mirror.bridge = b
-            if (b.isLoggedIn) {
-                b.connect()
-                LogStore.i(TAG, "Restored + connected (google).")
-            } else {
-                prefs.edit().remove(PREF_SESSION).apply()
-            }
-        } catch (e: Exception) {
-            LogStore.e(TAG, "Restore failed; clearing google session.", e)
-            prefs.edit().remove(PREF_SESSION).apply()
         }
         // Connect every other registered service, then report status. Split out so it
         // can ALSO run when there's no Google session (serverless/unlocked boot) — see

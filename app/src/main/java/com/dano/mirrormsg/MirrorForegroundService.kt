@@ -9,7 +9,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
 import fi.mirrormsg.mirrorbridge.EventSink
 import fi.mirrormsg.mirrorbridge.Mirrorbridge
 import org.json.JSONObject
@@ -187,7 +190,39 @@ class MirrorForegroundService : Service() {
 object MirrorConnections {
     private const val TAG = "MirrorConn"
 
+    /**
+     * The saved Google session's prefs key. The value is sealed in the Keystore
+     * (Vault.putString when pairing), so it's read with Vault.getString: read
+     * raw, the bridge got the sealed "v1:" text instead of the session and every
+     * restore without the app on screen failed.
+     */
+    const val PREF_SESSION = "session"
+
+    /**
+     * Held by every restore of the saved Google session, here and in
+     * MainActivity.restoreAndConnect, from the Mirror.bridge check until the
+     * bridge is connected or given up. Two restores at once (the app opened while
+     * this process is being brought up) would each make a bridge, and two
+     * long-polls deliver every message twice.
+     */
+    val googleLock = Any()
+
+    // Waits between tries after a restore here couldn't connect (no network
+    // yet at boot, say): then every 15 min while a session is saved and no
+    // bridge is up.
+    private val RETRY_MS = longArrayOf(30_000L, 60_000L, 120_000L, 300_000L, 600_000L, 900_000L)
+    // After a failed try, a list asked for within this long doesn't try again
+    // itself (a retry is coming, or the session can't load), so the watch's
+    // requests aren't each held up by it.
+    private const val ON_DEMAND_GAP_MS = 15_000L
+
     @Volatile private var bringUpStarted = false
+    @Volatile private var lastGoogleFailAt = 0L   // elapsedRealtime; 0 = the last try didn't fail
+    private var retryPending = false              // under googleLock
+    private var retryAttempt = 0                  // under googleLock
+    private val retryHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    private enum class Restore { UP, NONE, FAILED }
 
     /**
      * Ensure every logged-in network is connected. Idempotent and cheap to call
@@ -197,7 +232,8 @@ object MirrorConnections {
      * When MainActivity is running it supplies its own UI-capable sink (pairing
      * emoji); headless, we install the sink below, which handles the same events
      * minus the UI. Either way the bridge is created ONCE — whichever side gets
-     * there first — because Mirror.bridge is the single owner.
+     * there first — because Mirror.bridge is the single owner and both restores
+     * hold googleLock.
      */
     fun ensureConnected(ctx: Context) {
         if (bringUpStarted) {
@@ -217,28 +253,116 @@ object MirrorConnections {
 
     /** Google (libgm): restore the saved session into a bridge and connect it. */
     private fun restoreGoogleIfNeeded(ctx: Context) {
-        if (Mirror.bridge != null) {
-            LogStore.i(TAG, "Google bridge already present — skipping restore")
-            return
-        }
-        val prefs = ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-        val saved = prefs.getString("session", "") ?: ""
-        if (saved.isEmpty()) {
-            LogStore.i(TAG, "No saved Google session — nothing to restore")
-            return
-        }
-        try {
-            val b = Mirrorbridge.newBridge(saved, headlessSink(ctx))
-            Mirror.bridge = b
-            if (b.isLoggedIn) {
-                b.connect()
-                LogStore.i(TAG, "Restored + connected (google, headless)")
-            } else {
-                prefs.edit().remove("session").apply()
+        synchronized(googleLock) {
+            if (Mirror.bridge != null) {
+                LogStore.i(TAG, "Google bridge already present — skipping restore")
+                return
             }
-        } catch (e: Exception) {
-            LogStore.e(TAG, "Headless Google restore failed", e)
+            if (restoreGoogleLocked(ctx, "start") == Restore.FAILED) scheduleRetry(ctx)
         }
+    }
+
+    /**
+     * Google with a session saved but no bridge (this process started without
+     * the app and its restore hasn't connected yet): restore it now, on the
+     * caller's thread, so a list isn't fetched from nothing (an empty list on
+     * the watch). Returns at once when the bridge is up, nothing is saved, on
+     * the main thread, or within ON_DEMAND_GAP_MS of a failed try.
+     */
+    fun restoreGoogleNow(ctx: Context, how: String) {
+        if (Mirror.bridge != null) return
+        if (Looper.myLooper() == Looper.getMainLooper()) return
+        val prefs = ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
+        if ((prefs.getString(PREF_SESSION, "") ?: "").isEmpty()) return
+        val failAt = lastGoogleFailAt
+        if (failAt != 0L && SystemClock.elapsedRealtime() - failAt < ON_DEMAND_GAP_MS) return
+        synchronized(googleLock) {
+            if (Mirror.bridge != null) return
+            LogStore.w(TAG, "Google has a saved session but no bridge — restoring now ($how)")
+            if (restoreGoogleLocked(ctx, how) == Restore.FAILED) scheduleRetry(ctx)
+        }
+    }
+
+    /**
+     * One restore of the saved Google session with the headless sink. Caller
+     * holds googleLock. Mirror.bridge is set only once connect() has worked, so
+     * nothing adopts a bridge that never connected; a failed connect is retried
+     * (scheduleRetry), a session that can't be used isn't.
+     */
+    private fun restoreGoogleLocked(ctx: Context, how: String): Restore {
+        if (Mirror.bridge != null) return Restore.UP
+        val prefs = ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
+        val saved = Vault.getString(prefs, PREF_SESSION)   // sealed in the Keystore
+        if (saved.isEmpty()) {
+            // Nothing saved, or the Keystore can't open it (MainActivity then shows
+            // Google as logged out).
+            if ((prefs.getString(PREF_SESSION, "") ?: "").isNotEmpty()) lastGoogleFailAt = SystemClock.elapsedRealtime()
+            LogStore.i(TAG, "No saved Google session — nothing to restore")
+            return Restore.NONE
+        }
+        val b = try {
+            Mirrorbridge.newBridge(saved, headlessSink(ctx))
+        } catch (e: Exception) {
+            // The saved session doesn't load: trying again won't change that. Left
+            // for MainActivity's restore to deal with when the app is opened.
+            lastGoogleFailAt = SystemClock.elapsedRealtime()
+            LogStore.e(TAG, "Headless Google restore failed", e)
+            Diag.event("conn", "what" to "google_restore", "how" to how, "ok" to false,
+                "err" to e.javaClass.simpleName, worthy = true)
+            return Restore.NONE
+        }
+        if (!b.isLoggedIn) {
+            LogStore.w(TAG, "Saved Google session isn't logged in — clearing it")
+            prefs.edit().remove(PREF_SESSION).apply()
+            Diag.event("conn", "what" to "google_restore", "how" to how, "ok" to false,
+                "err" to "logged_out", worthy = true)
+            return Restore.NONE
+        }
+        val t0 = SystemClock.elapsedRealtime()
+        try {
+            b.connect()
+        } catch (e: Exception) {
+            try { b.disconnect() } catch (_: Exception) {}
+            lastGoogleFailAt = SystemClock.elapsedRealtime()
+            LogStore.e(TAG, "Headless Google restore failed", e)
+            Diag.event("conn", "what" to "google_restore", "how" to how, "ok" to false,
+                "err" to e.javaClass.simpleName, "attempt" to retryAttempt, worthy = true)
+            return Restore.FAILED
+        }
+        val connectMs = SystemClock.elapsedRealtime() - t0
+        Mirror.bridge = b
+        lastGoogleFailAt = 0L
+        retryAttempt = 0
+        LogStore.i(TAG, "Restored + connected (google, headless) in $connectMs ms ($how)")
+        Diag.event("conn", "what" to "google_restore", "how" to how, "ok" to true,
+            "ms" to connectMs, worthy = true)
+        return Restore.UP
+    }
+
+    /** Try the Google restore again later, unless a try is already waiting. Caller holds googleLock. */
+    private fun scheduleRetry(ctx: Context) {
+        if (retryPending) return
+        retryPending = true
+        val delayMs = RETRY_MS[minOf(retryAttempt, RETRY_MS.lastIndex)]
+        retryAttempt++
+        LogStore.i(TAG, "Google restore: trying again in ${delayMs / 1000} s (attempt $retryAttempt)")
+        retryHandler.postDelayed({
+            thread(name = "google-restore-retry") {
+                try {
+                    synchronized(googleLock) {
+                        retryPending = false
+                        if (Mirror.bridge != null) {
+                            retryAttempt = 0
+                            return@thread
+                        }
+                        if (restoreGoogleLocked(ctx, "retry") == Restore.FAILED) scheduleRetry(ctx)
+                        else retryAttempt = 0
+                    }
+                } catch (e: Throwable) {
+                    LogStore.e(TAG, "Google restore retry failed", e)
+                }
+            }
+        }, delayMs)
     }
 
     /**
@@ -293,9 +417,21 @@ object MirrorConnections {
                 "LOGGED_OUT" -> {
                     LogStore.e(TAG, "Session died — clearing saved session.")
                     ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-                        .edit().remove("session").apply()
+                        .edit().remove(PREF_SESSION).apply()
                 }
-                else -> LogStore.d(TAG, "$eventType ${Pii.msg(jsonPayload)}")
+                else -> {
+                    LogStore.d(TAG, "$eventType ${Pii.msg(jsonPayload)}")
+                    // As MainActivity's sink: the Settings event (protobuf text,
+                    // not JSON) carries the account's own number on every connect.
+                    if (Mirror.accountNumber.isEmpty() && jsonPayload.contains("formattedPhoneNumber")) {
+                        val m = Regex("formattedPhoneNumber:\\\\?\"([^\"\\\\]+)").find(jsonPayload)
+                        val num = m?.groupValues?.getOrNull(1) ?: ""
+                        if (num.isNotEmpty()) {
+                            Mirror.setAccountNumber(ctx, num)
+                            LogStore.i(TAG, "Captured account number: ${Pii.name(num)}")
+                        }
+                    }
+                }
             }
         }
     }
