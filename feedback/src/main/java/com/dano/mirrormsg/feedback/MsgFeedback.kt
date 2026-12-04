@@ -142,7 +142,7 @@ object MsgFeedback {
         }
     }
 
-    /** Pictures shared to "MirrorMsg Feedback": into the chat's draft ([SharedPictures]). */
+    /** Pictures shared to MirrorMsg's "Feedback": into the chat's draft ([SharedPictures]). */
     internal fun shareIn(activity: Activity, intent: Intent) {
         val h = host ?: return
         try {

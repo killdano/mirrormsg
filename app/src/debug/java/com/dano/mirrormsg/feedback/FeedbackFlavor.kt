@@ -62,7 +62,7 @@ internal object FeedbackFlavor {
                 bundle = MsgBundle,
                 loadCode = { Vault.getString(prefs, KEY_CODE).ifEmpty { null } },
                 saveCode = { Vault.putString(prefs, KEY_CODE, it ?: "") },
-                // A Feedback screen the share sheet opened ("MirrorMsg Feedback") draws
+                // A Feedback screen the share sheet opened ("Feedback") draws
                 // the home tabs too; a tap on one opens the home screen on it.
                 homeTabs = MainActivity.HOME_TABS.map { it.first },
                 openHome = { activity, position -> openHome(activity, position) },
