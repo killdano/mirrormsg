@@ -7,3 +7,6 @@
 - Rotating or folding your phone keeps the app on the tab you were on instead of going back to Networks.
 - Reactions picked on the watch always go as reactions, and emoji picked to write always go as text.
 - When a message or reaction sent from the watch doesn't go, the watch shows a notification saying so.
+- MirrorMap Dash can send your Dash Cam link to the chats you pick.
+- When MirrorMap or MirrorMov is open on a Pebble Time 2, a new message shows as a small card inside it, with the sender's photo, in a colour for its network chosen to stay easy to read, instead of closing it (needs MirrorMap Dash). Tap the card to open that message on the watch; Back takes you back to the map.
+- Message cards in MirrorMap and MirrorMov show emoji: ones the watch can't draw become the closest it can.
