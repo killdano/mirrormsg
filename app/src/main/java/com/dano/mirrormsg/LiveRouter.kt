@@ -474,7 +474,7 @@ object LiveRouter {
             Diag.event("route", "svc" to ownerServiceId, "via" to (if (card) "card" else "ian"),
                 "mode" to mode, "img" to hasImage, "watchOpen" to watchOpen, "sameChat" to sameChatOpen, worthy = true)
             if (card) {
-                offerCard(ctx, convoId, sender, body, groupName, hasImage, ownerServiceId, msgId, mediaRef)
+                offerCard(ctx, convoId, sender, body, groupName, hasImage, ownerServiceId, msgId, mediaRef, mode)
             } else {
                 forceOpenWatch(convoId, Schema.VIEW_ENHANCED, ownerServiceId)
             }
@@ -568,14 +568,17 @@ object LiveRouter {
      * [MapCardRules.SHOW_TIMEOUT_MS].
      *  - shown / queued: the card is up on the map app (or will be). Done.
      *  - not_shown: a map app is on screen but can't show cards (an older one, or a watch
-     *    without them): the Pebble notification, which shows over it without closing it.
+     *    without them). In Notification and Hybrid modes ([mode], routeIncoming's): the
+     *    Pebble notification, which shows over it without closing it. In In-app
+     *    notification mode, which never posts a phone notification: force-open, as that
+     *    mode did before cards.
      *  - anything else (no map app on screen, refused, failed, no answer): force-open
      *    exactly as before.
      * Muted and silenced messages never get here (routeIncoming returned for them).
      */
     private fun offerCard(ctx: android.content.Context, convoId: String, sender: String, body: String,
                           groupName: String, hasImage: Boolean, ownerServiceId: String, msgId: String,
-                          mediaRef: NotificationImages.Ref?) {
+                          mediaRef: NotificationImages.Ref?, mode: Int) {
         // This may still become a force-open, so the convo's debounced repaint is held
         // off from now, as forceOpenWatch does (armed before the coroutine; see there),
         // over the whole exchange. A force-open re-arms it for itself; otherwise only
@@ -600,7 +603,7 @@ object LiveRouter {
                 LogStore.w(TAG, "Card ${Pii.num(token)} failed: ${e.javaClass.simpleName}")
                 MapCardRules.RESULT_FAILED
             }
-            when (MapCardRules.actionFor(result)) {
+            when (MapCardRules.actionFor(result, mode)) {
                 MapCardRules.Action.DONE -> liftQuiet(convoId, quiet)
                 MapCardRules.Action.NOTIFY -> {
                     liftQuiet(convoId, quiet)
