@@ -10,3 +10,4 @@
 - MirrorMap Dash can send your Dash Cam link to the chats you pick.
 - When MirrorMap or MirrorMov is open on a Pebble Time 2, a new message shows as a small card inside it, with the sender's photo, in a colour for its network chosen to stay easy to read, instead of closing it (needs MirrorMap Dash). Tap the card to open that message on the watch; Back takes you back to the map.
 - Message cards in MirrorMap and MirrorMov show emoji: ones the watch can't draw become the closest it can.
+- The Image quality settings are simpler: four controls instead of eight, in plain words. Flat backgrounds in pictures, like those in screenshots, now show as one clean color and take less watch memory. Tall pictures no longer come out squashed.
