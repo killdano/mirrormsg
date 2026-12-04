@@ -1436,7 +1436,7 @@ class MainActivity : Activity() {
     }
 
     private fun addToggleRow(parent: LinearLayout, p: Palette, title: String,
-                             sub: String, initial: Boolean, onChange: (Boolean) -> Unit) {
+                             sub: String, initial: Boolean, onChange: (Boolean) -> Unit): TextView {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1446,9 +1446,10 @@ class MainActivity : Activity() {
         txt.addView(TextView(this).apply {
             text = title; textSize = 16f; setTextColor(p.text)
         })
-        txt.addView(TextView(this).apply {
+        val subView = TextView(this).apply {
             text = sub; textSize = 13f; setTextColor(p.subtext)
-        })
+        }
+        txt.addView(subView)
         val sw = Switch(this).apply {
             isChecked = initial
             setOnCheckedChangeListener { _, c -> onChange(c) }
@@ -1457,6 +1458,7 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(sw)
         parent.addView(row)
+        return subView
     }
 
     // A setting with a few named choices: title and subtitle, and a dropdown on the right.
