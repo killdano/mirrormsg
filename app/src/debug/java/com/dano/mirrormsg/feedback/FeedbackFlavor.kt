@@ -155,7 +155,7 @@ internal object FeedbackFlavor {
                 },
                 // The networks' ids ("whatsapp", "tgnative") are code words, never accounts.
                 extraWords = { ServiceRegistry.available(app).map { it.id } },
-                // A Feedback screen the share sheet opened ("MirrorMsg Feedback") draws
+                // A Feedback screen the share sheet opened ("Feedback") draws
                 // the home tabs too; a tap on one opens the home screen on it.
                 homeTabs = MainActivity.HOME_TABS.map { it.first },
                 openHome = { activity, position -> openHome(activity, position) },
