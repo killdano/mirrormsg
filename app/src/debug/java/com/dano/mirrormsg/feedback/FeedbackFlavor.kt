@@ -9,6 +9,7 @@ import android.text.InputType
 import android.widget.EditText
 import android.widget.FrameLayout
 import com.dano.mirrormsg.LogStore
+import com.dano.mirrormsg.MainActivity
 import com.dano.mirrormsg.Vault
 import com.mirrorapps.kit.KitHost
 import com.mirrorapps.kit.KitLog
@@ -126,9 +127,28 @@ internal object FeedbackFlavor {
                 bundle = MsgBundle,
                 loadCode = { Vault.getString(prefs, KEY_CODE).ifEmpty { null } },
                 saveCode = { Vault.putString(prefs, KEY_CODE, it ?: "") },
+                // A Feedback screen the share sheet opened ("Feedback") draws
+                // the home tabs too; a tap on one opens the home screen on it.
+                homeTabs = MainActivity.HOME_TABS.map { it.first },
+                openHome = { activity, position -> openHome(activity, position) },
             ),
         )
         LogStore.i(TAG, "Feedback: kit set up")
+    }
+
+    /**
+     * A home tab tapped on a Feedback screen that the share sheet opened over
+     * another app: MirrorMsg's home screen, in its own task, on that tab.
+     * Whatever MirrorMsg had open over its home screen (its own Feedback
+     * screen, say) closes, as the tab row there would.
+     */
+    private fun openHome(activity: Activity, position: Int) {
+        val tab = MainActivity.HOME_TABS.getOrNull(position)?.second ?: return
+        activity.startActivity(
+            Intent(activity, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_HOME_TAB, tab),
+        )
     }
 
     private const val TAG = "Feedback"
