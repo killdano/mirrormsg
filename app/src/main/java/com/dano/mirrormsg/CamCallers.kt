@@ -14,19 +14,22 @@ import java.security.MessageDigest
 object CamCallers {
 
     /**
-     * MirrorMap Dash as Google Play installs it: Play's app signing key.
-     * TODO: add it from Play Console (MirrorMap Dash > App integrity > App signing,
-     * "App signing key certificate", SHA-256). Until then release builds accept nobody.
+     * MirrorMap Dash as Google Play installs it: Play's app signing key (Play Console >
+     * MirrorMap Dash > App integrity > App signing, "App signing key certificate",
+     * SHA-256). Accepted by every build.
      */
-    private val RELEASE: List<String> = emptyList()
+    private val RELEASE: List<String> = listOf(
+        "A2:B2:41:69:38:5C:B0:73:7D:BA:68:7E:79:CC:99:4B:A8:FE:F4:6A:A5:BC:42:20:D0:66:07:37:FE:1C:89:4C",
+    )
 
     /** MirrorMap Dash test builds (its shared debug key). Accepted by debug builds only. */
     private val DEBUG: List<String> = listOf(
         "55:2D:9D:59:A0:64:C3:BA:F1:21:E0:21:5F:13:47:4C:50:B4:74:F9:E8:6D:AD:9D:66:7F:E5:CA:37:84:66:9C",
     )
 
-    private fun pins(): List<ByteArray> =
-        (if (BuildConfig.DEBUG) RELEASE + DEBUG else RELEASE).mapNotNull { CamRules.hexBytes(it) }
+    /** The pins a build accepts: release always, the debug key in debug builds. */
+    internal fun pins(debug: Boolean = BuildConfig.DEBUG): List<ByteArray> =
+        (if (debug) RELEASE + DEBUG else RELEASE).mapNotNull { CamRules.hexBytes(it) }
 
     /** True when [callerPackage] is MirrorMap Dash, signed with a pinned certificate. */
     fun isDash(ctx: Context, callerPackage: String?): Boolean {
