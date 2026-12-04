@@ -63,9 +63,10 @@ import com.mirrorapps.kit.sessions.SessionSharingSection
  * as the other apps). A tap on another tab closes it, and the home screen
  * shows that tab. Test builds only.
  *
- * It's also "MirrorMsg Feedback" in Android's share sheet (the ShareToFeedback
- * alias): the shared pictures go into the chat's draft ([SharedPictures]),
- * and the screen opens over the app that shared them, so Back returns there.
+ * It's also "Feedback" in Android's share sheet (the ShareToFeedback alias,
+ * under MirrorMsg's name): the shared pictures go into the chat's draft
+ * ([SharedPictures]), and the screen opens over the app that shared them, so
+ * Back returns there.
  * A home tab tapped on it opens MirrorMsg's home screen on that tab.
  */
 class FeedbackActivity : ComponentActivity() {

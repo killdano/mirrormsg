@@ -14,7 +14,7 @@ import com.mirrorapps.kit.feedback.FeedbackSession
 import com.mirrorapps.kit.feedback.media.MediaKind
 
 /**
- * "MirrorMsg Feedback" in Android's share sheet (the ShareToFeedback alias of
+ * "Feedback" in Android's share sheet (the ShareToFeedback alias of
  * [FeedbackActivity], test builds only): pictures shared from another app,
  * such as the Pebble app's screenshots, go into the Feedback chat's draft the
  * way Attach puts them there (a preview, uploading). Nothing is sent until
