@@ -420,70 +420,104 @@ object Mirror {
     // Wire key/type unchanged (KEY_HEAP_GUARD, int bytes). Default 800 B.
     @Volatile var heapGuard: Int = 800
 
-    // ---- Image quality dials (phone-side encoder config) ------------------
-    // Colour caps are a COUNT (2/4/16) = the max palette size the encoder may use
-    // for that path; the detector picks the smallest depth that still looks right
-    // UP TO this cap. Coverages are an int percent (10-100) = how much of the image
-    // (by colour area) the significant-colour count must cover before the rarest
-    // colours are dropped — LOWER = complex images settle for fewer colours more
-    // often (smaller files), HIGHER = keep more colours. Pushed into the Go encoder
-    // via Watchimage.setConfig at startup and on change. Defaults match the encoder.
-    // Both image types get the full 16-colour ceiling. Thumbnails were capped at
-    // 4 to keep the churny, dynamically-allocated previews cheap; with the
-    // coverage figures below the analyzer still drops simple thumbnails to a
-    // lower depth on its own, so the cap no longer has to do that job bluntly.
-    // (A 16-colour thumbnail costs w*h/2 bytes of watch heap instead of w*h/4 —
-    // the analyzer keeps that from being the common case.)
-    @Volatile var imgThumbCap: Int = 16      // colours: 2/4/16
-    @Volatile var imgFullCap: Int = 16       // colours: 2/4/16
-    // Coverage = the share of pixel AREA the "significant colour" count must
-    // explain. Higher means rare colours still count, so the analyzer picks a
-    // higher depth. 94% for the full view keeps photographic detail; 72% for
-    // thumbnails lets genuinely simple previews fall to a cheaper depth.
-    @Volatile var imgThumbCoverage: Int = 72 // percent 10-100
-    @Volatile var imgFullCoverage: Int = 94  // percent 10-100
+    // ---- Image quality ----------------------------------------------------
+    // Settings > Image quality: three sliders. Pushed into the Go encoder by
+    // pushImageConfig at startup and on every change.
+    //   Thumbnail colors / Opened picture colors: coverage, percent 10-100: how much
+    //     of the picture, by area, the significant-colour count must cover before
+    //     the rarest colours are dropped; lower = busy pictures settle for fewer
+    //     colours more often. The encoder picks 2, 4 or 16 colours per picture
+    //     from it.
+    //   Dithering (smooths gradients): 0 = off (pictures, GIFs, video), 1-100 =
+    //     dithered at that strength (100 = full). One slider for what was a switch
+    //     plus a strength slider that was greyed out while the switch was off.
+    //   Keep compressible (the solid flat areas switch, on by default): areas
+    //     whose colour doesn't change get one solid palette colour instead of a
+    //     dither pattern (and hard edges stay crisp); gradients keep full
+    //     dithering. This is the old
+    //     "Keep images compressible" at 1, the only value worth having: measured,
+    //     it leaves photos and skies as they were and roughly halves the watch
+    //     memory of screenshots and graphics (full dithering speckles their flat
+    //     backgrounds, which defeats compression). Higher values flattened slow
+    //     gradients into bands and lost to lowering Dithering at equal memory.
+    // Fixed, no setting: both colour limits are 16 (the coverage sliders already
+    // decide how many a picture uses), and compression of the opened picture is
+    // always on (the phone sends whichever of compressed or plain is smaller, so
+    // it's never worse than off).
+    // Defaults are the old defaults. The coverage keys are the ones the old
+    // settings used, so they carry over as they are.
+    const val IMG_COLORS = 16                 // the colour limit, previews and opened pictures
+    @Volatile var imgThumbCoverage: Int = 72  // percent 10-100
+    @Volatile var imgFullCoverage: Int = 94   // percent 10-100
+    @Volatile var imgSmooth: Int = 100        // 0 = off, 1-100 = dither strength
+    @Volatile var imgSolidFlat: Boolean = true // Solid flat areas
 
-    // Phase 2: heap-saving row compression on the full-size (enhanced) view only.
-    // The watch keeps the image compressed in RAM and expands one scanline at a time
-    // into the framebuffer, so a large image costs its compressed size in heap, not
-    // its decoded size. Enhanced-view ONLY by design: thumbnails are tiny, cached as
-    // decoded bitmaps, and redraw every scroll frame — decode-on-draw there would
-    // spend CPU per frame to save a few hundred bytes and add resident decoder code,
-    // a net loss (that's why there's no "compress thumbnails" option). Opt-in; the
-    // phone ships raw when an image doesn't compress, so it's never worse than off.
-    @Volatile var imgCompress: Boolean = true
+    /**
+     * The encoder's dither thresholds (edge, gradient) for the Solid flat areas
+     * switch: the old "Keep images compressible" at 1 (on) or 0 (off), mapped
+     * as it always was (edge = 110000 - v*1000, gradient = v*30). A gradient
+     * threshold of 0 dithers every pixel.
+     */
+    internal fun ditherThresholds(solidFlat: Boolean): Pair<Long, Long> {
+        val v = if (solidFlat) 1 else 0
+        return Pair(110000L - v * 1000L, v * 30L)
+    }
 
-    // Adaptive dithering (opt-in). Reconstructs smooth gradients against the chosen
-    // palette so few-colour images look like they have more colours, at a
-    // compression cost — that's why it's opt-in. Flat fills and hard edges are left
-    // crisp. Three dials: edge protection (keep boundaries sharp), strength (how
-    // readily a region counts as a ditherable gradient), intensity (how strong the
-    // dither texture is — lower = softer, cleaner, more compressible). The slider
-    // UI shows friendly 0-100 values; these are mapped to the encoder's internal
-    // squared-distance thresholds in pushImageConfig.
-    // ON by default. Without error diffusion a 16-colour palette shows hard
-    // banding on any photographic gradient (measured: ~28x worse perceptual
-    // error than whole-image dithering on a real dark photo).
-    @Volatile var imgDither: Boolean = true
-    // Compression bias: how much of the image is EXCLUDED from dithering to keep
-    // it row-compressible. 0 = dither every pixel (smoothest gradients, largest
-    // transfers); higher = protect more flat regions and hard edges, so long runs
-    // of identical pixels survive for the compressor.
-    //
-    // This single dial replaced three controls ("edge protection", "dither
-    // strength", and a "dither entire image" switch) that were really one idea
-    // wearing three hats — and whose interaction hid a cliff: the strength slider
-    // only disabled edge protection at exactly 100, so 99 and 100 ran visibly
-    // different algorithms. It drives both encoder thresholds together, so the
-    // range is continuous end to end.
-    //
-    // Only meaningful when imgCompress is on; with compression off there is
-    // nothing to preserve, so the encoder always dithers the whole image and the
-    // UI hides this control entirely.
-    @Volatile var imgDitherCompress: Int = 0      // 0-100 UI (compression bias)
-    @Volatile var imgDitherEdge: Int = 50         // legacy, no longer surfaced in the UI
-    @Volatile var imgDitherStrength: Int = 100     // legacy, no longer surfaced in the UI
-    @Volatile var imgDitherIntensity: Int = 100    // 0-100 UI (diffusion strength)
+    /** The three Image quality settings, for the carry-over below. */
+    internal data class ImgSettings(val thumbCoverage: Int = 72, val fullCoverage: Int = 94,
+                                    val smooth: Int = 100)
+
+    /**
+     * Dithering from the old "Dither gradients" switch and "Dither strength"
+     * slider: Off when the switch was off; otherwise the strength, and never Off
+     * (GIFs and video follow on or off, so a strength of 0 stays on, at 1).
+     */
+    internal fun imgSmoothFromOld(dither: Boolean, strength: Int): Int =
+        if (!dither) 0 else strength.coerceIn(1, 100)
+
+    /**
+     * The settings for a stop of the single "Pictures" slider an earlier test build
+     * had (0 Faster, 1 Balanced, 2 Sharper; it deleted the old settings). Balanced
+     * was the defaults; Faster was no dithering (and previews at most 4 colours,
+     * a limit that's gone); Sharper was both colours sliders at 100%.
+     */
+    internal fun imgSettingsFromStop(stop: Int): ImgSettings = when (stop) {
+        0 -> ImgSettings(smooth = 0)
+        2 -> ImgSettings(thumbCoverage = 100, fullCoverage = 100)
+        else -> ImgSettings()
+    }
+
+    // Settings the card no longer has (deleted on the first start after the update).
+    private val OLD_IMG_KEYS = listOf("imgQuality", "imgThumbCap", "imgFullCap", "imgCompress",
+        "imgDither", "imgDitherEdge", "imgDitherStrength", "imgDitherCompress", "imgDitherIntensity")
+
+    private fun loadImgSettings(prefs: android.content.SharedPreferences) {
+        var s = ImgSettings(
+            prefs.getInt("imgThumbCoverage", 72).coerceIn(10, 100),
+            prefs.getInt("imgFullCoverage", 94).coerceIn(10, 100),
+            prefs.getInt("imgSmooth", 100).coerceIn(0, 100))
+        val stop = prefs.contains("imgQuality")
+        val old = OLD_IMG_KEYS.any { prefs.contains(it) }
+        if (stop) {
+            s = imgSettingsFromStop(prefs.getInt("imgQuality", 1))
+        } else if (old && !prefs.contains("imgSmooth")) {
+            s = s.copy(smooth = imgSmoothFromOld(prefs.getBoolean("imgDither", true),
+                prefs.getInt("imgDitherIntensity", 100)))
+        }
+        if (stop || old) {
+            // First start since the update: keep the carried-over values, once.
+            val ed = prefs.edit()
+                .putInt("imgThumbCoverage", s.thumbCoverage)
+                .putInt("imgFullCoverage", s.fullCoverage)
+                .putInt("imgSmooth", s.smooth)
+            OLD_IMG_KEYS.forEach { ed.remove(it) }
+            ed.apply()
+        }
+        imgThumbCoverage = s.thumbCoverage
+        imgFullCoverage = s.fullCoverage
+        imgSmooth = s.smooth
+        imgSolidFlat = prefs.getBoolean("imgSolidFlat", true)
+    }
 
     fun loadSettings(ctx: Context) {
         val prefs = ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
@@ -502,19 +536,7 @@ object Mirror {
         hybridIanWhenOpen = prefs.getBoolean("hybridIanWhenOpen", false)
         thumbLimit = prefs.getInt("thumbLimit", 4).coerceIn(0, 8)
         heapGuard = prefs.getInt("heapGuard", 800)
-        imgThumbCap = prefs.getInt("imgThumbCap", 16)
-        imgFullCap = prefs.getInt("imgFullCap", 16)
-        imgThumbCoverage = prefs.getInt("imgThumbCoverage", 72).coerceIn(10, 100)
-        imgFullCoverage = prefs.getInt("imgFullCoverage", 94).coerceIn(10, 100)
-        // Compression ON by default: dithered photos row-compress poorly, but
-        // flat/graphic images compress hard, and the encoder ships whichever of
-        // raw/compressed is smaller — so this is never worse than off.
-        imgCompress = prefs.getBoolean("imgCompress", true)
-        imgDither = prefs.getBoolean("imgDither", true)
-        imgDitherEdge = prefs.getInt("imgDitherEdge", 50).coerceIn(0, 100)
-        imgDitherStrength = prefs.getInt("imgDitherStrength", 100).coerceIn(0, 100)
-        imgDitherCompress = prefs.getInt("imgDitherCompress", 0).coerceIn(0, 100)
-        imgDitherIntensity = prefs.getInt("imgDitherIntensity", 100).coerceIn(0, 100)
+        loadImgSettings(prefs)
         pushImageConfig()
         accountNumber = prefs.getString("accountNumber", "") ?: ""
         _activeServiceId = prefs.getString("activeServiceId", "google") ?: "google"
@@ -530,22 +552,11 @@ object Mirror {
     }
 
     // ---- Image quality setters --------------------------------------------
-    // Each persists and immediately re-pushes the full config to the encoder so a
-    // dial change applies to the very next image (no restart). Caps clamp to the
-    // three watch-supported palette sizes; coverages to 10-100%.
+    // Each persists and re-pushes the config, so a change applies to the very next
+    // picture (no restart).
     private fun persistInt(ctx: Context, key: String, v: Int) {
         ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
             .edit().putInt(key, v).apply()
-    }
-
-    fun setImgThumbCap(ctx: Context, colors: Int) {
-        imgThumbCap = if (colors == 2 || colors == 4 || colors == 16) colors else 16
-        persistInt(ctx, "imgThumbCap", imgThumbCap); pushImageConfig()
-    }
-
-    fun setImgFullCap(ctx: Context, colors: Int) {
-        imgFullCap = if (colors == 2 || colors == 4 || colors == 16) colors else 16
-        persistInt(ctx, "imgFullCap", imgFullCap); pushImageConfig()
     }
 
     fun setImgThumbCoverage(ctx: Context, percent: Int) {
@@ -558,71 +569,38 @@ object Mirror {
         persistInt(ctx, "imgFullCoverage", imgFullCoverage); pushImageConfig()
     }
 
-    fun setImgCompress(ctx: Context, on: Boolean) {
-        imgCompress = on
-        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-            .edit().putBoolean("imgCompress", on).apply()
-        pushImageConfig() // CompressFit sizing follows this toggle in the encoder
+    fun setImgSmooth(ctx: Context, v: Int) {
+        imgSmooth = v.coerceIn(0, 100)
+        persistInt(ctx, "imgSmooth", imgSmooth); pushImageConfig()
     }
 
-    fun setImgDither(ctx: Context, on: Boolean) {
-        imgDither = on
+    fun setImgSolidFlat(ctx: Context, on: Boolean) {
+        imgSolidFlat = on
         ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-            .edit().putBoolean("imgDither", on).apply()
+            .edit().putBoolean("imgSolidFlat", on).apply()
         pushImageConfig()
     }
 
-    fun setImgDitherEdge(ctx: Context, v: Int) {
-        imgDitherEdge = v.coerceIn(0, 100)
-        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-            .edit().putInt("imgDitherEdge", imgDitherEdge).apply()
-        pushImageConfig()
-    }
+    /** Every Image quality setting, for the keys of the phone's picture caches. */
+    fun imgSettingsKey(): String =
+        "$IMG_COLORS|$imgThumbCoverage|$imgFullCoverage|$imgSmooth|$imgSolidFlat"
 
-    fun setImgDitherStrength(ctx: Context, v: Int) {
-        imgDitherStrength = v.coerceIn(0, 100)
-        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-            .edit().putInt("imgDitherStrength", imgDitherStrength).apply()
-        pushImageConfig()
-    }
-
-    fun setImgDitherCompress(ctx: Context, v: Int) {
-        imgDitherCompress = v.coerceIn(0, 100)
-        persistInt(ctx, "imgDitherCompress", imgDitherCompress); pushImageConfig()
-    }
-
-    fun setImgDitherIntensity(ctx: Context, v: Int) {
-        imgDitherIntensity = v.coerceIn(0, 100)
-        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-            .edit().putInt("imgDitherIntensity", imgDitherIntensity).apply()
-        pushImageConfig()
-    }
-
-    // Push the four dials into the Go encoder. Coverage percent -> fraction. Safe
-    // to call anytime; the Go side clamps anything out of range to its defaults.
+    // Push the Image quality settings into the Go encoder. Safe to call anytime;
+    // the Go side clamps anything out of range to its defaults. The GIF and video
+    // encoders read the colour limits and the dither switch from here too.
     fun pushImageConfig() {
+        val (edgeThresh, gradThresh) = ditherThresholds(imgSolidFlat)
         try {
-            // One dial -> both encoder thresholds, scaled together so the range is
-            // continuous (no magic value, no cliff).
-            //   gradient threshold: 0 at bias 0 (every pixel dithers) up to 3000
-            //     (only strong gradients dither, flat areas left solid).
-            //   edge threshold: a concentrated jump >= this counts as an edge and
-            //     is kept crisp AND excluded from diffusion. Huge at bias 0 so
-            //     nothing qualifies; tight at bias 100 so edges are protected.
-            // Compression off => nothing to preserve => always dither everything.
-            val bias = if (imgCompress) imgDitherCompress else 0
-            val gradThresh = (bias * 30).coerceIn(0, 3000)
-            val edgeThresh = (110000 - bias * 1000).coerceIn(10000, 110000)
             fi.mirrormsg.mirrorbridge.Mirrorbridge.setImageConfig(
                 imgThumbCoverage / 100.0,
                 imgFullCoverage / 100.0,
-                imgThumbCap.toLong(),
-                imgFullCap.toLong(),
-                imgCompress,
-                imgDither,
-                edgeThresh.toLong(),
-                gradThresh.toLong(),
-                imgDitherIntensity.toLong(),
+                IMG_COLORS.toLong(),              // preview colour limit
+                IMG_COLORS.toLong(),              // opened-picture colour limit
+                true,                             // size opened pictures for compression
+                imgSmooth > 0,                    // dither
+                edgeThresh,                       // Solid flat areas (see ditherThresholds)
+                gradThresh,
+                imgSmooth.coerceIn(1, 100).toLong(), // dither strength
             )
         } catch (e: Throwable) {
             // Encoder not loaded yet / older AAR without setImageConfig — harmless,

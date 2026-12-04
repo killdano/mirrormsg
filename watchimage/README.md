@@ -148,9 +148,11 @@ Bit depths: `Depth1` (2 colors), `Depth2` (4 colors), `Depth4` (16 colors),
 - **Box fit** (`MaxBytes == 0`): the image is scaled to fit `MaxW × MaxH`.
 - **Budget fit** (`MaxBytes > 0`): width is capped at `MaxW`, height is sized so
   the packed image fits `MaxBytes`.
-- **Compression-aware budget fit** (`MaxBytes > 0 && CompressFit`): height is
-  sized so the image's *compressed* size fits `MaxBytes`. Because compressible
-  images shrink a lot, this sends a **much larger image** for the same memory.
+- **Compression-aware budget fit** (`MaxBytes > 0 && CompressFit`): the image
+  is sized so its *compressed* size fits `MaxBytes`, width and height scaled
+  together so it keeps its shape, and never smaller than the plain budget fit.
+  Because compressible images shrink a lot, this sends a **much larger image**
+  for the same memory.
   The compressed-size estimate is byte-exact with the row codec, so the result is
   guaranteed to fit — in a single pass, no re-encode.
 
@@ -181,11 +183,65 @@ edge, or gradient (by measuring color change over a span versus a concentrated
 step) and only diffuses error inside genuine gradients. Flat fills and hard edges
 are left untouched, so they stay crisp *and* stay compressible — the dithering
 works *with* the compressor, only touching the regions that were going to band
-anyway. The three knobs:
+anyway. (That needs a `ditherStrength` above 0: at 0 every pixel is diffused.)
+The three knobs:
 
 - **edge** — how sharp a jump counts as an edge to keep crisp (higher = protect more).
-- **strength** — how readily a region is treated as a ditherable gradient.
+- **strength** — how readily a region is treated as a ditherable gradient: a
+  pixel whose color changes less than this across its 5-pixel span counts as
+  flat and gets a solid color.
 - **intensity** — how strong the dither texture is (lower = softer, more compressible).
+
+### Recommended dithering settings
+
+Solid flat areas is the built-in default, so a caller who never calls
+`SetConfig` gets it. To choose explicitly, use one of two threshold pairs, and
+make **intensity** the size/quality dial:
+
+```go
+// Solid flat areas (recommended): flat backgrounds one solid color, gradients fully dithered.
+watchimage.SetConfig(thumbCov, fullCov, 16, 16, true, true,
+	watchimage.SolidFlatEdge, watchimage.SolidFlatStrength, intensity)
+
+// Dither everything: the most exact average color, the largest compressed size.
+watchimage.SetConfig(thumbCov, fullCov, 16, 16, true, true,
+	watchimage.DitherAllEdge, watchimage.DitherAllStrength, intensity)
+```
+
+Measured with the encoder's own compressor on full-size pictures (200 wide, a
+48 KB budget, `CompressFit`), intensity 100. Resident size is the compressed
+size plus its seek table, or the plain size when that's smaller:
+
+| Picture | Dither everything | Solid flat areas |
+|---|---|---|
+| Photo, 150×103 | 7.7 KB | 7.4 KB, looks the same |
+| Sky gradient, 200×150 | 14.2 KB | 14.3 KB, identical |
+| Soft shadow on a light background, 200×150 | 14.7 KB | 6.5 KB |
+| Chat screenshot, light, 200×350 | 6.3 KB | 3.6 KB |
+| Chat screenshot, dark, 200×350 | 35.0 KB (plain; compressed was larger) | 18.5 KB |
+| Long screenshot filling the budget | 126×945 | 146×1095 (bigger for the same memory) |
+
+Full dithering speckles flat backgrounds whose shade isn't exactly a palette
+color, and the row compressor can't shorten speckle; that's where the savings
+come from. The cost: a flat area takes the nearest palette color instead of an
+exact dithered mix (a dark grey can come out a little lighter or darker).
+
+What not to do:
+
+- **Don't raise `ditherStrength` past `SolidFlatStrength` to save memory.** The
+  slowest gradients start counting as flat: from about 60 the middle of a sky
+  turns into a solid band, and by 120–150 the whole sky is bands. At the same
+  compressed size, lowering `ditherIntensity` (with solid flat areas) gave an
+  equal or better picture on every test picture, e.g. on the sky 13.1 KB at
+  intensity 89 with the gradient intact, against 13.2 KB at strength 60 with a
+  band across it.
+- **Don't go back to the old built-in defaults** (`ditherEdge` 50000,
+  `ditherStrength` 1500, the defaults until 2026-11). They flatten slow
+  gradients into bands. The defaults are now solid flat areas.
+
+Lowering intensity a little is often free: on the sky, intensity 75–90 looked
+as good as 100 for 10–20% less. `TestSolidFlatAreas` in `solidflat_test.go`
+checks the two claims the table rests on.
 
 ---
 
