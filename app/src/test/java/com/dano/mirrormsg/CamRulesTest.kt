@@ -273,4 +273,17 @@ class CamRulesTest {
         assertNull(CamRules.hexBytes("55:2D"))
         assertNull(CamRules.hexBytes("zz" + colons.replace(":", "").drop(2)))
     }
+
+    @Test fun releaseBuildsAcceptPlaysKeyDebugBuildsAlsoTheSharedKey() {
+        val release = CamCallers.pins(debug = false)
+        assertEquals(1, release.size)
+        assertEquals(32, release[0].size)
+        assertEquals(0xA2.toByte(), release[0][0])
+        assertEquals(0x4C.toByte(), release[0][31])
+        val debug = CamCallers.pins(debug = true)
+        assertEquals(2, debug.size)
+        assertArrayEquals(release[0], debug[0])
+        assertEquals(0x55.toByte(), debug[1][0])
+        assertEquals(0x9C.toByte(), debug[1][31])
+    }
 }
