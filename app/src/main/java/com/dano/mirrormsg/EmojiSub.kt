@@ -104,6 +104,14 @@ object EmojiSub {
         return transform(text)
     }
 
+    /**
+     * For a message card on a map watchapp, which draws with the watch's system
+     * fonts whatever the watch: every emoji with a substitute becomes it, setting
+     * or not. The rest pass through (the relay keeps only what the fonts draw).
+     */
+    fun forFonts(text: String): String =
+        if (text.isEmpty() || !mightContainEmoji(text)) text else transform(text)
+
     private fun transform(text: String): String {
         val bi = BreakIterator.getCharacterInstance()
         bi.setText(text)
