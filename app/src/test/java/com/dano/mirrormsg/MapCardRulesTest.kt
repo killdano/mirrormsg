@@ -42,7 +42,7 @@ class MapCardRulesTest {
         assertEquals(3, MapCardRules.MSG_EVENT)
         assertEquals(4, MapCardRules.MSG_RETURN)
         assertEquals(5, MapCardRules.MSG_RETURNED)
-        assertEquals(4000L, MapCardRules.SHOW_TIMEOUT_MS)
+        assertEquals(5500L, MapCardRules.SHOW_TIMEOUT_MS)
         assertEquals(30L * 60 * 1000, MapCardRules.MARK_TTL_MS)
         assertEquals(8, MapCardRules.MAX_TOKENS)
     }
