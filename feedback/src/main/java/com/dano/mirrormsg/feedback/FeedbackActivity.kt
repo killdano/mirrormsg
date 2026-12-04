@@ -3,6 +3,7 @@ package com.dano.mirrormsg.feedback
 import android.annotation.SuppressLint
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -58,24 +59,41 @@ import com.mirrorapps.kit.feedback.FeedbackPane
  * the kit's Feedback chat, which shows "Logs in bug reports" at its top (the
  * same chat as the other apps). A tap on another tab closes it, and the home
  * screen shows that tab. Test builds only.
+ *
+ * It's also "Feedback" in Android's share sheet (the ShareToFeedback alias,
+ * under MirrorMsg's name): the shared pictures go into the chat's draft
+ * ([SharedPictures]), and the screen opens over the app that shared them, so
+ * Back returns there.
+ * A home tab tapped on it opens MirrorMsg's home screen on that tab.
  */
 class FeedbackActivity : ComponentActivity() {
+    /** Opened from the share sheet rather than from the home screen's tab row. */
+    private var fromShare = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        fromShare = SharedPictures.isShare(intent)
         // Recreated on its own after the process died: the app sets the kit
-        // up when it opens this screen, so go back to the app.
+        // up when it opens this screen, so go back to the app. (The test
+        // builds' Application sets it up when the process starts, so a share
+        // finds it ready.)
         if (!MsgFeedback.isInitialized) {
+            if (fromShare) Toast.makeText(this, "Feedback isn't ready. Open MirrorMsg and share again.", Toast.LENGTH_LONG).show()
             finish()
             return
         }
         // A tab of the home screen: no slide in or out (below Android 14,
-        // MsgFeedback.open and showTab turn the slide off).
-        if (Build.VERSION.SDK_INT >= 34) {
+        // MsgFeedback.open and showTab turn the slide off). From the share
+        // sheet it opens like any other screen.
+        if (!fromShare && Build.VERSION.SDK_INT >= 34) {
             overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
         }
         enableEdgeToEdge()
-        val tabs = MsgFeedback.tabs(intent)
+        val tabs = if (fromShare) MsgFeedback.homeTabs() else MsgFeedback.tabs(intent)
+        // The shared pictures, once: not again when a rotation or a fold
+        // recreates the screen.
+        if (fromShare && savedInstanceState == null) MsgFeedback.shareIn(this, intent)
         setContent {
             val dark = isSystemInDarkTheme()
             val scheme = if (dark) {
@@ -92,6 +110,12 @@ class FeedbackActivity : ComponentActivity() {
     /** A home tab tapped here: close, and the home screen shows it. */
     private fun showTab(position: Int) {
         if (isFinishing) return
+        if (fromShare) {
+            // Over another app: MirrorMsg's home screen, in its own task, on that tab.
+            MsgFeedback.openHome(this, position)
+            finish()
+            return
+        }
         setResult(RESULT_OK, MsgFeedback.tabResult(position))
         finish()
         if (Build.VERSION.SDK_INT < 34) {
