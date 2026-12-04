@@ -58,8 +58,8 @@ object MapCardRules {
     const val APP_MIRRORMAP = "mirrormap"
     const val APP_MIRRORMOV = "mirrormov"
 
-    /** The whole SHOW exchange: bind, send, Dash's own 1.5 s wait for the watch. */
-    const val SHOW_TIMEOUT_MS = 4000L
+    /** The whole SHOW exchange: bind, send, Dash's own wait for the watch (up to 3 s). */
+    const val SHOW_TIMEOUT_MS = 5500L
     /** The RETURN exchange: bind, send, Dash hands the launch to the Pebble app. */
     const val RETURN_TIMEOUT_MS = 4000L
     /** A "back to the map when this chat closes" mark lasts this long. */
