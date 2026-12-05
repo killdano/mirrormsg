@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- One line per user-visible change, in plain words. -->
+- The Google Messages sign-in and pairing screens close with an X at the top right, in place of the Start over and Cancel buttons. Signing in again starts a new pairing.
 - Open on phone opens the chat itself, not the list of chats, for more one-to-one Google Messages chats. Those chats can now be called from the watch too.
 - Google Messages texts reach the watch right away after the phone restarts MirrorMsg in the background (after a reboot, or after the app was swiped away), instead of waiting until you next open the app.
 - A reply sent from the watch shows up in the chat once, without the chat being sent to the watch again two more times right after.
@@ -21,7 +22,7 @@
 - When a message or reaction sent from the watch doesn't go, the watch shows a notification saying so.
 - Pairing Google Messages can always be cancelled or started over, and a pairing that runs out no longer leaves the app stuck on the confirm screen.
 - After you log out of every network, the watch no longer shows the old chats, and logging out reaches an open watch app right away.
-- Google Messages pairing asks your phone the way the Google Messages website does, and if your Google account uses Google Messages on more than one phone, Start over asks the next one.
+- Google Messages pairing asks your phone the way the Google Messages website does, and if your Google account uses Google Messages on more than one phone, signing in again asks the next one.
 - Start a new chat from the watch with someone on Google Messages, WhatsApp, Telegram, Signal or Discord: New chat at the top of the watch's account switcher lists your contacts, and saying or typing part of a name finds them.
 - The Emoji substitution setting shows only for the Pebble Time and Time Steel. The Time 2 shows every emoji as sent.
 - Google Messages pairing no longer stops with "Pairing didn't finish" right after the emoji appears.
