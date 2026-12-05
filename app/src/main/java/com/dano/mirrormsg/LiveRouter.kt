@@ -858,7 +858,7 @@ object LiveRouter {
         // Bluetooth off). The watchapp won't open and the service won't start, so
         // there is nothing to wait for or push: say so and stop. The message is in
         // the store; the watch gets it the next time the watchapp opens.
-        if (launched.isEmpty() && !wasOpen) {
+        if (launched?.isEmpty() == true && !wasOpen) {
             LogStore.w(TAG, "forceOpenWatch: no watch connected, convo $convoId not opened (view=$openView, owner=$ownerServiceId)")
             Diag.event("forward", "svc" to ownerServiceId, "via" to "ian",
                 "ms" to Diag.sinceArrival(convoId, "ian"), "launched" to launched.toString(),
