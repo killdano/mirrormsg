@@ -11,16 +11,18 @@ import android.widget.FrameLayout
 import com.dano.mirrormsg.LogStore
 import com.dano.mirrormsg.MainActivity
 import com.dano.mirrormsg.Vault
+import com.dano.mirrormsg.testbuild.TestBuilds
 import com.mirrorapps.kit.KitHost
 import com.mirrorapps.kit.KitLog
 
 /**
  * Debug (test) builds: the Feedback screen from the feedback module, set up
  * with MirrorMsg's log, its bug-report sections ([MsgBundle]) and the owner
- * code, which is sealed in the app's [Vault]. The Feedback screen asks for
- * the code only while none is set; Settings > Test builds changes or clears
- * it ([editOwnerCode]). The release source set has a no-op copy of this
- * object.
+ * code, which is sealed in the app's [Vault]. The owner code is also the
+ * test-build updater's credential ([ownerCode], testbuild/TestBuilds.kt). The
+ * Feedback screen asks for it only while none is set; Settings > Test builds
+ * changes or clears it ([editOwnerCode]). The release source set has a no-op
+ * copy of this object.
  */
 internal object FeedbackFlavor {
     val available: Boolean = true
@@ -126,7 +128,10 @@ internal object FeedbackFlavor {
                 log = MsgKitLog,
                 bundle = MsgBundle,
                 loadCode = { Vault.getString(prefs, KEY_CODE).ifEmpty { null } },
-                saveCode = { Vault.putString(prefs, KEY_CODE, it ?: "") },
+                saveCode = {
+                    Vault.putString(prefs, KEY_CODE, it ?: "")
+                    if (!it.isNullOrBlank()) TestBuilds.ownerCodeSet()
+                },
                 // A Feedback screen the share sheet opened ("Feedback") draws
                 // the home tabs too; a tap on one opens the home screen on it.
                 homeTabs = MainActivity.HOME_TABS.map { it.first },
