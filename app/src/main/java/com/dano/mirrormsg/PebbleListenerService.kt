@@ -5489,7 +5489,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         if (skipIfUnchanged && sig == lastSpanSig) return false
         lastSpanSig = null
         val res = sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
-        if (res.values.none { it.toString().contains("fail", ignoreCase = true) }) lastSpanSig = sig
+        if (res != null && res.values.none { it.toString().contains("fail", ignoreCase = true) }) lastSpanSig = sig
         LogStore.i(TAG, "Streamed convo blob [${Pii.num(s)},${Pii.num(s + packed)}) of $total to watch " +
             "(frame0 abs=${Pii.num(s)}, ${Pii.num(packed)} rows, ${blobBytes}B)")
         // Photos the watch asked for before the phone knew their rows (step 90).
