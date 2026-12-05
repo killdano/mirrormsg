@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- One line per user-visible change, in plain words. -->
+- While the watch app is open, busy group chats (muted ones too) no longer make the phone send the chat list to the watch again and again; it is sent when it has really changed, at most every few seconds.
 
 ## 1.3.0 (2026-12-11)
 
