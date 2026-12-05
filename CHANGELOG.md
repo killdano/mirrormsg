@@ -17,3 +17,4 @@
 - Start a new chat from the watch with someone on Google Messages, WhatsApp, Telegram, Signal or Discord: New chat at the top of the watch's account switcher lists your contacts, and saying or typing part of a name finds them.
 - Calls from the watch: call a text, WhatsApp, Signal or Telegram chat from the watch's reply menu. The call starts on your phone. Turn it on in Settings.
 - After you log out of every network, the watch no longer shows the old chats, and logging out reaches an open watch app right away.
+- Google Messages chats open with their messages again instead of an empty chat.
