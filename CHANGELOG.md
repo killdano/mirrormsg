@@ -5,6 +5,7 @@
 <!-- One line per user-visible change, in plain words. -->
 - The Emoji substitution setting shows only for the Pebble Time and Time Steel. The Time 2 shows every emoji as sent.
 - Rotating or folding your phone keeps the app on the tab you were on instead of going back to Networks.
+- Open on phone opens the chat itself, not the list of chats, for more one-to-one Google Messages chats. Those chats can now be called from the watch too.
 - Google Messages texts reach the watch right away after the phone restarts MirrorMsg in the background (after a reboot, or after the app was swiped away), instead of waiting until you next open the app.
 - Reactions picked on the watch always go as reactions, and emoji picked to write always go as text.
 - When a message or reaction sent from the watch doesn't go, the watch shows a notification saying so.
@@ -13,3 +14,4 @@
 - Message cards in MirrorMap and MirrorMov show emoji: ones the watch can't draw become the closest it can.
 - The Image quality settings are simpler: four controls instead of eight, in plain words. Flat backgrounds in pictures, like those in screenshots, now show as one clean color and take less watch memory. Tall pictures no longer come out squashed.
 - Start a new chat from the watch with someone on Google Messages, WhatsApp, Telegram, Signal or Discord: New chat at the top of the watch's account switcher lists your contacts, and saying or typing part of a name finds them.
+- Calls from the watch: call a text, WhatsApp, Signal or Telegram chat from the watch's reply menu. The call starts on your phone. Turn it on in Settings.
