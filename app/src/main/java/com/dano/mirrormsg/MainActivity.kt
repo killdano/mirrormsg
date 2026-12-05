@@ -416,9 +416,10 @@ class MainActivity : Activity() {
     // is cancelled, started over or runs out is stopped: its bridge is
     // disconnected (which also withdraws the prompt in Google Messages when it
     // still can), its events are dropped and its result never changes the
-    // screen. Every pairing screen has Start over and Cancel, and back cancels,
-    // so the confirm screen can't strand anyone on an emoji Google Messages no
-    // longer shows.
+    // screen. The sign-in page and every pairing screen have a close X at the
+    // top right, and back cancels, so the confirm screen can't strand anyone on
+    // an emoji Google Messages no longer shows. Closing ends the attempt; signing
+    // in again starts a new pairing from the beginning.
     private class PairAttempt {
         // WAITING -> PAIRED (the pairing thread) or WAITING -> STOPPED (the UI);
         // whichever gets there first wins.
@@ -620,12 +621,12 @@ class MainActivity : Activity() {
             PAIR_EXPIRED -> {
                 title = "Pairing expired"
                 icon = "\u231B"
-                body = "This pairing ran out before it was confirmed, so its emoji is no longer in Google Messages. Start over to get a new one."
+                body = "This pairing ran out before it was confirmed, so its emoji is no longer in Google Messages. Close it and sign in again to get a new one."
             }
             PAIR_FAILED -> {
                 title = "Pairing didn't finish"
                 icon = "\u26A0\uFE0F"
-                body = "$detail Start over to try again."
+                body = "$detail Close it and sign in again to try again."
             }
             else -> {
                 title = "Starting pairing\u2026"
@@ -655,33 +656,45 @@ class MainActivity : Activity() {
         })
         if (pairMultiDevice && kind != PAIR_STARTING) root.addView(TextView(this).apply {
             text = "This Google account has Google Messages on more than one phone, so the " +
-                "prompt may be on another one. Start over asks the next phone."
+                "prompt may be on another one. Signing in again asks the next phone."
             textSize = 14f; setTextColor(p.subtext); gravity = Gravity.CENTER
             setPadding(0, dp(16), 0, 0)
         })
-        root.addView(accentButton(p, "Start over") {
-            LogStore.i(TAG, "Pairing: Start over tapped.")
-            startPairingOver()
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(32) })
-        root.addView(Button(this).apply {
-            text = "Cancel"; setTextColor(p.text); textSize = 16f
-            isAllCaps = false
-            gravity = Gravity.CENTER
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = rounded(Color.TRANSPARENT, 12, 1, p.cardBorder)
-            stateListAnimator = null
-            setOnClickListener { cancelPairing() }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
-        // Scrolls when the screen is too short (a folded phone in landscape), so the
-        // buttons are always reachable.
-        setContentView(ScrollView(this).apply {
+        // Scrolls when the screen is too short (a folded phone in landscape). The
+        // close X sits on top at the top right, out of the way of the content.
+        val frame = FrameLayout(this).apply { setBackgroundColor(p.bg) }
+        frame.addView(ScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(p.bg)
             addView(root, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        frame.addView(pairingCloseButton(p), FrameLayout.LayoutParams(dp(48), dp(48),
+            Gravity.TOP or Gravity.END).apply {
+            topMargin = statusBarHeight() + dp(4); marginEnd = dp(8)
         })
+        setContentView(frame)
+    }
+
+    /**
+     * The close X on the sign-in page and every pairing screen: it ends the
+     * pairing (or the sign-in) and goes back to Networks. Signing in again then
+     * starts over from the beginning.
+     */
+    private fun pairingCloseButton(p: Palette): TextView = TextView(this).apply {
+        text = "\u2715"; textSize = 22f; setTextColor(p.text)
+        gravity = Gravity.CENTER
+        contentDescription = "Close"
+        isClickable = true; isFocusable = true
+        val ripple = android.util.TypedValue()
+        if (context.theme.resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, ripple, true))
+            setBackgroundResource(ripple.resourceId)
+        setOnClickListener {
+            LogStore.i(TAG, "Pairing: close tapped.")
+            cancelPairing()
+        }
     }
 
     // ---- Home screen (two-tab: Settings | Accounts) -----------------------
@@ -2794,17 +2807,6 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun accentButton(p: Palette, label: String, onClick: () -> Unit): Button =
-        Button(this).apply {
-            text = label; setTextColor(p.onAccent); textSize = 16f
-            isAllCaps = false
-            gravity = Gravity.CENTER
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = rounded(p.accent, 12)
-            stateListAnimator = null            // kill default elevation shadow offset
-            setOnClickListener { onClick() }
-        }
-
     // ---- Notification permission helpers ----------------------------------
 
     private fun hasNotificationPermission(): Boolean {
@@ -3173,9 +3175,19 @@ class MainActivity : Activity() {
         // live system-bar inset (not a static resource-id guess) so it holds up
         // across notches/cutouts/gesture-nav and any status-bar height Android
         // reports at runtime.
-        val container = FrameLayout(this)
-        container.addView(wv, ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // A slim bar above the page holds the close X at the top right, so the
+        // sign-in can always be left (back works too).
+        val p = palette()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(p.bg)
+        }
+        container.addView(FrameLayout(this).apply {
+            addView(pairingCloseButton(p), FrameLayout.LayoutParams(dp(48), dp(48),
+                Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = dp(8) })
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+        container.addView(wv, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         container.setOnApplyWindowInsetsListener { v, insets ->
             val top: Int
             if (Build.VERSION.SDK_INT >= 30) {
@@ -3223,7 +3235,7 @@ class MainActivity : Activity() {
      * it a moment after the Messages page has loaded, with no further page load
      * to wait for, so look again every second for as long as the sign-in page is
      * up. It never gives up by itself: the user may still be signing in, and back
-     * (or Cancel) leaves the page.
+     * (or the close X) leaves the page.
      */
     private fun tryHarvest(wv: WebView, tries: Int) {
         if (paired || webView !== wv) return
