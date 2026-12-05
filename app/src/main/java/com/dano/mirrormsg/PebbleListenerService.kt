@@ -230,8 +230,13 @@ class PebbleListenerService : BasePebbleListenerService() {
         // handler can push thread updates without re-implementing streaming.
         @Volatile var instance: PebbleListenerService? = null
 
-        /** Called from MainActivity when a live MESSAGE arrives for a convo. */
-        fun onLiveMessage(convoId: String) = scheduleThreadPush(convoId, reactionOnly = false)
+        /**
+         * Called when a live MESSAGE arrives for a convo. [ownerServiceId] is the
+         * account the convo belongs to, when the caller knows it: a convo of an account
+         * the watch isn't showing doesn't move the watch's list, so no list refresh.
+         */
+        fun onLiveMessage(convoId: String, ownerServiceId: String? = null) =
+            scheduleThreadPush(convoId, reactionOnly = false, ownerServiceId = ownerServiceId)
 
         /**
          * Called when only a REACTION changed on a convo (no new message). Carries
@@ -241,14 +246,14 @@ class PebbleListenerService : BasePebbleListenerService() {
          * the newest span over their view and blanked it. If msgId is unknown (older
          * callers), it falls back to a reaction-only thread re-push.
          */
-        fun onLiveReaction(convoId: String, msgId: String = "") {
+        fun onLiveReaction(convoId: String, msgId: String = "", ownerServiceId: String? = null) {
             if (msgId.isNotEmpty()) synchronized(debounceJobs) {
                 changedReactionIds.getOrPut(convoId) { LinkedHashSet() }.add(msgId)
             }
-            scheduleThreadPush(convoId, reactionOnly = true)
+            scheduleThreadPush(convoId, reactionOnly = true, ownerServiceId = ownerServiceId)
         }
 
-        private fun scheduleThreadPush(convoId: String, reactionOnly: Boolean) {
+        private fun scheduleThreadPush(convoId: String, reactionOnly: Boolean, ownerServiceId: String? = null) {
             val svc = instance ?: return
             // History/realtime messages arrive in bursts (20-88 at once). Pushing
             // the whole thread to the watch on EVERY message floods it with dozens
@@ -294,12 +299,22 @@ class PebbleListenerService : BasePebbleListenerService() {
                             svc.pushThreadUpdate(convoId, reactionOnly = false)
                         }
                     }
-                    svc.refreshConversationList()
+                    // The watch shows the active account's list only: a convo of another
+                    // account can't have moved it. Unknown owner: refresh, as before.
+                    if (ownerServiceId != null && ownerServiceId != Mirror.activeServiceId) {
+                        LogStore.i(TAG, "Live list refresh skipped: convo $convoId is not the active account's")
+                        return@launch
+                    }
+                    svc.requestLiveListRefresh()
                 }
             }
         }
 
         private const val DEBOUNCE_MS = 400L
+        // Live list refreshes run at most once per this window (the first at once, the
+        // rest folded into one at the window's end): a busy group otherwise re-fetched
+        // and re-sent the whole list every few seconds.
+        private const val LIST_REFRESH_GAP_MS = 3000L
         private val debounceJobs =
             java.util.Collections.synchronizedMap(HashMap<String, kotlinx.coroutines.Job>())
         // Per-convo set of message IDs whose reactions changed during the current
@@ -673,7 +688,35 @@ class PebbleListenerService : BasePebbleListenerService() {
 
     /** Re-fetch the conversation list and re-stream it so the watch's list
      *  updates live (new message bumps that convo to the top). */
-    suspend fun refreshConversationList() {
+    // Live list refresh coalescing (requestLiveListRefresh), guarded by listRefreshLock.
+    private val listRefreshLock = Any()
+    private var listRefreshJob: kotlinx.coroutines.Job? = null
+    private var listRefreshLastAt = 0L
+
+    /**
+     * A live message or reaction may have moved the active account's list: refresh
+     * it, at most once per LIST_REFRESH_GAP_MS. The first runs at once; any asked
+     * for inside the window become one refresh at its end. A refresh that comes out
+     * the same as what the watch already has isn't sent.
+     */
+    fun requestLiveListRefresh() {
+        synchronized(listRefreshLock) {
+            if (listRefreshJob?.isActive == true) return   // one is waiting: it covers this
+            val wait = (listRefreshLastAt + LIST_REFRESH_GAP_MS - System.currentTimeMillis())
+                .coerceIn(0L, LIST_REFRESH_GAP_MS)
+            listRefreshJob = scope.launch {
+                if (wait > 0) delay(wait)
+                synchronized(listRefreshLock) { listRefreshLastAt = System.currentTimeMillis() }
+                refreshConversationList(skipIfUnchanged = true)
+            }
+        }
+    }
+
+    // What the watch's list holds from the last span sent (context, start, total and
+    // the packed rows), or null when unknown. Set only by a send the watch took.
+    @Volatile private var lastSpanSig: String? = null
+
+    suspend fun refreshConversationList(skipIfUnchanged: Boolean = false) {
         try {
             if (People.active()) return   // New chat's people on the watch: no chats to refresh
             val svc = Mirror.activeService() ?: return
@@ -694,7 +737,10 @@ class PebbleListenerService : BasePebbleListenerService() {
             // Only the account root is cached (the fast open path); a drilled context
             // must not later be served as root.
             if (isRoot) Mirror.putCachedConvoJson(json, pinnedKey)
-            streamConvos(json)
+            if (!streamConvos(json, skipIfUnchanged)) {
+                LogStore.i(TAG, "Live conversation list unchanged on the watch; not sent")
+                return
+            }
             LogStore.i(TAG, "Live conversation list refresh pushed")
         } catch (e: Exception) {
             LogStore.e(TAG, "refreshConversationList failed", e)
@@ -4986,6 +5032,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         }
         Mirror.watchOpens++
         Mirror.watchAppOpen = true
+        lastSpanSig = null   // a fresh watchapp holds no list yet
         LogStore.init(applicationContext)
         LogStore.i(TAG, "Watchapp opened — pushing conversations")
         Diag.event("conn", "what" to "app_open")
@@ -5345,9 +5392,10 @@ class PebbleListenerService : BasePebbleListenerService() {
     // Rebuild the full index and stream a fresh-context span from the top (abs 0).
     // Used by every non-force-open push: reconnect, live refresh, account switch,
     // drill result. The watch resets its window to origin on frame-0 abs 0.
-    private suspend fun streamConvos(json: String) {
+    // Returns false only when [skipIfUnchanged] held it back (the watch has these rows).
+    private suspend fun streamConvos(json: String, skipIfUnchanged: Boolean = false): Boolean {
         val total = rebuildConvoIndex(json)
-        streamConvoSpan(json, 0, total)
+        return streamConvoSpan(json, 0, total, skipIfUnchanged = skipIfUnchanged)
     }
 
     // Stream a SPAN of the current list: rows [start, start+slots) tagged with their
@@ -5361,8 +5409,9 @@ class PebbleListenerService : BasePebbleListenerService() {
     // rows to fill the initial view (the watch tolerates a short first push and asks
     // again). Callers pass start=0 for fresh pushes; the span handler passes reqSpan.
     private suspend fun streamConvoSpan(json: String, start: Int, total: Int,
-                                        slots: Int = DEFAULT_SPAN_SLOTS) {
-        if (!watchSendAllowed()) return
+                                        slots: Int = DEFAULT_SPAN_SLOTS,
+                                        skipIfUnchanged: Boolean = false): Boolean {
+        if (!watchSendAllowed()) return true
         val arr = JSONObject(json).getJSONArray("conversations")
         val sender = Mirror.sender(this@PebbleListenerService)
         val people = People.active()
@@ -5383,9 +5432,10 @@ class PebbleListenerService : BasePebbleListenerService() {
             cf[Schema.KEY_LIST_HAS_PARENT] = PebbleDictionaryItem.Int32(if (hasParent) 1 else 0)
             if (people) cf[Schema.KEY_PEOPLE] = PebbleDictionaryItem.Int32(threadToken(People.DRAFT_ID))
             attachFirstFrameConfig(cf)
+            lastSpanSig = null
             sender.sendDataToPebble(Schema.WATCH_UUID, cf, watches = null)
             LogStore.i(TAG, "Streamed convo span (empty list, total=0) to watch")
-            return
+            return true
         }
         // Pack the span as ONE blob: records RS-separated, fields US-separated, in
         // absolute order from s. One frame -> one ACK, regardless of row count (vs the
@@ -5423,11 +5473,28 @@ class PebbleListenerService : BasePebbleListenerService() {
         // New chat's people (People.kt): the screen's token, on every frame of them.
         if (people) frame[Schema.KEY_PEOPLE] = PebbleDictionaryItem.Int32(threadToken(People.DRAFT_ID))
         attachFirstFrameConfig(frame)
-        sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
+        // Everything the watch's list draws from this frame, config included.
+        val sig = buildString {
+            append(Mirror.convoCacheKey()); append('|'); append(Mirror.navStack.toList())
+            append('|'); append(people)
+            for (k in frame.keys.sorted()) {
+                append('|'); append(k); append('=')
+                when (val v = frame[k]) {
+                    is PebbleDictionaryItem.Int32 -> append(v.value)
+                    is PebbleDictionaryItem.Text -> append(v.value)
+                    else -> append(v.toString())
+                }
+            }
+        }
+        if (skipIfUnchanged && sig == lastSpanSig) return false
+        lastSpanSig = null
+        val res = sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
+        if (res.values.none { it.toString().contains("fail", ignoreCase = true) }) lastSpanSig = sig
         LogStore.i(TAG, "Streamed convo blob [${Pii.num(s)},${Pii.num(s + packed)}) of $total to watch " +
             "(frame0 abs=${Pii.num(s)}, ${Pii.num(packed)} rows, ${blobBytes}B)")
         // Photos the watch asked for before the phone knew their rows (step 90).
         for ((dd, keys) in Avatars.takeWaiting()) scope.launch { answerAvatars(dd, keys) }
+        return true
     }
 
     // Pack ONE convo into a US-delimited record for the span blob:
@@ -5589,6 +5656,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         if (watchappUUID == Schema.WATCH_UUID) {
             Mirror.watchCloses++
             Mirror.watchAppOpen = false
+            lastSpanSig = null
             // No convo can be open on a closed watchapp. Clearing stops the
             // debounced live repaint from streaming fresh spans at a dead app
             // (the flag was previously never cleared, so the last-open convo
