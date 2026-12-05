@@ -102,7 +102,7 @@ object LiveRouter {
                 if (rMsgId.isNotEmpty() && applyGoogleReactions(m, rMsgId)) {
                     LogStore.i(TAG, "Google reactions updated for msg ${rMsgId.takeLast(8)} in convo $convoId")
                     Mirror.invalidateConvoList()
-                    PebbleListenerService.onLiveReaction(convoId, rMsgId)
+                    PebbleListenerService.onLiveReaction(convoId, rMsgId, ownerServiceId)
                 }
             }
 
@@ -115,7 +115,7 @@ object LiveRouter {
                 if (rMsgId.isNotEmpty() && m.has("reactions") && applyTelegramReactions(m, rMsgId)) {
                     LogStore.i(TAG, "Telegram reactions updated for msg ${rMsgId.takeLast(8)} in convo $convoId")
                     Mirror.invalidateConvoList()
-                    PebbleListenerService.onLiveReaction(convoId, rMsgId)
+                    PebbleListenerService.onLiveReaction(convoId, rMsgId, ownerServiceId)
                 }
             }
 
@@ -134,7 +134,7 @@ object LiveRouter {
                     // Always re-push the thread so a status progression that added
                     // media (image arriving in stages) reaches the watch — even when
                     // no brand-new messageID was added.
-                    PebbleListenerService.onLiveMessage(convoId)
+                    PebbleListenerService.onLiveMessage(convoId, ownerServiceId)
                 }
 
                 val sp = m.optJSONObject("senderParticipant")
@@ -195,6 +195,16 @@ object LiveRouter {
                     val isRecent = tsMillis > 0 && ageMs in -120_000..ROUTE_MAX_AGE_MS
                     if (added > 0 && !isRecent) {
                         LogStore.i(TAG, "routeIncoming: SKIP stale convo $convoId (ageMs=$ageMs, ts=$tsMillis) — re-sync, not a new message")
+                    }
+                    // Diagnostic logs (test builds): a new incoming message, as shapes.
+                    if (added > 0 && Diag.active) {
+                        if (isRecent) Diag.arrivedNow(convoId)
+                        Diag.event("incoming",
+                            "svc" to ownerServiceId, "added" to added, "changed" to changed,
+                            "recent" to isRecent, "ageMs" to ageMs, "img" to hasImage,
+                            "downloading" to downloadingMedia, "silent" to silent,
+                            "group" to groupName.isNotEmpty(), "sender" to Diag.Name(sender),
+                            "text" to Diag.Text(body), worthy = true)
                     }
 
                     // Route ONLY for a genuinely NEW incoming message — not for
@@ -407,12 +417,21 @@ object LiveRouter {
         // server/channel). Stored already, browsable on the watch — just no alert.
         if (silent) {
             LogStore.i(TAG, "routeIncoming: message silenced by source settings — no notify/PN (still stored)")
+            Diag.event("route", "svc" to ownerServiceId, "via" to "silenced", worthy = true)
             return
         }
         // Mute: the message is already in the MessageStore (browsable on the watch),
         // but a muted account never alerts — no notification, no force-open/PN.
         if (MuteState.isMuted(ctx, ownerServiceId)) {
             LogStore.i(TAG, "routeIncoming: $ownerServiceId is muted — no notify/PN (message still stored)")
+            Diag.event("route", "svc" to ownerServiceId, "via" to "muted", worthy = true)
+            return
+        }
+        // The watch is recording a voice message (VoiceRec): a notification or a force-open
+        // now would stop its microphone, so this one waits until the recording is over.
+        if (VoiceRec.hold { routeIncoming(convoId, sender, body, groupName, false, hasImage, ownerServiceId, msgId, mediaRef) }) {
+            LogStore.i(TAG, "routeIncoming: held while the watch records a voice message")
+            Diag.event("route", "svc" to ownerServiceId, "via" to "held", worthy = true)
             return
         }
         val mode = Mirror.notifyMode
@@ -451,13 +470,18 @@ object LiveRouter {
             // watchapp is closed, a force-open would close that map app, so MirrorMap
             // Dash is asked first to show the message as a card inside it (MapCard).
             // Without a Dash that can, exactly as before.
-            if (!watchOpen && MapCard.canShow(ctx)) {
+            val card = !watchOpen && MapCard.canShow(ctx)
+            Diag.event("route", "svc" to ownerServiceId, "via" to (if (card) "card" else "ian"),
+                "mode" to mode, "img" to hasImage, "watchOpen" to watchOpen, "sameChat" to sameChatOpen, worthy = true)
+            if (card) {
                 offerCard(ctx, convoId, sender, body, groupName, hasImage, ownerServiceId, msgId, mediaRef)
             } else {
                 forceOpenWatch(convoId, Schema.VIEW_ENHANCED, ownerServiceId)
             }
         } else {
             LogStore.i(TAG, "routeIncoming: pebble notification convo $convoId (mode=$mode, img=$hasImage, watchOpen=$watchOpen)")
+            Diag.event("route", "svc" to ownerServiceId, "via" to "notification",
+                "mode" to mode, "img" to hasImage, "watchOpen" to watchOpen, worthy = true)
             postNotification(ctx, convoId, sender, body, groupName, hasImage, ownerServiceId, msgId, mediaRef)
         }
     }
@@ -566,25 +590,25 @@ object LiveRouter {
         // buzzes once routeIncoming gets this far (the watch itself skips it in Quiet
         // Time), so nothing here turns it off.
         val buzz = true
-        LogStore.i(TAG, "routeIncoming: card $token offered to Dash (owner=$ownerServiceId, img=$hasImage)")
+        LogStore.i(TAG, "routeIncoming: card ${Pii.num(token)} offered to Dash (owner=$ownerServiceId, img=$hasImage)")
         CoroutineScope(Dispatchers.IO).launch {
             val result = try {
                 // The sender's photo, as the watch's chat list shows it (none: the card without).
                 val photo = MapCard.photo(ctx, convoId, ownerServiceId)
                 MapCard.show(ctx, token, name, body, MapCardRules.colorFor(ownerServiceId), buzz, photo)
             } catch (e: Exception) {
-                LogStore.w(TAG, "Card $token failed: ${e.javaClass.simpleName}")
+                LogStore.w(TAG, "Card ${Pii.num(token)} failed: ${e.javaClass.simpleName}")
                 MapCardRules.RESULT_FAILED
             }
             when (MapCardRules.actionFor(result)) {
                 MapCardRules.Action.DONE -> liftQuiet(convoId, quiet)
                 MapCardRules.Action.NOTIFY -> {
                     liftQuiet(convoId, quiet)
-                    LogStore.i(TAG, "Card $token not shown: pebble notification instead")
+                    LogStore.i(TAG, "Card ${Pii.num(token)} not shown: pebble notification instead")
                     postNotification(ctx, convoId, sender, body, groupName, hasImage, ownerServiceId, msgId, mediaRef)
                 }
                 MapCardRules.Action.FORCE_OPEN -> {
-                    LogStore.i(TAG, "Card $token: ${MapCardRules.logWord(result)}, force-open instead")
+                    LogStore.i(TAG, "Card ${Pii.num(token)}: ${MapCardRules.logWord(result)}, force-open instead")
                     forceOpenWatch(convoId, Schema.VIEW_ENHANCED, ownerServiceId)
                 }
             }
@@ -616,6 +640,13 @@ object LiveRouter {
     // forceOpenWatch each (repeatable IANs are intended); without serialization
     // their list-stream + thread-push sequences would interleave on the wire.
     private val forceOpenMutex = Mutex()
+    // Chats with a force-open under way (queued on the mutex or running), and the
+    // force-opens asked for each while it was (the newest one's view and message).
+    // A burst of messages in one chat rides on the force-open under way instead of
+    // queueing a full list + thread sequence each. Both guarded by forceOpenBusy.
+    private class ForceOpenAgain(val openView: Int, val openMsgId: String?)
+    private val forceOpenBusy = HashSet<String>()
+    private val forceOpenAgain = HashMap<String, ForceOpenAgain>()
     // How long the debounced live repaint stays suppressed while an IAN sequence
     // is in flight (safety ceiling — it's cleared early the moment the ENHANCED
     // push has gone out). Covers the watchapp-launch delay + account switch +
@@ -720,7 +751,7 @@ object LiveRouter {
             }
             null
         } catch (e: Throwable) {
-            LogStore.w(TAG, "MessageStore lookup failed for $msgId: ${e.message}")
+            LogStore.w(TAG, "MessageStore lookup failed for $msgId: ${Pii.err(e.message)}")
             null
         }
     }
@@ -746,32 +777,105 @@ object LiveRouter {
         // Another chat taking the screen ends a "back to the map" return (MapCard).
         MapCard.onForceOpen(convoId)
         // Arm the repaint suppression BEFORE launching the coroutine, so a repaint
-        // debounce started by this same message can't slip through the gap.
-        Mirror.forceOpenQuietUntil[convoId] = System.currentTimeMillis() + FORCE_OPEN_QUIET_MS
+        // debounce started by this same message can't slip through the gap. A force-open
+        // for a chat that has one under way rides on it (a burst of messages in one
+        // chat): that one sends its newest span again when it's done, only if needed.
+        val rides = synchronized(forceOpenBusy) {
+            Mirror.forceOpenQuietUntil[convoId] = System.currentTimeMillis() + FORCE_OPEN_QUIET_MS
+            if (forceOpenBusy.add(convoId)) false
+            else { forceOpenAgain[convoId] = ForceOpenAgain(openView, openMsgId); true }
+        }
+        if (rides) {
+            LogStore.i(TAG, "forceOpenWatch: one for convo $convoId is under way; this one rides on it (view=$openView)")
+            Diag.event("forward", "svc" to ownerServiceId, "via" to "coalesced",
+                "ms" to Diag.sinceArrival(convoId, "coalesced"), worthy = true)
+            return
+        }
+        Mirror.forceOpensUnderWay.incrementAndGet()
         CoroutineScope(Dispatchers.IO).launch {
+            var released = false
             try {
                 forceOpenMutex.withLock {
-                    val sender = Mirror.sender(ctx)
-                    Mirror.currentOpenConvoId = convoId
-                    val wasOpen = Mirror.watchAppOpen
-                    val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
-                    LogStore.i(TAG, "forceOpenWatch startAppOnTheWatch -> $launched (view=$openView, owner=$ownerServiceId, wasOpen=$wasOpen)")
-                    // The launch handshake only needs real time when the watchapp was
-                    // closed; when it's already open a short settle keeps the IAN snappy.
-                    delay(if (wasOpen) 250 else 1200)
-                    // Hand the whole IAN sequence to the service: switch active account
-                    // to the owner, refresh that account's list + rail, then push the
-                    // enhanced frame carrying the convo's row index (KEY_PN_ROW).
-                    PebbleListenerService.instance?.pushForceOpen(convoId, openView, ownerServiceId, openMsgId)
+                    var view = openView
+                    var msgId = openMsgId
+                    var closes = Mirror.watchCloses
+                    forceOpenSequence(ctx, convoId, view, ownerServiceId, msgId, closes)
+                    while (true) {
+                        // Force-opens for this chat that came while that ran: one more
+                        // pass for all of them, then done. Checked and released under
+                        // the same lock that takes them, so none is left behind.
+                        val next = synchronized(forceOpenBusy) {
+                            forceOpenAgain.remove(convoId) ?: run {
+                                forceOpenBusy.remove(convoId)
+                                // ENHANCED push is out (or failed) — lift the suppression
+                                // so later stages of this message (image attach) repaint
+                                // normally.
+                                Mirror.forceOpenQuietUntil[convoId] = 0L
+                                released = true
+                                null
+                            }
+                        } ?: break
+                        val always = next.openMsgId != null || next.openView != view
+                        view = next.openView
+                        msgId = next.openMsgId
+                        val svc = PebbleListenerService.instance
+                        if (Mirror.watchAppOpen) {
+                            svc?.pushForceOpenAgain(convoId, view, ownerServiceId, msgId, always, closes)
+                        } else if (always || svc?.threadChangedSinceSent(convoId) != false) {
+                            // Closed since, with something it hasn't had: open it again,
+                            // as a force-open of its own would have.
+                            closes = Mirror.watchCloses
+                            forceOpenSequence(ctx, convoId, view, ownerServiceId, msgId, closes)
+                        } else {
+                            LogStore.i(TAG, "forceOpenWatch: watchapp closed, and convo $convoId was sent with its newest messages; not reopened")
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 LogStore.e(TAG, "forceOpenWatch failed", e)
+                Diag.event("forward", "svc" to ownerServiceId, "via" to "ian", "ok" to false,
+                    "err" to e.javaClass.simpleName, worthy = true)
             } finally {
-                // ENHANCED push is out (or failed) — lift the suppression so later
-                // stages of this message (image attach) repaint normally.
-                Mirror.forceOpenQuietUntil[convoId] = 0L
+                if (!released) synchronized(forceOpenBusy) {
+                    forceOpenBusy.remove(convoId)
+                    forceOpenAgain.remove(convoId)
+                    Mirror.forceOpenQuietUntil[convoId] = 0L
+                }
+                Mirror.forceOpensUnderWay.decrementAndGet()
             }
         }
+    }
+
+    /** One force-open: launch the watchapp (if closed), then the service's IAN sequence. */
+    private suspend fun forceOpenSequence(ctx: android.content.Context, convoId: String, openView: Int,
+                                          ownerServiceId: String, openMsgId: String?, closesAtLaunch: Int) {
+        val sender = Mirror.sender(ctx)
+        Mirror.currentOpenConvoId = convoId
+        val wasOpen = Mirror.watchAppOpen
+        val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
+        LogStore.i(TAG, "forceOpenWatch startAppOnTheWatch -> $launched (view=$openView, owner=$ownerServiceId, wasOpen=$wasOpen)")
+        // An empty answer means no connected watch took the launch (out of range,
+        // Bluetooth off). The watchapp won't open and the service won't start, so
+        // there is nothing to wait for or push: say so and stop. The message is in
+        // the store; the watch gets it the next time the watchapp opens.
+        if (launched?.isEmpty() == true && !wasOpen) {
+            LogStore.w(TAG, "forceOpenWatch: no watch connected, convo $convoId not opened (view=$openView, owner=$ownerServiceId)")
+            Diag.event("forward", "svc" to ownerServiceId, "via" to "ian",
+                "ms" to Diag.sinceArrival(convoId, "ian"), "launched" to launched.toString(),
+                "wasOpen" to wasOpen, "ok" to false, "err" to "no_watch", worthy = true)
+            return
+        }
+        // The launch handshake only needs real time when the watchapp was
+        // closed; when it's already open a short settle keeps the IAN snappy.
+        delay(if (wasOpen) 250 else 1200)
+        // Hand the whole IAN sequence to the service: switch active account
+        // to the owner, refresh that account's list + rail, then push the
+        // enhanced frame carrying the convo's row index (KEY_PN_ROW).
+        val svc = PebbleListenerService.instance
+        svc?.pushForceOpen(convoId, openView, ownerServiceId, openMsgId, closesAtLaunch)
+        Diag.event("forward", "svc" to ownerServiceId, "via" to "ian",
+            "ms" to Diag.sinceArrival(convoId, "ian"), "launched" to launched.toString(),
+            "wasOpen" to wasOpen, "ok" to (svc != null), worthy = true)
     }
 
     private fun extractMessageText(m: JSONObject): String {

@@ -63,7 +63,7 @@ class SignalPairActivity : Activity() {
         sig = svc
 
         svc.setPairingListener { type, json ->
-            if (type == "PAIR_ERROR") LogStore.i(TAG, "SIG-PAIR $type $json") else if (type != "QR") LogStore.i(TAG, "SIG-PAIR $type")
+            if (type == "PAIR_ERROR") LogStore.i(TAG, "SIG-PAIR $type ${Pii.err(json)}") else if (type != "QR") LogStore.i(TAG, "SIG-PAIR $type")
             main.post { handleEvent(type, json) }
         }
 

@@ -46,7 +46,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
 
     init {
         // The watch shows the Following feed newest on top (held in memory, so every launch).
-        try { Mirror.setFeed(FEED_ID) } catch (t: Throwable) { LogStore.w(TAG, "Instagram: feed mode not set: ${t.message}") }
+        try { Mirror.setFeed(FEED_ID) } catch (t: Throwable) { LogStore.w(TAG, "Instagram: feed mode not set: ${Pii.err(t.message)}") }
     }
 
     override fun isLoggedIn(): Boolean =
@@ -157,7 +157,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
         val raw = try {
             b.fetchMessages(conversationId, want, cursor)
         } catch (e: Throwable) {
-            LogStore.w(TAG, "Instagram fetchMessages failed: ${e.message}")
+            LogStore.w(TAG, "Instagram fetchMessages failed: ${Pii.err(e.message)}")
             return EMPTY_MESSAGES
         }
         val obj = try { JSONObject(raw) } catch (_: Throwable) { return EMPTY_MESSAGES }
@@ -232,7 +232,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
         return try {
             b.removeReaction(conversationId, targetMessageId, emoji.trim())
         } catch (t: Throwable) {
-            LogStore.w(TAG, "Instagram reaction removal failed: ${t.message}")
+            LogStore.w(TAG, "Instagram reaction removal failed: ${Pii.err(t.message)}")
             errJson(t.message ?: "reaction removal failed")
         }
     }
@@ -249,7 +249,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
         val raw = try {
             b.postComments(postId, ref?.id.orEmpty(), cursor)
         } catch (t: Throwable) {
-            LogStore.w(TAG, "Instagram comments failed: ${t.message}")
+            LogStore.w(TAG, "Instagram comments failed: ${Pii.err(t.message)}")
             return EMPTY_MESSAGES
         }
         val obj = try { JSONObject(raw) } catch (_: Throwable) { null } ?: return EMPTY_MESSAGES
@@ -274,7 +274,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
         return try {
             b.markRead(conversationId, if (isOwnEcho(messageId)) "" else messageId)
         } catch (t: Throwable) {
-            LogStore.w(TAG, "Instagram markRead failed: ${t.message}")
+            LogStore.w(TAG, "Instagram markRead failed: ${Pii.err(t.message)}")
             errJson(t.message ?: "mark read failed")
         }
     }
@@ -322,7 +322,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
                         fpsFloor.toLong(), maxFrames.toLong(), gifBytes.toLong(), startRung.toLong())
                 }
             } catch (t: Throwable) {
-                LogStore.w(TAG, "Instagram GIF encode failed: ${t.message}")
+                LogStore.w(TAG, "Instagram GIF encode failed: ${Pii.err(t.message)}")
                 ""
             }
         }
@@ -334,7 +334,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
                 fpsFloor.toLong(), maxFrames.toLong(), gifBytes.toLong(), startRung.toLong()
             )
         } catch (t: Throwable) {
-            LogStore.w(TAG, "Instagram downloadMediaForWatch failed: ${t.message}")
+            LogStore.w(TAG, "Instagram downloadMediaForWatch failed: ${Pii.err(t.message)}")
             ""
         }
     }
@@ -350,7 +350,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
         return try {
             b.downloadMediaToFile(id, path)
         } catch (t: Throwable) {
-            LogStore.w(TAG, "Instagram media file failed: ${t.message}")
+            LogStore.w(TAG, "Instagram media file failed: ${Pii.err(t.message)}")
             -1L
         }
     }
@@ -453,11 +453,11 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
                             val o = JSONObject(jsonPayload)
                             sessionExpired = true
                             expiredKind = o.optString("kind")
-                            LogStore.w(TAG, "Instagram rejected the saved session (${expiredKind.ifEmpty { "?" }}): " +
-                                o.optString("reason").take(200))
+                            LogStore.w(TAG, "Instagram rejected the saved session (${Pii.err(expiredKind.ifEmpty { "?" })}): " +
+                                Pii.err(o.optString("reason").take(200)))
                         }
-                        "IGDIAG" -> LogStore.i(TAG, "Instagram: " + JSONObject(jsonPayload).optString("d"))
-                        "IGLOG" -> LogStore.w(TAG, "Instagram lib: " + JSONObject(jsonPayload).optString("z"))
+                        "IGDIAG" -> LogStore.i(TAG, "Instagram: " + Pii.err(JSONObject(jsonPayload).optString("d")))
+                        "IGLOG" -> LogStore.w(TAG, "Instagram lib: " + Pii.err(JSONObject(jsonPayload).optString("z")))
                     }
                 } catch (t: Throwable) {
                     LogStore.e(TAG, "Instagram event $eventType failed", t)
@@ -539,7 +539,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
                 } catch (t: Throwable) {
                     if (gen != connectGen || sessionExpired) return
                     try { b.disconnect() } catch (_: Throwable) {}
-                    LogStore.w(TAG, "Instagram connect failed (${t.message}); retrying in ${waitMs / 1000}s")
+                    LogStore.w(TAG, "Instagram connect failed (${Pii.err(t.message)}); retrying in ${waitMs / 1000}s")
                 }
                 try { Thread.sleep(waitMs) } catch (_: InterruptedException) { return }
                 waitMs = minOf(waitMs * 2, 300_000L)
@@ -568,7 +568,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
                 try {
                     b.downloadMediaToFile(id, f.path) > 0
                 } catch (t: Throwable) {
-                    LogStore.w(TAG, "Instagram media download failed: ${t.message}")
+                    LogStore.w(TAG, "Instagram media download failed: ${Pii.err(t.message)}")
                     false
                 }
             }
@@ -813,7 +813,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
                 Mirror.putCachedConvoJson(rootJson(), "$ID|0|")
                 prefs.edit().putBoolean(ROOT_V2, true).apply()
             } catch (t: Throwable) {
-                LogStore.w(TAG, "Instagram root list cache update failed: ${t.message}")
+                LogStore.w(TAG, "Instagram root list cache update failed: ${Pii.err(t.message)}")
             }
         }
 
@@ -907,7 +907,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
                 val raw = try {
                     b.fetchFeed(request, count.coerceIn(1L, FEED_PAGE))
                 } catch (t: Throwable) {
-                    LogStore.w(TAG, "Instagram feed failed: ${t.message}")
+                    LogStore.w(TAG, "Instagram feed failed: ${Pii.err(t.message)}")
                     null
                 } ?: break
                 val obj = try { JSONObject(raw) } catch (_: Throwable) { null } ?: break
@@ -1079,7 +1079,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
                 b.setLike(ref?.post ?: post, ref?.id.orEmpty(), like)
                 JSONObject().put("messageId", target).toString()
             } catch (t: Throwable) {
-                LogStore.w(TAG, "Instagram ${if (like) "like" else "unlike"} failed: ${t.message}")
+                LogStore.w(TAG, "Instagram ${if (like) "like" else "unlike"} failed: ${Pii.err(t.message)}")
                 errJson(t.message ?: "like failed")
             }
         }
@@ -1100,7 +1100,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
             val result = try {
                 b.commentOnPost(postId, ref?.root.orEmpty(), words)
             } catch (t: Throwable) {
-                LogStore.w(TAG, "Instagram comment failed: ${t.message}")
+                LogStore.w(TAG, "Instagram comment failed: ${Pii.err(t.message)}")
                 return errJson(t.message ?: "comment failed")
             }
             val newId = try { JSONObject(result).optString("messageId") } catch (_: Throwable) { "" }
@@ -1151,7 +1151,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
                 Mirror.invalidateConvoList()
                 svc.scope.launch { svc.refreshConversationList() }
             } catch (t: Throwable) {
-                LogStore.w(TAG, "Instagram list refresh failed: ${t.message}")
+                LogStore.w(TAG, "Instagram list refresh failed: ${Pii.err(t.message)}")
             }
         }
 
@@ -1171,7 +1171,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
                         }
                     }
                 } catch (t: Throwable) {
-                    LogStore.w(TAG, "Instagram conversation cache unreadable: ${t.message}")
+                    LogStore.w(TAG, "Instagram conversation cache unreadable: ${Pii.err(t.message)}")
                 }
                 convosLoaded = true
             }
@@ -1198,7 +1198,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
                     tmp.renameTo(dst)
                 }
             } catch (t: Throwable) {
-                LogStore.w(TAG, "Instagram conversation cache write failed: ${t.message}")
+                LogStore.w(TAG, "Instagram conversation cache write failed: ${Pii.err(t.message)}")
             }
         }
 

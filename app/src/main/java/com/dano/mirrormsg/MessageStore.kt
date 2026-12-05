@@ -230,6 +230,8 @@ object MessageStore {
         }
         var added = 0
         var changed = 0
+        // Anything to write: a new message, or a stored one whose copy differs.
+        var dirty = false
         for (i in 0 until incoming.length()) {
             val m = incoming.getJSONObject(i)
             val id = msgId(m)
@@ -237,6 +239,7 @@ object MessageStore {
             if (!byId.containsKey(id)) {
                 added++
                 changed++
+                dirty = true
                 byId[id] = m
             } else {
                 // Same message arriving again (status progression). Normally the
@@ -252,13 +255,17 @@ object MessageStore {
                     // (e.g. an image's later stage bringing mediaID/mediaData),
                     // count it as a change so the watch gets re-streamed.
                     if (isRicher(m, old)) changed++
+                    if (!dirty && m.toString() != old.toString()) dirty = true
                     byId[id] = m
                 }
             }
         }
         lastMergeChanged = changed
         lastMergeAdded = added
-        save(ctx, convoId, byId.values, "merge")
+        // A merge that brought only what's stored (a catch-up or post-send fetch with
+        // nothing new) leaves the file as it is, so threadVersion holds and the
+        // thread's parsed rows stay cached instead of being built again.
+        if (dirty) save(ctx, convoId, byId.values, "merge")
         return added
     }
 
