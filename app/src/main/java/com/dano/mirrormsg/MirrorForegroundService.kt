@@ -306,13 +306,13 @@ object MirrorConnections {
             // The saved session doesn't load: trying again won't change that. Left
             // for MainActivity's restore to deal with when the app is opened.
             lastGoogleFailAt = SystemClock.elapsedRealtime()
-            LogStore.e(TAG, "Headless Google restore failed", e)
+            LogStore.e(TAG, "Headless Google restore failed ($how)", e)
             Diag.event("conn", "what" to "google_restore", "how" to how, "ok" to false,
                 "err" to e.javaClass.simpleName, worthy = true)
             return Restore.NONE
         }
         if (!b.isLoggedIn) {
-            LogStore.w(TAG, "Saved Google session isn't logged in — clearing it")
+            LogStore.w(TAG, "Saved Google session isn't logged in — clearing it ($how)")
             prefs.edit().remove(PREF_SESSION).apply()
             Diag.event("conn", "what" to "google_restore", "how" to how, "ok" to false,
                 "err" to "logged_out", worthy = true)
@@ -324,7 +324,7 @@ object MirrorConnections {
         } catch (e: Exception) {
             try { b.disconnect() } catch (_: Exception) {}
             lastGoogleFailAt = SystemClock.elapsedRealtime()
-            LogStore.e(TAG, "Headless Google restore failed", e)
+            LogStore.e(TAG, "Headless Google restore failed ($how, attempt $retryAttempt)", e)
             Diag.event("conn", "what" to "google_restore", "how" to how, "ok" to false,
                 "err" to e.javaClass.simpleName, "attempt" to retryAttempt, worthy = true)
             return Restore.FAILED
