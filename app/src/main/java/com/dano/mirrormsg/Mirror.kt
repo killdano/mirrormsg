@@ -169,7 +169,25 @@ object Mirror {
     @Volatile var currentMsgPage: Int = 0
 
     // ---- Settings -----------------------------------------------------------
-    @Volatile var nightMode: Boolean = false
+    // Night mode on the watch: NIGHT_ON, NIGHT_OFF, or NIGHT_AUTO, which follows this
+    // phone's own dark theme. [nightMode] is what the watch is told (KEY_NIGHT_MODE):
+    // under Auto, the phone's theme at the moment it's asked. PebbleListenerService
+    // tells an open watch app when the phone's theme flips.
+    const val NIGHT_OFF = 0
+    const val NIGHT_ON = 1
+    const val NIGHT_AUTO = 2
+    @Volatile var nightSetting: Int = NIGHT_OFF
+    val nightMode: Boolean
+        get() = when (nightSetting) {
+            NIGHT_ON -> true
+            NIGHT_AUTO -> phoneDark(appContext)
+            else -> false
+        }
+    /** The phone's dark theme is on (set by hand or by its schedule). */
+    fun phoneDark(ctx: Context?): Boolean = ctx != null && isDark(ctx.resources.configuration)
+    fun isDark(c: android.content.res.Configuration): Boolean =
+        (c.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
     // When on, outbound text is run through EmojiSub: emoji the Pebble font can't
     // draw are swapped for a close supported glyph (unknown ones pass through).
     // Mirrored into EmojiSub.enabled so the filter can gate itself statically.
@@ -521,7 +539,10 @@ object Mirror {
 
     fun loadSettings(ctx: Context) {
         val prefs = ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-        nightMode = prefs.getBoolean("nightMode", false)
+        // Night mode was an On/Off switch ("nightMode"): its value carries over.
+        nightSetting = if (prefs.contains("nightModeSetting"))
+            prefs.getInt("nightModeSetting", NIGHT_OFF).coerceIn(NIGHT_OFF, NIGHT_AUTO)
+            else if (prefs.getBoolean("nightMode", false)) NIGHT_ON else NIGHT_OFF
         watchCalls = prefs.getBoolean("watchCalls", false)
         emojiSubstitution = prefs.getBoolean("emojiSubstitution", false)
         EmojiSub.enabled = emojiSubstitution
@@ -661,10 +682,12 @@ object Mirror {
             .edit().putBoolean("watchCalls", enabled).apply()
     }
 
-    fun setNightMode(ctx: Context, enabled: Boolean) {
-        nightMode = enabled
-        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-            .edit().putBoolean("nightMode", enabled).apply()
+    fun setNightSetting(ctx: Context, setting: Int) {
+        nightSetting = setting.coerceIn(NIGHT_OFF, NIGHT_AUTO)
+        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE).edit()
+            .putInt("nightModeSetting", nightSetting)
+            .putBoolean("nightMode", nightSetting == NIGHT_ON)   // (what an older build reads)
+            .apply()
     }
 
     fun setEmojiSubstitution(ctx: Context, enabled: Boolean) {

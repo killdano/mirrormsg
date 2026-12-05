@@ -549,10 +549,14 @@ class MainActivity : Activity() {
         // WATCH SETTINGS — toggles. (Live fetching is always on now.)
         sectionLabel(c, p, "Watch settings")
         val setCard = card(p)
-        addToggleRow(setCard, p, "Night mode",
-            "Dark theme on the Pebble", Mirror.nightMode) { on ->
-            Mirror.setNightMode(this, on)
-            pushConversationsToWatch()
+        // Night mode on the watch: On, Off, or Auto (this phone's dark theme; the watch
+        // switches when it flips). A pick reaches an open watch app at once.
+        val nightOrder = listOf(Mirror.NIGHT_ON, Mirror.NIGHT_OFF, Mirror.NIGHT_AUTO)
+        addChoiceRow(setCard, p, "Night mode",
+            "Dark theme on the Pebble. Auto matches this phone's dark theme",
+            listOf("On", "Off", "Auto"), nightOrder.indexOf(Mirror.nightSetting).coerceAtLeast(0)) { pick ->
+            Mirror.setNightSetting(this, nightOrder[pick])
+            PebbleListenerService.instance?.sendNightMode("setting")
         }
         // Only for the Time / Time Steel (or before the watch has said which it is):
         // the Time 2 and Round 2 draw every emoji. Redrawn when the watch's width

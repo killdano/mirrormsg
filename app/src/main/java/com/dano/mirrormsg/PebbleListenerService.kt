@@ -317,7 +317,36 @@ class PebbleListenerService : BasePebbleListenerService() {
         // list on open. Ensure appContext + settings are loaded here too.
         if (Mirror.appContext == null) Mirror.appContext = applicationContext
         Mirror.loadSettings(applicationContext)
+        phoneWasDark = Mirror.isDark(resources.configuration)
         LogStore.i(TAG, "Service onCreate: activeServiceId=${Mirror.activeServiceId}")
+    }
+
+    // Night mode's Auto: the phone's dark theme flipped (by hand or by its schedule). Every
+    // configuration change lands here (folding the phone too), so only a flip of the theme
+    // counts. An open watch app is told at once; a closed one hears it with its chat list.
+    @Volatile private var phoneWasDark = false
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val dark = Mirror.isDark(newConfig)
+        if (dark == phoneWasDark) return
+        phoneWasDark = dark
+        LogStore.i(TAG, "Phone theme: ${if (dark) "dark" else "light"}")
+        if (Mirror.nightSetting == Mirror.NIGHT_AUTO) sendNightMode("phone theme", dark)
+    }
+
+    /**
+     * The watch's night mode on its own (KEY_NIGHT_MODE alone): the setting changed, or the
+     * phone's theme flipped under Auto. Only to an open watch app; one that opens later gets
+     * it in its chat list's first frame. A watch that reads it only from the list drops it.
+     */
+    fun sendNightMode(what: String, night: Boolean = Mirror.nightMode) {
+        if (!Mirror.watchAppOpen) return
+        scope.launch {
+            val frame = mapOf(Schema.KEY_NIGHT_MODE to PebbleDictionaryItem.Int32(if (night) 1 else 0))
+            val ok = sendImgFrame(Mirror.sender(this@PebbleListenerService), frame)
+            LogStore.i(TAG, "Night mode ${if (night) "on" else "off"} ($what): " +
+                if (ok) "sent to the watch" else "not sent")
+        }
     }
 
     override fun onDestroy() {
