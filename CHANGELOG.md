@@ -3,6 +3,9 @@
 ## Unreleased
 
 <!-- One line per user-visible change, in plain words. -->
+
+## 1.2.1 (2026-12-06)
+
 - The Emoji substitution setting shows only for the Pebble Time and Time Steel. The Time 2 shows every emoji as sent.
 - Rotating or folding your phone keeps the app on the tab you were on instead of going back to Networks.
 - Open on phone opens the chat itself, not the list of chats, for more one-to-one Google Messages chats. Those chats can now be called from the watch too.
