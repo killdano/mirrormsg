@@ -101,6 +101,23 @@ class MsgLogFilterTest {
     }
 
     @Test
+    fun dottedWordsStayOnlyUnderAKnownRootOrHost() {
+        // A lowercase handle or a domain name looks like a package: shaped.
+        for (tok in listOf("first.last", "example.org", "word.word2", "messagix.Event_Ready")) {
+            val out = full("discord READY $tok dms=3")
+            assertFalse(tok, out.contains(tok))
+            assertTrue(out, out.endsWith("=3"))
+        }
+        assertEquals("failed: com.whatsapp", full("failed: com.whatsapp"))
+        assertEquals("picture android.title", full("picture android.title"))
+        assertEquals("failed: java.net.SocketTimeoutException", full("failed: java.net.SocketTimeoutException"))
+        assertEquals("failed gateway.instagram.com", full("failed gateway.instagram.com"))
+        assertEquals("failed discord.com", full("failed discord.com"))
+        // Every part an app word still stays, as before.
+        assertEquals("reply.sent 1.5", full("reply.sent 1.5"))
+    }
+
+    @Test
     fun nothingPrivateSurvivesInAnyMode() {
         val secret = "Dinner at Placeholder Bistro tonight"
         for (mode in listOf(true, false)) {
