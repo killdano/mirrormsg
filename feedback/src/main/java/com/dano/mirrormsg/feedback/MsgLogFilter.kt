@@ -18,9 +18,11 @@ import com.mirrorapps.kit.privacy.ShapeFilter
  *
  * Untagged text gets the word check: every word that isn't one of the app's
  * own log words ([words]) becomes its shape (letters `x`/`X`, digits `9`).
- * Short numbers (counts, times), package and class names and error class
- * names stay. Access codes become `[code]`, emails `[email]`, links as
- * above. Redacted also turns ids (a word with a digit in it) into `[id]`.
+ * Short numbers (counts, times), package and class names under a known root
+ * (`com.`, `java.`, ...), the networks' own host names and error class names
+ * stay; any other dotted word (`first.last`, `example.org`) becomes its
+ * shape. Access codes become `[code]`, emails `[email]`, links as above.
+ * Redacted also turns ids (a word with a digit in it) into `[id]`.
  * Emoji and other non-ASCII symbols become their shapes too.
  *
  * So even a line nobody tagged can't carry a message: "see you there" leaves
@@ -157,8 +159,11 @@ object MsgLogFilter {
         if (lower in words || lower in BUILT_IN) return true
         if (SHORT_NUMBER.matches(tok)) return true
         if (tok.indexOf('.') > 0) {
-            if (PACKAGE.matches(tok)) return true
             if (tok.split('.').all { p -> p.lowercase().let { it in words || it in BUILT_IN } || SHORT_NUMBER.matches(p) }) return true
+            // The shape alone isn't enough: `first.last` handles and domains look
+            // like packages too. Only a known package root or a known host stays.
+            if (PACKAGE.matches(tok) && tok.substringBefore('.') in PACKAGE_ROOTS) return true
+            if (HOST.matches(tok) && lower.let { h -> KNOWN_HOSTS.any { h == it || h.endsWith(".$it") } }) return true
         }
         if (ERROR_CLASS.matches(tok)) return true
         return false
@@ -191,6 +196,14 @@ object MsgLogFilter {
 
     /** `com.whatsapp`, `android.title`, `java.net.SocketTimeoutException`. */
     private val PACKAGE = Regex("""[a-z][a-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+""")
+
+    /** The first part of a package or class name a log line may keep (`com.whatsapp`). */
+    private val PACKAGE_ROOTS = setOf(
+        "com", "org", "net", "io", "android", "androidx", "java", "javax", "kotlin", "kotlinx", "go",
+    )
+
+    /** A host name: `gateway.instagram.com`. */
+    private val HOST = Regex("""[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+""")
 
     /** `IOException`, `IllegalStateException`, `OutOfMemoryError`. */
     private val ERROR_CLASS = Regex("""[A-Z][A-Za-z0-9]*(?:Exception|Error)""")
