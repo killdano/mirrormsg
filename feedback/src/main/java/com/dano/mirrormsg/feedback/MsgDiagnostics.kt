@@ -10,6 +10,7 @@ import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.mirrorapps.kit.LogsMode
 import com.mirrorapps.kit.MirrorAppsKit
+import com.mirrorapps.kit.sessions.Carry
 import com.mirrorapps.kit.sessions.SessionChunks
 import com.mirrorapps.kit.sessions.SessionRecorder
 import com.mirrorapps.kit.sessions.SessionSpec
@@ -71,9 +72,14 @@ object MsgDiagnostics {
             return MsgFeedback.logsMode(c) != LogsMode.NONE
         }
 
-    /** One event (`SessionChunks.event`); texts already shaped. [notif] puts it under the notification cap. */
-    fun add(event: JSONObject, notif: Boolean, worthy: Boolean) {
-        if (recording) recorder.add(event, isNotif = notif, worthy = worthy)
+    /**
+     * One event (`SessionChunks.event`); texts already shaped. [notif] puts it
+     * under the notification cap. [carry]: a state change that must reach the
+     * reviewer even when its window holds no message activity (the recorder
+     * moves it on to the next window that's uploaded).
+     */
+    fun add(event: JSONObject, notif: Boolean, worthy: Boolean, carry: Carry = Carry.NO) {
+        if (recording) recorder.add(event, isNotif = notif, worthy = worthy, carry = carry)
     }
 
     /** One log line, as the app wrote it (tags in: the upload check shapes them). Must not log. */
@@ -97,17 +103,10 @@ object MsgDiagnostics {
     private fun startPower(c: Context) {
         val r = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
-                power(ctx, intent.action?.substringAfterLast('.')?.lowercase())
+                power(ctx, PowerWhy.of(intent.action))
             }
         }
-        val filter = IntentFilter().apply {
-            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
-            addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
-            addAction(Intent.ACTION_BATTERY_LOW)
-            addAction(Intent.ACTION_BATTERY_OKAY)
-            addAction(Intent.ACTION_POWER_CONNECTED)
-            addAction(Intent.ACTION_POWER_DISCONNECTED)
-        }
+        val filter = IntentFilter().apply { PowerWhy.ACTIONS.forEach { addAction(it) } }
         try {
             ContextCompat.registerReceiver(c, r, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
             powerReceiver = r
@@ -137,6 +136,8 @@ object MsgDiagnostics {
                 ),
                 notif = false,
                 worthy = false,
+                // Only the newest power state moves on past idle windows.
+                carry = Carry.LATEST,
             )
         } catch (_: Throwable) {
         }
@@ -144,7 +145,7 @@ object MsgDiagnostics {
 
     /** The power state now, as a `power` event (the reviewer's starting point). */
     fun powerNow() {
-        app?.let { power(it, "snapshot") }
+        app?.let { power(it, PowerWhy.SNAPSHOT) }
     }
 
     private fun clientInfo(): JSONObject {
@@ -197,4 +198,30 @@ object MsgDiagnostics {
         unreachableRetry = "Couldn't connect. Will retry.",
         unreachable = "Couldn't connect. Try again.",
     )
+}
+
+/**
+ * The `why` of a `power` event: the broadcast's action, its last part in
+ * lowercase (`action_power_connected`, `device_idle_mode_changed`), or
+ * [SNAPSHOT]. [WORDS] are every value it can take, which the upload's word
+ * check keeps as they are ([LogWords]).
+ */
+internal object PowerWhy {
+
+    /** The broadcasts [MsgDiagnostics] records a `power` event for. */
+    val ACTIONS = listOf(
+        PowerManager.ACTION_POWER_SAVE_MODE_CHANGED,
+        PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED,
+        Intent.ACTION_BATTERY_LOW,
+        Intent.ACTION_BATTERY_OKAY,
+        Intent.ACTION_POWER_CONNECTED,
+        Intent.ACTION_POWER_DISCONNECTED,
+    )
+
+    /** The power state at the start, not a change. */
+    const val SNAPSHOT = "snapshot"
+
+    fun of(action: String?): String? = action?.substringAfterLast('.')?.lowercase()
+
+    val WORDS: List<String> = ACTIONS.mapNotNull { of(it) } + SNAPSHOT
 }
