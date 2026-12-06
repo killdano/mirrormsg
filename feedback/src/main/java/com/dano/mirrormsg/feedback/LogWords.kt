@@ -5,8 +5,8 @@ import android.content.Context
 /**
  * The app's own log words, which [MsgLogFilter] leaves as they are: the
  * build's `assets/mirrormsg_log_words.txt` (feedback/build.gradle.kts,
- * LogWordsTask), the network ids the app supplies, and a few of the log's
- * own. Read once. Without the file every word is shaped, which is safe.
+ * LogWordsTask), the network ids the app supplies, a few of the log's
+ * own, and the diagnostic `power` event's reasons ([PowerWhy]). Read once. Without the file every word is shaped, which is safe.
  */
 internal object LogWords {
 
@@ -49,6 +49,7 @@ internal object LogWords {
         }
         words += OWN
         words += WATCH
+        words += PowerWhy.WORDS
         cached = words
         return words
     }

@@ -20,6 +20,17 @@ class MsgLogFilterTest {
     private fun tag(kind: Char, v: String) = "${MsgLogFilter.OPEN}$kind$v${MsgLogFilter.CLOSE}"
 
     @Test
+    fun powerReasonsStay() {
+        val w = PowerWhy.WORDS.toSet()
+        for (why in listOf("action_power_connected", "action_power_disconnected", "device_idle_mode_changed",
+            "power_save_mode_changed", "battery_low", "battery_okay", "snapshot")) {
+            assertTrue(why, why in w)
+            assertEquals(why, MsgLogFilter.wordCheck(why, full = false, words = w))
+        }
+        assertEquals("action_power_connected", PowerWhy.of("android.intent.action.ACTION_POWER_CONNECTED"))
+    }
+
+    @Test
     fun appWordsNumbersAndPackagesStay() {
         val line = "I/MirrorMsgSpike: routeIncoming: IAN convo 42 (mode=2, img=false) com.whatsapp"
         assertEquals(line, full(line))
