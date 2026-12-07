@@ -43,13 +43,14 @@ object Mirror {
     // NOTE: it no longer switches Notifier to the silent channel — a Pebble
     // notification chosen by the routing must ALERT regardless of watch state
     // ("new message = pebble system notification, nothing can change it").
-    @Volatile var watchAppOpen: Boolean = false
+    internal val watchSession = WatchSession()
+    val watchAppOpen: Boolean get() = watchSession.isOpen
     // Watchapp opens and closes so far (PebbleListenerService's onAppOpened/onAppClosed
     // count them). Work started for one open checks these before it sends: the list
     // refreshes behind an open stop once the app has closed, and a force-open stops
     // when the app it launched has closed since.
-    @Volatile var watchOpens: Int = 0
-    @Volatile var watchCloses: Int = 0
+    val watchOpens: Int get() = watchSession.opens
+    val watchCloses: Int get() = watchSession.closes
     // Force-opens under way (launch to pushForceOpen's end), and how many lists
     // force-opens have streamed so far. A list refresh behind an open doesn't stream
     // once a force-open has streamed one since the open's push began: the force-open
