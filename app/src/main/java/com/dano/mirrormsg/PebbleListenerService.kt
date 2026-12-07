@@ -785,6 +785,21 @@ class PebbleListenerService : BasePebbleListenerService() {
             Mirror.watchFullRoom = (data[Schema.KEY_FULL_ROOM] as? PebbleDictionaryItem.Int32)?.value ?: 0
         }
 
+        val reqService = (data[Schema.KEY_REQ_SERVICE] as? PebbleDictionaryItem.Int32)?.value
+        if (Mirror.watchSession.recoverFromMessage(watch.value)) {
+            // Rebuild the rail before applying a first account selection. The open sync
+            // below will send the selected account's roster and list together.
+            if (reqService != null) selectWatchService(reqService, Mirror.switcherEntries(this))
+            syncOnWatchOpen()
+            if (reqService != null) return ReceiveResult.Ack
+            // These rows belonged to the old process. Let the fresh list answer a
+            // navigation request. Never send a reply using a newly numbered row.
+            if (data[Schema.KEY_REPLY_TEXT] != null) return ReceiveResult.Nack
+            if (data[Schema.KEY_REQ_OPEN] != null || data[Schema.KEY_REQ_ENTER] != null ||
+                data[Schema.KEY_MARK_THREAD_READ] != null || data[Schema.KEY_REQ_SPAN] != null)
+                return ReceiveResult.Ack
+        }
+
         val reqHash = (data[KEY_REQ_HASH] as? PebbleDictionaryItem.Int32)?.value ?: 0
         if (Media.engine.onWatchMessage(this, data, reqHash)) return ReceiveResult.Ack
 
@@ -894,24 +909,13 @@ class PebbleListenerService : BasePebbleListenerService() {
         // Account switcher: watch asked to switch to service index N (the index
         // into the same logged-in-service list we reported via KEY_SERVICES).
         // Flip the active service and re-push that service's conversations.
-        val reqService = (data[Schema.KEY_REQ_SERVICE] as? PebbleDictionaryItem.Int32)?.value
         if (reqService != null) {
-            // Map the selected index against the exact rail we last sent, so a
-            // Telegram folder sub-account resolves to (tgnative, folderId) and a
-            // real account resolves to (id, 0).
-            val entry = Mirror.lastSwitcherEntries.getOrNull(reqService)
-            if (entry != null &&
-                (entry.serviceId != Mirror.activeServiceId ||
-                    entry.folderId != Mirror.activeTgFolder ||
-                    entry.guildId != Mirror.activeDiscordGuild)) {
-                LogStore.i(TAG, "Watch switched account -> [${Pii.name(entry.label.trim())}] (idx $reqService svc=${entry.serviceId} folder=${entry.folderId} guild=${entry.guildId})")
-                Mirror.activeServiceId = entry.serviceId
-                Mirror.activeTgFolder = entry.folderId
-                Mirror.activeDiscordGuild = entry.guildId
+            // A diagnostic packet may have started recovery just before this press,
+            // while the open sync is still preparing the first roster.
+            val entries = if (Mirror.watchAppOpen && Mirror.lastSwitcherEntries.isEmpty())
+                Mirror.switcherEntries(this) else Mirror.lastSwitcherEntries
+            if (selectWatchService(reqService, entries))
                 scope.launch { repushConversations() }
-            } else {
-                LogStore.i(TAG, "Watch service switch ignored (idx $reqService)")
-            }
             return ReceiveResult.Ack
         }
 
@@ -5025,18 +5029,37 @@ class PebbleListenerService : BasePebbleListenerService() {
 
     // ---- Auto-push conversations on watchapp open --------------------------
 
+    private fun selectWatchService(index: Int, entries: List<Mirror.SwitcherEntry>): Boolean {
+        val entry = entries.getOrNull(index)
+        if (entry == null || (entry.serviceId == Mirror.activeServiceId &&
+                entry.folderId == Mirror.activeTgFolder && entry.guildId == Mirror.activeDiscordGuild)) {
+            LogStore.i(TAG, "Watch service switch ignored (idx $index)")
+            return false
+        }
+        LogStore.i(TAG, "Watch switched account -> [${Pii.name(entry.label.trim())}] (idx $index svc=${entry.serviceId} folder=${entry.folderId} guild=${entry.guildId})")
+        Mirror.activeServiceId = entry.serviceId
+        Mirror.activeTgFolder = entry.folderId
+        Mirror.activeDiscordGuild = entry.guildId
+        return true
+    }
+
     override fun onAppOpened(watchappUUID: UUID, watch: WatchIdentifier) {
         if (watchappUUID != Schema.WATCH_UUID) {
             CardHosts.onOpened(watchappUUID)
             return
         }
-        Mirror.watchOpens++
-        Mirror.watchAppOpen = true
+        if (Mirror.watchSession.opened(watch.value)) syncOnWatchOpen()
+    }
+
+    private fun syncOnWatchOpen() {
         lastSpanSig = null   // a fresh watchapp holds no list yet
         LogStore.init(applicationContext)
         LogStore.i(TAG, "Watchapp opened — pushing conversations")
         Diag.event("conn", "what" to "app_open")
-        scope.launch { pushConversations() }
+        val open = Mirror.watchOpens
+        scope.launch {
+            if (Mirror.watchAppOpen && Mirror.watchOpens == open) pushConversations()
+        }
     }
 
     private suspend fun pushConversations() {
@@ -5654,8 +5677,7 @@ class PebbleListenerService : BasePebbleListenerService() {
 
     override fun onAppClosed(watchappUUID: UUID, watch: WatchIdentifier) {
         if (watchappUUID == Schema.WATCH_UUID) {
-            Mirror.watchCloses++
-            Mirror.watchAppOpen = false
+            Mirror.watchSession.closed()
             lastSpanSig = null
             // No convo can be open on a closed watchapp. Clearing stops the
             // debounced live repaint from streaming fresh spans at a dead app
