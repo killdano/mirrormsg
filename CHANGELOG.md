@@ -2,7 +2,10 @@
 
 ## Unreleased
 
+- Dash Cam links from MirrorMap trips can be sent to a picked chat.
+
 <!-- One line per user-visible change, in plain words. -->
+- In the Dash Cam chat picker, tap a messaging app to see and search its chats. You can pick chats from several apps before tapping Done.
 - While the watch app is open, busy group chats (muted ones too) no longer make the phone send the chat list to the watch again and again; it is sent when it has really changed, at most every few seconds.
 - The Google Messages sign-in and pairing screens close with an X at the top right, in place of the Start over and Cancel buttons. Signing in again starts a new pairing.
 - Open on phone opens the chat itself, not the list of chats, for more one-to-one Google Messages chats. Those chats can now be called from the watch too.
