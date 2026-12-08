@@ -65,7 +65,7 @@ object CamRules {
     private val TOKEN = Regex("[A-Za-z0-9_-]{22}|[a-z]{3,8}(-[a-z]{3,8}){2,3}")
     private val ACT_ID = Regex("[A-Za-z0-9_-]{1,64}")
     private val FIRST_NAME = Regex("[\\p{L} '\\-]{1,20}")
-    private val SPORTS = setOf("run", "ride", "walk", "hike", "activity")
+    private val SPORTS = setOf("run", "ride", "walk", "hike", "activity", "trip")
 
     fun validSlot(s: String?): Boolean = s != null && SLOT.matches(s)
 

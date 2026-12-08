@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dash Cam links from MirrorMap trips can be sent to a picked chat.
+
 <!-- One line per user-visible change, in plain words. -->
 - In the Dash Cam chat picker, tap a messaging app to see and search its chats. You can pick chats from several apps before tapping Done.
 - While the watch app is open, busy group chats (muted ones too) no longer make the phone send the chat list to the watch again and again; it is sent when it has really changed, at most every few seconds.

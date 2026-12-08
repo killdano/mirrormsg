@@ -22,6 +22,14 @@ class CamRulesTest {
 
     // ---- Validation ----------------------------------------------------------
 
+    @Test fun privateTripUsesThePickedPersonAndTheirOwnLink() {
+        val request = requireNotNull(parse(fields("sport" to "trip")))
+        assertEquals("p_1-x", request.slot)
+        assertTrue(CamRules.text(request).contains("a trip"))
+        assertTrue(CamRules.text(request).endsWith("/cam/$token"))
+        assertNull(parse(fields("sport" to "trip", "linkKind" to "live")))
+    }
+
     @Test fun validPersonRequest() {
         val r = parse(fields())
         assertNotNull(r)
