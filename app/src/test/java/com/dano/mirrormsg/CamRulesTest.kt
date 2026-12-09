@@ -202,6 +202,28 @@ class CamRulesTest {
         assertEquals(listOf("c1"), sendList(l.decide(req("a2"), listOf("c1"), 2000)))
     }
 
+    @Test fun autoLinksShareAnHourPerChatAcrossActivitiesAndSurviveRestart() {
+        val first = req("a").copy(delivery = CamRules.AUTO)
+        val next = req("b", "public").copy(delivery = CamRules.AUTO)
+        val ledger = CamLedger()
+        ledger.record(first, "c1", 10)
+        val back = CamLedger.decode(ledger.encode())
+        assertEquals(listOf("c2"), sendList(back.decide(next, listOf("c1", "c2"), hour + 9)))
+        assertEquals(listOf("c1"), sendList(back.decide(next, listOf("c1"), hour + 10)))
+    }
+
+    @Test fun manualAndHelpCanSendDuringCooldownWithoutExtendingIt() {
+        val first = req("a").copy(delivery = CamRules.AUTO)
+        val ledger = CamLedger()
+        ledger.record(first, "c1", 0)
+        val manual = first.copy(delivery = "manual-00000000-0000-4000-8000-000000000000")
+        assertEquals(listOf("c1"), sendList(ledger.decide(manual, listOf("c1"), 50)))
+        ledger.record(manual, "c1", 50)
+        assertEquals(emptyList<String>(), sendList(ledger.decide(manual, listOf("c1"), 51)))
+        assertEquals(listOf("c1"), sendList(ledger.decide(req("a", "help"), listOf("c1"), 100)))
+        assertEquals(listOf("c1"), sendList(ledger.decide(first.copy(actId = "b"), listOf("c1"), hour)))
+    }
+
     @Test fun retryReachesOnlyTheChatsStillMissing() {
         val l = CamLedger()
         val r = req("a1", kind = "public", slot = "")
