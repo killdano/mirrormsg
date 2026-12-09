@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Automatic Dash Cam links reach a chat at most once an hour across trips and workouts. You can still send a link yourself.
+
 - Dash Cam links from MirrorMap trips can be sent to a picked chat.
 
 <!-- One line per user-visible change, in plain words. -->
