@@ -20,17 +20,18 @@ internal object MsgDiagSink : Diag.Sink {
         MsgDiagnostics.log(t, "$level/$tag: $msg")
     }
 
-    override fun event(kind: String, fields: Map<String, Any?>, worthy: Boolean) {
+    override fun event(kind: String, fields: Map<String, Any?>, worthy: Boolean, carry: Boolean) {
         val details = LinkedHashMap<String, Any?>(fields.size)
         for ((k, v) in fields) details[k] = safe(v)
         // A connection change (the watchapp opened or closed) is kept even when
-        // nothing else happens in its window: it moves on to the next upload.
-        val carry = if (kind == "conn") Carry.ALL else Carry.NO
+        // nothing else happens in its window: it moves on to the next upload. So
+        // does an event the app marks [carry] (a silenced or muted message).
+        val moves = if (carry || kind == "conn") Carry.ALL else Carry.NO
         MsgDiagnostics.add(
             SessionChunks.event(System.currentTimeMillis(), kind, details),
             notif = kind == "notif",
             worthy = worthy,
-            carry = carry,
+            carry = moves,
         )
     }
 

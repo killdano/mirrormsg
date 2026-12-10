@@ -496,12 +496,15 @@ class DiscordService : MessagingService, ReactionRemover {
          *   echo=true then gw=false -> gateway copy is clobbering the echo's reply header.
          * In the companion so the live-sink (static context) can reach it; instance methods
          * call it by simple name. Never logs message text or contacts. Remove once located.
+         * Logs only messages that carry a reply link: the others (nearly every server
+         * message) answered nothing and filled the log.
          */
         private fun diagReplyShape(src: String, json: String) {
             try {
                 val o = org.json.JSONObject(json)
                 val convo = o.optString("conversationID")
                 val hasReply = o.has("replyTo") && !o.isNull("replyTo")
+                if (!hasReply) return
                 val replyId = o.optJSONObject("replyTo")?.optString("id").orEmpty()
                 val group = o.optString("groupName", "")
                 val isMe = o.optBoolean("isMe", false) || o.optBoolean("fromMe", false)
