@@ -35,8 +35,11 @@ object Diag {
         /**
          * One event. [worthy]: something the reviewer should see happened (a
          * message arrived or went to the watch), so its window is uploaded.
+         * [carry]: not worth an upload by itself, but the reviewer still
+         * counts it (a silenced or muted message), so when its window is
+         * dropped as idle it moves on to the next window that is uploaded.
          */
-        fun event(kind: String, fields: Map<String, Any?>, worthy: Boolean)
+        fun event(kind: String, fields: Map<String, Any?>, worthy: Boolean, carry: Boolean)
     }
 
     @Volatile
@@ -60,10 +63,10 @@ object Diag {
     }
 
     /** An event; see [Sink.event]. */
-    fun event(kind: String, vararg fields: Pair<String, Any?>, worthy: Boolean = false) {
+    fun event(kind: String, vararg fields: Pair<String, Any?>, worthy: Boolean = false, carry: Boolean = false) {
         val s = sink ?: return
         try {
-            if (s.active) s.event(kind, linkedMapOf(*fields), worthy)
+            if (s.active) s.event(kind, linkedMapOf(*fields), worthy, carry)
         } catch (_: Throwable) {
         }
     }

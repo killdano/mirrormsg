@@ -197,14 +197,19 @@ object LiveRouter {
                         LogStore.i(TAG, "routeIncoming: SKIP stale convo $convoId (ageMs=$ageMs, ts=$tsMillis) — re-sync, not a new message")
                     }
                     // Diagnostic logs (test builds): a new incoming message, as shapes.
+                    // One silenced or muted on purpose (busy Discord servers) never
+                    // alerts, so it doesn't make its window worth an upload by itself:
+                    // it rides along with the next window that is uploaded.
                     if (added > 0 && Diag.active) {
                         if (isRecent) Diag.arrivedNow(convoId)
+                        val quiet = silent ||
+                            Mirror.appContext?.let { MuteState.isMuted(it, ownerServiceId) } == true
                         Diag.event("incoming",
                             "svc" to ownerServiceId, "added" to added, "changed" to changed,
                             "recent" to isRecent, "ageMs" to ageMs, "img" to hasImage,
                             "downloading" to downloadingMedia, "silent" to silent,
                             "group" to groupName.isNotEmpty(), "sender" to Diag.Name(sender),
-                            "text" to Diag.Text(body), worthy = true)
+                            "text" to Diag.Text(body), worthy = !quiet, carry = quiet)
                     }
 
                     // Route ONLY for a genuinely NEW incoming message — not for
@@ -417,14 +422,15 @@ object LiveRouter {
         // server/channel). Stored already, browsable on the watch — just no alert.
         if (silent) {
             LogStore.i(TAG, "routeIncoming: message silenced by source settings — no notify/PN (still stored)")
-            Diag.event("route", "svc" to ownerServiceId, "via" to "silenced", worthy = true)
+            // Not worth an upload by itself; carried to the next one (see "incoming").
+            Diag.event("route", "svc" to ownerServiceId, "via" to "silenced", carry = true)
             return
         }
         // Mute: the message is already in the MessageStore (browsable on the watch),
         // but a muted account never alerts — no notification, no force-open/PN.
         if (MuteState.isMuted(ctx, ownerServiceId)) {
             LogStore.i(TAG, "routeIncoming: $ownerServiceId is muted — no notify/PN (message still stored)")
-            Diag.event("route", "svc" to ownerServiceId, "via" to "muted", worthy = true)
+            Diag.event("route", "svc" to ownerServiceId, "via" to "muted", carry = true)
             return
         }
         // The watch is recording a voice message (VoiceRec): a notification or a force-open
