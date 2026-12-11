@@ -802,7 +802,8 @@ class PebbleListenerService : BasePebbleListenerService() {
             // Present (>=0) only when the reply came from the DETAIL view: it's the
             // target message's index for a reply-to / reaction. Absent => -1 => a
             // normal chat-view reply.
-            val targetIndex = targetByHash((data[Schema.KEY_REPLY_TO_INDEX] as? PebbleDictionaryItem.Int32)?.value ?: -1, reqHash)
+            val targetIndex = targetByHash(Mirror.currentOpenConvoId,
+                (data[Schema.KEY_REPLY_TO_INDEX] as? PebbleDictionaryItem.Int32)?.value ?: -1, reqHash)
             LogStore.i(TAG, "Reply received for row $row (target=$targetIndex): ${replyText.length} chars")
             scope.launch { sendReply(row, replyText, targetIndex) }
             return ReceiveResult.Ack
@@ -854,7 +855,8 @@ class PebbleListenerService : BasePebbleListenerService() {
                 }
                 Schema.DRAFT_SEND -> {
                     val text = DraftStore.take(this, convoId)
-                    val target = targetByHash((data[Schema.KEY_REPLY_TO_INDEX] as? PebbleDictionaryItem.Int32)?.value ?: -1, reqHash)
+                    val target = targetByHash(convoId,
+                        (data[Schema.KEY_REPLY_TO_INDEX] as? PebbleDictionaryItem.Int32)?.value ?: -1, reqHash)
                     if (text.isNotBlank()) {
                         LogStore.i(TAG, "Draft send: ${text.length} chars (target=${Pii.num(target)})")
                         val route = routeFor(convoId)
@@ -864,6 +866,8 @@ class PebbleListenerService : BasePebbleListenerService() {
                     }
                 }
                 Schema.DRAFT_GET -> {
+                    LogStore.i(TAG, "Keyboard opened: draft ${DraftStore.get(this, convoId).length} chars, " +
+                        (if (convoId == Mirror.currentOpenConvoId) "the open chat" else "not the open chat"))
                     scope.launch(KbDecoder.dispatcher) { KbDecoder.warm(this@PebbleListenerService) }
                     scope.launch { sendFullDraft(convoId) }
                     return ReceiveResult.Ack
@@ -992,7 +996,8 @@ class PebbleListenerService : BasePebbleListenerService() {
             if (convoId == null || (tok != null && threadToken(convoId) != tok)) {
                 LogStore.w(TAG, "Reaction for a chat that isn't the one open; ignored")
             } else {
-                val target = targetByHash((data[Schema.KEY_REPLY_TO_INDEX] as? PebbleDictionaryItem.Int32)?.value ?: -1, reqHash)
+                val target = targetByHash(convoId,
+                    (data[Schema.KEY_REPLY_TO_INDEX] as? PebbleDictionaryItem.Int32)?.value ?: -1, reqHash)
                 scope.launch { sendReaction(convoId, target, reqReact) }
             }
             return ReceiveResult.Ack
@@ -1737,7 +1742,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         draftAsm.remove(convoId)
         val text = String(buf.toByteArray(), Charsets.UTF_8)
         val base = (data[Schema.KEY_DRAFT_BASE] as? PebbleDictionaryItem.Int32)?.value ?: 0
-        val target = targetByHash((data[Schema.KEY_REPLY_TO_INDEX] as? PebbleDictionaryItem.Int32)?.value ?: -1,
+        val target = targetByHash(convoId, (data[Schema.KEY_REPLY_TO_INDEX] as? PebbleDictionaryItem.Int32)?.value ?: -1,
             (data[KEY_REQ_HASH] as? PebbleDictionaryItem.Int32)?.value ?: 0)
         if (mode == Schema.DSET_ADD || mode == Schema.DSET_ADD_SEND) {
             DraftStore.append(this, convoId, text)
@@ -3467,9 +3472,8 @@ class PebbleListenerService : BasePebbleListenerService() {
      */
     internal fun rowByHash(convoId: String, idx: Int, hash: Int, what: String): Int {
         if (hash == 0) return idx
-        val t = buildTrimmedCached(convoId)
-        if (idx in t.indices && hashMatches(t[idx], hash)) return idx
-        val at = t.indexOfFirst { hashMatches(it, hash) }
+        val at = ReplyTarget.locate(buildTrimmedCached(convoId), idx, hash, ::hashMatches)
+        if (at == idx) return idx
         if (at >= 0) {
             LogStore.i(TAG, "$what: the watch's row $idx is row ${Pii.num(at)} here (its rows are behind)")
             resyncGently(convoId)
@@ -3479,10 +3483,14 @@ class PebbleListenerService : BasePebbleListenerService() {
         return at
     }
 
-    /** A reply's or reaction's target by its id: the row here, or -1 (sent as a plain message) when it isn't here. */
-    private fun targetByHash(target: Int, hash: Int): Int {
+    /**
+     * A reply's or reaction's target by its id, in [convoId] (the chat it is sent to,
+     * which for a draft needn't be the open one): the row there, or -1 (sent as a
+     * plain message) when it isn't there.
+     */
+    private fun targetByHash(convoId: String?, target: Int, hash: Int): Int {
         if (target < 0 || hash == 0) return target
-        val convoId = Mirror.currentOpenConvoId ?: return target
+        if (convoId == null) return target
         val at = rowByHash(convoId, target, hash, "Reply target")
         if (at < 0) LogStore.w(TAG, "Reply target not found: sent without it")
         return at
