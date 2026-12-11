@@ -46,13 +46,13 @@ android {
         // or lowered — it is Play's only ordering signal. Continues the internal
         // sideload sequence (15) rather than restarting, so no previously-installed
         // build outranks a Play build.
-        versionCode = 25
+        versionCode = 26
         // The public-facing string. Play users have never seen a MirrorMsg build,
         // so the first listing is 1.0 (matching the release notes) even though
         // internal sideloads had run to 1.1.2. If you'd rather keep continuity with
         // those internal numbers, make this "1.2.0" — versionName has no ordering
         // rules of its own; only versionCode matters to Play.
-        versionName = "1.2.1"
+        versionName = "1.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // arm64 only — Go bridge is the only native code now that GeckoView is gone.
         ndk {

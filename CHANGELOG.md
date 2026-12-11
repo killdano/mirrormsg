@@ -4,6 +4,8 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+## 1.3.0 (2026-12-11)
+
 - A reply typed on the watch keyboard to one message stays a reply to that message when a new text opens another chat meanwhile.
 
 ## 1.2.1 (2026-12-06)
