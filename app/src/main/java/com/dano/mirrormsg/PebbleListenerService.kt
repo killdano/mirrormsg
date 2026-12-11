@@ -150,6 +150,10 @@ class PebbleListenerService : BasePebbleListenerService() {
         // way to send its own list (launch settle + the list fetch, Google's ~4 s),
         // before it decides on its own as before.
         private const val FORCE_LIST_WAIT_MS = 20_000L
+        // How long a force-open waits for the account's list before it uses the
+        // account's cached list instead (Google's fetch is ~2-4 s, once 62 s). The
+        // late list still lands, through a live refresh.
+        private const val FORCE_LIST_TIMEOUT_MS = 5_000L
         // Leading spaces before the ENTER "drill-in" arrow (watch text is left-
         // aligned, so padding pushes it rightward). Tuning reference: ~30 rode the
         // RIGHT edge; ~22 was the original; 15 sat MIDDLE. 29 = on the edge with a
@@ -613,7 +617,7 @@ class PebbleListenerService : BasePebbleListenerService() {
      * Beeper image is served by Beeper instead of by whatever account was active.
      */
     suspend fun pushForceOpen(convoId: String, openView: Int, ownerServiceId: String, openMsgId: String? = null,
-                              closesAtLaunch: Int = Mirror.watchCloses) {
+                              closesAtLaunch: Int = Mirror.watchCloses, threadFirst: Boolean = false) {
         try {
             // The app this force-open launched has closed since (closesAtLaunch is the
             // close count when the launch was asked for): nothing more goes to it. A
@@ -624,6 +628,23 @@ class PebbleListenerService : BasePebbleListenerService() {
                 return
             }
             Mirror.currentMsgPage = 0   // force-open lands on the newest page
+            // 0) The watchapp is open in this very chat, of the active account, in the
+            //    list context a force-open would stream: the watch already holds the
+            //    list and the row. Send the thread first, as pushForceOpenAgain does,
+            //    and let the list follow as a live refresh: it no longer waits behind a
+            //    list fetch (Google's is a network round trip on every message).
+            if (threadFirst && Mirror.watchAppOpen && Mirror.activeServiceId == ownerServiceId &&
+                    !People.active()) {
+                val cur = Mirror.activeService()
+                val row = Mirror.convoOrder.indexOf(convoId)
+                if (cur != null && row >= 0 && Mirror.navStack.toList() == cur.forceOpenNavContext(convoId)) {
+                    pushThreadUpdate(convoId, openView, row, openMsgId = openMsgId)
+                    pushDraft(convoId)
+                    LogStore.i(TAG, "pushForceOpen: thread first for convo $convoId (open in it, abs=$row view=$openView); list follows as a live refresh")
+                    requestLiveListRefresh()
+                    return
+                }
+            }
             // 1) Switch active account to the owner (persisted; flips the multiplexer).
             if (Mirror.activeServiceId != ownerServiceId) {
                 Mirror.activeServiceId = ownerServiceId
@@ -650,11 +671,41 @@ class PebbleListenerService : BasePebbleListenerService() {
             reportServiceList()
             val pinnedKey = Mirror.convoCacheKey()
             val isRoot = Mirror.navStack.isEmpty()
-            val json = svc.listContext(CONVO_CAP, Mirror.navStack.toList())
-            // Cache only the root list (see refreshConversationList); a drilled context
-            // must not later be served as the account's root. Key pinned pre-fetch.
-            if (isRoot && Mirror.convoCacheKey() == pinnedKey)
-                Mirror.putCachedConvoJson(json, pinnedKey)
+            val navPath = Mirror.navStack.toList()
+            // The fetch has no time limit of its own: past FORCE_LIST_TIMEOUT_MS the
+            // account's cached root list stands in, so the thread isn't held behind it.
+            val fetch = scope.async { svc.listContext(CONVO_CAP, navPath) }
+            var got = withTimeoutOrNull(FORCE_LIST_TIMEOUT_MS) { fetch.await() }
+            val cached = if (got == null && isRoot && Mirror.convoCacheKey() == pinnedKey)
+                Mirror.getCachedConvoJson() else null
+            if (got == null && cached != null) {
+                LogStore.w(TAG, "pushForceOpen: list fetch over ${FORCE_LIST_TIMEOUT_MS}ms; cached list used for convo $convoId (owner=$ownerServiceId)")
+                got = cached
+                // The late list: cached when it lands, and sent through a live refresh
+                // when it differs from the one used here.
+                scope.launch {
+                    try {
+                        val late = fetch.await()
+                        if (Mirror.convoCacheKey() != pinnedKey) return@launch
+                        Mirror.putCachedConvoJson(late, pinnedKey)
+                        LogStore.i(TAG, "pushForceOpen: late list arrived (${if (late == cached) "same as cached" else "changed; live refresh"})")
+                        if (late != cached) requestLiveListRefresh()
+                    } catch (e: Exception) {
+                        LogStore.e(TAG, "pushForceOpen: late list fetch failed", e)
+                    }
+                }
+            } else {
+                val fresh = got ?: run {
+                    LogStore.w(TAG, "pushForceOpen: list fetch over ${FORCE_LIST_TIMEOUT_MS}ms and no cached list; still waiting (convo $convoId, owner=$ownerServiceId)")
+                    fetch.await()
+                }
+                got = fresh
+                // Cache only the root list (see refreshConversationList); a drilled context
+                // must not later be served as the account's root. Key pinned pre-fetch.
+                if (isRoot && Mirror.convoCacheKey() == pinnedKey)
+                    Mirror.putCachedConvoJson(fresh, pinnedKey)
+            }
+            val json: String = checkNotNull(got)
             if (closedSince()) {
                 LogStore.i(TAG, "pushForceOpen: watchapp closed since the launch; list and thread not sent (convo $convoId)")
                 return

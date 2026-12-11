@@ -856,6 +856,8 @@ object LiveRouter {
     private suspend fun forceOpenSequence(ctx: android.content.Context, convoId: String, openView: Int,
                                           ownerServiceId: String, openMsgId: String?, closesAtLaunch: Int) {
         val sender = Mirror.sender(ctx)
+        // Open in this very chat already: the thread can go before the list.
+        val sameChat = Mirror.watchAppOpen && Mirror.currentOpenConvoId == convoId
         Mirror.currentOpenConvoId = convoId
         val wasOpen = Mirror.watchAppOpen
         val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
@@ -878,7 +880,7 @@ object LiveRouter {
         // to the owner, refresh that account's list + rail, then push the
         // enhanced frame carrying the convo's row index (KEY_PN_ROW).
         val svc = PebbleListenerService.instance
-        svc?.pushForceOpen(convoId, openView, ownerServiceId, openMsgId, closesAtLaunch)
+        svc?.pushForceOpen(convoId, openView, ownerServiceId, openMsgId, closesAtLaunch, threadFirst = sameChat)
         Diag.event("forward", "svc" to ownerServiceId, "via" to "ian",
             "ms" to Diag.sinceArrival(convoId, "ian"), "launched" to launched.toString(),
             "wasOpen" to wasOpen, "ok" to (svc != null), worthy = true)
