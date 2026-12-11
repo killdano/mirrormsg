@@ -73,4 +73,41 @@ class DiagTimingTest {
         Diag.sink = recording
         assertEquals(-1L, Diag.sinceArrival("timing-f", "thread"))
     }
+
+    @Test
+    fun aShownCardSettlesItsMessage() {
+        Diag.arrivedNow("timing-g")
+        val a = Diag.arrival("timing-g")
+        assertTrue(Diag.sinceArrival(a, "card", settle = true) >= 0)
+        // Opened from the card's tap later, and the thread push after it: not a delivery time.
+        assertEquals(-1L, Diag.sinceArrival("timing-g", "ian"))
+        assertEquals(-1L, Diag.sinceArrival("timing-g", "thread"))
+        // A newer message in that chat is timed again.
+        Diag.arrivedNow("timing-g")
+        assertTrue(Diag.sinceArrival("timing-g", "ian") >= 0)
+    }
+
+    @Test
+    fun aCardNotShownLeavesItsFallbackTimed() {
+        Diag.arrivedNow("timing-h")
+        val a = Diag.arrival("timing-h")
+        assertTrue(Diag.sinceArrival(a, "card", settle = false) >= 0)
+        assertTrue(Diag.sinceArrival("timing-h", "ian") >= 0)
+        assertEquals(-1L, Diag.sinceArrival(a, "card", settle = false))
+    }
+
+    @Test
+    fun aCardAnswerAfterANewerMessageLeavesTheNewerOneTimed() {
+        Diag.arrivedNow("timing-i")
+        val a = Diag.arrival("timing-i")
+        Diag.arrivedNow("timing-i")
+        assertTrue(Diag.sinceArrival(a, "card", settle = true) >= 0)
+        assertTrue(Diag.sinceArrival("timing-i", "ian") >= 0)
+    }
+
+    @Test
+    fun noArrivalForACardIsMinusOne() {
+        assertEquals(null, Diag.arrival("timing-none-card"))
+        assertEquals(-1L, Diag.sinceArrival(null, "card", settle = true))
+    }
 }

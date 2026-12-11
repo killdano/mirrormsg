@@ -597,6 +597,8 @@ object LiveRouter {
         // Time), so nothing here turns it off.
         val buzz = true
         LogStore.i(TAG, "routeIncoming: card ${Pii.num(token)} offered to Dash (owner=$ownerServiceId, img=$hasImage)")
+        // This message's arrival, taken now: the chat may get a newer one before Dash answers.
+        val arrival = Diag.arrival(convoId)
         CoroutineScope(Dispatchers.IO).launch {
             val result = try {
                 // The sender's photo, as the watch's chat list shows it (none: the card without).
@@ -606,6 +608,12 @@ object LiveRouter {
                 LogStore.w(TAG, "Card ${Pii.num(token)} failed: ${e.javaClass.simpleName}")
                 MapCardRules.RESULT_FAILED
             }
+            // A card that's up has delivered the message: a later open from its tap, and
+            // the thread push after it, don't count the wait for the tap as delivery time.
+            val shown = MapCardRules.actionFor(result) == MapCardRules.Action.DONE
+            Diag.event("forward", *MapCardRules.forwardEvent(ownerServiceId,
+                Diag.sinceArrival(arrival, "card", settle = shown), result, MapCard.tokens.get(token)?.app),
+                worthy = true)
             when (MapCardRules.actionFor(result)) {
                 MapCardRules.Action.DONE -> liftQuiet(convoId, quiet)
                 MapCardRules.Action.NOTIFY -> {
@@ -637,8 +645,8 @@ object LiveRouter {
         // an older watch, or a card without its message's id, the chat as before.
         val exact = msgId.isNotEmpty() && (Mirror.watchCaps and Schema.IMGCAP_CARD_OPEN) != 0
         LogStore.i(TAG, "Card opened: opening the ${if (exact) "message" else "chat"} on the watch (owner=$ownerServiceId, from=${app ?: "?"})")
-        if (exact) forceOpenWatch(convoId, Schema.VIEW_ENHANCED, ownerServiceId, openMsgId = msgId)
-        else forceOpenWatch(convoId, Schema.VIEW_CHAT, ownerServiceId)
+        if (exact) forceOpenWatch(convoId, Schema.VIEW_ENHANCED, ownerServiceId, openMsgId = msgId, fromCard = true)
+        else forceOpenWatch(convoId, Schema.VIEW_CHAT, ownerServiceId, fromCard = true)
         if (app != null) MapCard.markReturn(convoId, app)
     }
 
@@ -778,7 +786,7 @@ object LiveRouter {
      */
     private fun forceOpenWatch(convoId: String, openView: Int = Schema.VIEW_CHAT,
                                ownerServiceId: String = Mirror.activeServiceId,
-                               openMsgId: String? = null) {
+                               openMsgId: String? = null, fromCard: Boolean = false) {
         val ctx = Mirror.appContext ?: return
         // Another chat taking the screen ends a "back to the map" return (MapCard).
         MapCard.onForceOpen(convoId)
@@ -805,7 +813,7 @@ object LiveRouter {
                     var view = openView
                     var msgId = openMsgId
                     var closes = Mirror.watchCloses
-                    forceOpenSequence(ctx, convoId, view, ownerServiceId, msgId, closes)
+                    forceOpenSequence(ctx, convoId, view, ownerServiceId, msgId, closes, fromCard)
                     while (true) {
                         // Force-opens for this chat that came while that ran: one more
                         // pass for all of them, then done. Checked and released under
@@ -854,7 +862,10 @@ object LiveRouter {
 
     /** One force-open: launch the watchapp (if closed), then the service's IAN sequence. */
     private suspend fun forceOpenSequence(ctx: android.content.Context, convoId: String, openView: Int,
-                                          ownerServiceId: String, openMsgId: String?, closesAtLaunch: Int) {
+                                          ownerServiceId: String, openMsgId: String?, closesAtLaunch: Int,
+                                          fromCard: Boolean = false) {
+        // A card's tap: the reviewer tells it from a force-open for a new message.
+        val from = if (fromCard) arrayOf<Pair<String, Any?>>("from" to "card") else emptyArray()
         val sender = Mirror.sender(ctx)
         Mirror.currentOpenConvoId = convoId
         val wasOpen = Mirror.watchAppOpen
@@ -868,7 +879,7 @@ object LiveRouter {
             LogStore.w(TAG, "forceOpenWatch: no watch connected, convo $convoId not opened (view=$openView, owner=$ownerServiceId)")
             Diag.event("forward", "svc" to ownerServiceId, "via" to "ian",
                 "ms" to Diag.sinceArrival(convoId, "ian"), "launched" to launched.toString(),
-                "wasOpen" to wasOpen, "ok" to false, "err" to "no_watch", worthy = true)
+                "wasOpen" to wasOpen, "ok" to false, "err" to "no_watch", *from, worthy = true)
             return
         }
         // The launch handshake only needs real time when the watchapp was
@@ -881,7 +892,7 @@ object LiveRouter {
         svc?.pushForceOpen(convoId, openView, ownerServiceId, openMsgId, closesAtLaunch)
         Diag.event("forward", "svc" to ownerServiceId, "via" to "ian",
             "ms" to Diag.sinceArrival(convoId, "ian"), "launched" to launched.toString(),
-            "wasOpen" to wasOpen, "ok" to (svc != null), worthy = true)
+            "wasOpen" to wasOpen, "ok" to (svc != null), *from, worthy = true)
     }
 
     private fun extractMessageText(m: JSONObject): String {
