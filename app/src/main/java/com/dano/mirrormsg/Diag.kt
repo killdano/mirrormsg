@@ -76,6 +76,8 @@ object Diag {
     /** A chat's newest incoming message: when it arrived, and the ways that already reported it. */
     private class Arrival(val t: Long) {
         val reported = HashSet<String>(4)
+        /** The watch has it already, by a way that timed it (a card): no other way counts from it. */
+        var settled = false
     }
 
     /** The newest incoming message of each chat, for the time to the watch. */
@@ -100,7 +102,33 @@ object Diag {
     fun sinceArrival(convoId: String, via: String): Long {
         val t = synchronized(arrived) {
             val a = arrived[convoId] ?: return -1
-            if (!a.reported.add(via)) return -1
+            if (!a.reported.add(via) || a.settled) return -1
+            a.t
+        }
+        return System.currentTimeMillis() - t
+    }
+
+    /**
+     * The newest incoming message of [convoId] as it is now, for a way whose
+     * answer comes later ([sinceArrival] with it): a message card, whose chat
+     * may get a newer message before Dash answers. Null: none, or not recording.
+     */
+    fun arrival(convoId: String): Any? {
+        if (!active) return null
+        return synchronized(arrived) { arrived[convoId] }
+    }
+
+    /**
+     * [sinceArrival] for the message [arrival] was taken for ([Diag.arrival]).
+     * [settle]: that message is on the watch now, so every other way that reports
+     * it later (a force-open from the card's tap, the thread push after it)
+     * reports -1: the wait for the tap isn't a delivery time.
+     */
+    fun sinceArrival(arrival: Any?, via: String, settle: Boolean): Long {
+        val a = arrival as? Arrival ?: return -1
+        val t = synchronized(arrived) {
+            if (!a.reported.add(via) || a.settled) return -1
+            if (settle) a.settled = true
             a.t
         }
         return System.currentTimeMillis() - t
