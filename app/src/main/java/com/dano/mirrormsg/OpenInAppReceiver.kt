@@ -31,7 +31,7 @@ class OpenInAppReceiver : BroadcastReceiver() {
         }
         val deep = DeepLink.openConversationOrInbox(appCtx, target)
         if (deep == null) {
-            LogStore.w("MirrorMsgSpike", "OpenInApp: no resolvable intent for $target")
+            LogStore.w("MirrorMsgSpike", "OpenInApp: no resolvable intent for ${Pii.name(target)}")
             return
         }
         // Required when starting an activity from a non-activity context.

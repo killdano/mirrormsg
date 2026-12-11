@@ -67,22 +67,22 @@ class SignalService : MessagingService, ReactionRemover {
                 }
                 "DISCONNECTED" -> {
                     connected = false
-                    LogStore.w(TAG, "Signal disconnected: $jsonPayload")
+                    LogStore.w(TAG, "Signal disconnected: ${Pii.err(jsonPayload)}")
                     pairingListener?.invoke(eventType, jsonPayload)
                 }
                 "LOGGED_OUT" -> {
                     connected = false
-                    LogStore.w(TAG, "Signal session logged out server-side: $jsonPayload")
+                    LogStore.w(TAG, "Signal session logged out server-side: ${Pii.err(jsonPayload)}")
                     pairingListener?.invoke(eventType, jsonPayload)
                 }
                 "QR", "PAIRED", "PAIR_ERROR" -> {
-                    if (eventType == "PAIR_ERROR") LogStore.w(TAG, "Signal pairing $eventType $jsonPayload")
+                    if (eventType == "PAIR_ERROR") LogStore.w(TAG, "Signal pairing $eventType ${Pii.err(jsonPayload)}")
                     else if (eventType != "QR") LogStore.i(TAG, "Signal pairing $eventType")
                     pairingListener?.invoke(eventType, jsonPayload)
                 }
                 "CHATS_UPDATED" -> Mirror.invalidateConvoList()
                 "QUEUE_EMPTY" -> LogStore.i(TAG, "Signal offline queue drained")
-                "DIAG" -> LogStore.i(TAG, jsonPayload)
+                "DIAG" -> LogStore.i(TAG, Pii.err(jsonPayload))
                 else -> { /* EVENT goType=… traffic — ignored in normal operation */ }
             }
         }
@@ -131,7 +131,7 @@ class SignalService : MessagingService, ReactionRemover {
             b.connect()
             true
         } catch (e: Throwable) {
-            LogStore.w(TAG, "Signal connect: ${e.message}")
+            LogStore.w(TAG, "Signal connect: ${Pii.err(e.message)}")
             connected
         }
     }
@@ -144,7 +144,7 @@ class SignalService : MessagingService, ReactionRemover {
     override fun logout(context: Context) {
         // Unlinks server-side (best effort), then drops the store so the next
         // launch is unpaired.
-        try { sigBridge?.logout() } catch (e: Throwable) { LogStore.w(TAG, "Signal unlink: ${e.message}") }
+        try { sigBridge?.logout() } catch (e: Throwable) { LogStore.w(TAG, "Signal unlink: ${Pii.err(e.message)}") }
         try { sigBridge?.close() } catch (_: Throwable) {}
         sigBridge = null
         connected = false
@@ -180,7 +180,7 @@ class SignalService : MessagingService, ReactionRemover {
         val b = ensureBridge() ?: return false
         if (connected) { pairingListener?.invoke("CONNECTED", "{}"); return true }
         return try { b.connect(); true } catch (e: Throwable) {
-            LogStore.w(TAG, "Signal beginPairing: ${e.message}"); connected
+            LogStore.w(TAG, "Signal beginPairing: ${Pii.err(e.message)}"); connected
         }
     }
 
@@ -340,7 +340,7 @@ class SignalService : MessagingService, ReactionRemover {
                 fpsFloor.toLong(), maxFrames.toLong(), gifBytes.toLong(), startRung.toLong()
             ) ?: ""
         } catch (e: Throwable) {
-            LogStore.w(TAG, "Signal downloadMediaForWatch failed: ${e.message}")
+            LogStore.w(TAG, "Signal downloadMediaForWatch failed: ${Pii.err(e.message)}")
             ""
         }
 

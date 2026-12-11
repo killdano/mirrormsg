@@ -4,6 +4,22 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+- A new Google Messages message in the chat you have open on the watch shows up in about a second, without waiting for the chat list. A slow chat list no longer holds up a message that opens the watch app.
+- Automatic Dash Cam links reach a chat at most once an hour across trips and workouts. You can still send a link yourself.
+- Dash Cam links from MirrorMap trips can be sent to a picked chat.
+- In the Dash Cam chat picker, tap a messaging app to see and search its chats. You can pick chats from several apps before tapping Done.
+- While the watch app is open, busy group chats (muted ones too) no longer make the phone send the chat list to the watch again and again; it is sent when it has really changed, at most every few seconds.
+- The Google Messages sign-in and pairing screens close with an X at the top right, in place of the Start over and Cancel buttons. Signing in again starts a new pairing.
+- A reply sent from the watch shows up in the chat once, without the chat being sent to the watch again two more times right after.
+- Starting a new chat from the watch with someone you already text opens your conversation with its messages, instead of an empty chat first.
+- When a new message opens the watch app, the phone sends the chat list once instead of several times, so the message and its pictures arrive sooner. Two quick messages in one chat open the watch once, and nothing more is sent after you close the watch app.
+- Voice messages from the watch: record one on a Pebble Time 2 or Round 2 and it goes as a voice note, in chats that take them. The watch shows whether it went.
+- Tapping a message card in a map app on a Pebble Time 2 opens that message on the watch, not just its chat.
+- After you sign back in to Google Messages, the watch shows your Google chats instead of an empty list, and opening the watch app brings its chat list up to date.
+- Signing in to Google Messages no longer stops with "Pairing didn't finish" while you are still entering your password or confirming the sign-in on your phone.
+- Pairing Google Messages can always be cancelled or started over, and a pairing that runs out no longer leaves the app stuck on the confirm screen.
+- Google Messages pairing asks your phone the way the Google Messages website does, and if your Google account uses Google Messages on more than one phone, signing in again asks the next one.
+- Google Messages pairing no longer stops with "Pairing didn't finish" right after the emoji appears.
 - A reply typed on the watch keyboard to one message stays a reply to that message when a new text opens another chat meanwhile.
 
 ## 1.2.1 (2026-12-06)

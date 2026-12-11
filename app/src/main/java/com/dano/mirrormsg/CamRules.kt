@@ -34,6 +34,9 @@ object CamRules {
     const val KEY_SPORT = "sport"
     const val KEY_FIRST_NAME = "firstName"
     const val KEY_ACT_ID = "actId"
+    const val KEY_DELIVERY = "delivery"
+    const val AUTO = "auto"
+    const val HOUR_MS = 60L * 60 * 1000
     const val KEY_SENT = "sent"
     const val KEY_ERROR = "error"
 
@@ -58,10 +61,15 @@ object CamRules {
     const val MAX_LIST_CHATS = 20
 
     private val SLOT = Regex("[A-Za-z0-9_-]{1,40}")
-    private val TOKEN = Regex("[A-Za-z0-9_-]{22}")
+    /**
+     * A link token: 22 random url-safe characters, or a word id, 3 or 4
+     * lowercase words of 3 to 8 letters joined by hyphens.
+     */
+    private val TOKEN = Regex("[A-Za-z0-9_-]{22}|[a-z]{3,8}(-[a-z]{3,8}){2,3}")
+    private val MANUAL_ID = Regex("manual-[0-9a-f-]{36}")
     private val ACT_ID = Regex("[A-Za-z0-9_-]{1,64}")
     private val FIRST_NAME = Regex("[\\p{L} '\\-]{1,20}")
-    private val SPORTS = setOf("run", "ride", "walk", "hike", "activity")
+    private val SPORTS = setOf("run", "ride", "walk", "hike", "activity", "trip")
 
     fun validSlot(s: String?): Boolean = s != null && SLOT.matches(s)
 
@@ -74,9 +82,12 @@ object CamRules {
         val sport: String,
         val firstName: String,
         val actId: String,
+        val delivery: String? = null,
     ) {
         /** Sent at most once per this key. */
-        val key: String get() = "$actId|$kind|$slot"
+        val key: String get() = if (delivery == null || delivery == AUTO) "$actId|$kind|$slot"
+                                else "$actId|$kind|$slot|$delivery"
+        val automatic: Boolean get() = delivery == AUTO && kind != KIND_HELP
         /** The picked chats it goes to: the slot's, or the standing list (null). */
         val listSlot: String? get() = if (kind == KIND_PUBLIC) null else slot
 
@@ -102,7 +113,9 @@ object CamRules {
         val sport = get(KEY_SPORT)?.takeIf { it in SPORTS } ?: return null
         val firstName = get(KEY_FIRST_NAME)?.takeIf { FIRST_NAME.matches(it) } ?: return null
         val actId = get(KEY_ACT_ID)?.takeIf { ACT_ID.matches(it) } ?: return null
-        return Request(kind, slot, linkKind, token, sport, firstName, actId)
+        val delivery = get(KEY_DELIVERY)
+        if (delivery != null && delivery != AUTO && !MANUAL_ID.matches(delivery)) return null
+        return Request(kind, slot, linkKind, token, sport, firstName, actId, delivery)
     }
 
     /** The message for [r]: one of the three fixed templates, nothing else. */
@@ -144,6 +157,8 @@ class CamLedger {
     private val activities = LinkedHashMap<String, Long>()      // actId -> first send
     private val sent = LinkedHashMap<String, Sent>()            // Request.key -> chats sent
 
+    private val lastAutomatic = mutableMapOf<String, Long>()
+
     private class Sent(val atMs: Long, val chats: LinkedHashSet<String>)
 
     sealed class Decision {
@@ -157,7 +172,7 @@ class CamLedger {
         if (chosen.isEmpty()) return Decision.Refuse(CamRules.ERR_NOT_SET_UP)
         prune(now)
         val done = sent[r.key]?.chats ?: emptySet<String>()
-        val todo = chosen.distinct().filter { it !in done }
+        val todo = chosen.distinct().filter { it !in done && (!r.automatic || it !in lastAutomatic) }
         if (todo.isEmpty()) return Decision.Send(emptyList())
         if (r.actId !in activities && activities.size >= CamRules.MAX_ACTIVITIES_PER_DAY) {
             return Decision.Refuse(CamRules.ERR_LIMIT)
@@ -167,6 +182,7 @@ class CamLedger {
 
     /** [r] reached chat [chatKey] at [now]. */
     fun record(r: CamRules.Request, chatKey: String, now: Long) {
+        if (r.automatic) lastAutomatic[chatKey] = now
         if (r.actId !in activities) activities[r.actId] = now
         sent.getOrPut(r.key) { Sent(now, LinkedHashSet()) }.chats.add(chatKey)
     }
@@ -179,6 +195,7 @@ class CamLedger {
     fun activitiesToday(now: Long): Int { prune(now); return activities.size }
 
     private fun prune(now: Long) {
+        lastAutomatic.entries.removeAll { now - it.value >= CamRules.HOUR_MS || it.value > now + CamRules.HOUR_MS }
         activities.entries.removeAll { now - it.value >= CamRules.DAY_MS || it.value > now + CamRules.DAY_MS }
         sent.entries.removeAll { now - it.value.atMs >= CamRules.KEEP_SENT_MS || it.value.atMs > now + CamRules.DAY_MS }
         while (sent.size > MAX_SENT) sent.remove(sent.keys.first())
@@ -186,6 +203,7 @@ class CamLedger {
 
     /** One line per entry: "A<tab>actId<tab>ms", "S<tab>key<tab>ms<tab>chat,chat". */
     fun encode(): String = buildString {
+        for ((chat, t) in lastAutomatic) append("C\t").append(chat).append('\t').append(t).append('\n')
         for ((a, t) in activities) append("A\t").append(a).append('\t').append(t).append('\n')
         for ((k, s) in sent) {
             append("S\t").append(k).append('\t').append(s.atMs).append('\t')
@@ -203,6 +221,7 @@ class CamLedger {
             for (line in s.split('\n')) {
                 val f = line.split('\t')
                 when {
+                    f.size == 3 && f[0] == "C" -> f[2].toLongOrNull()?.let { l.lastAutomatic[f[1]] = it }
                     f.size == 3 && f[0] == "A" -> f[2].toLongOrNull()?.let { l.activities[f[1]] = it }
                     f.size == 4 && f[0] == "S" -> f[2].toLongOrNull()?.let { t ->
                         val chats = f[3].split(',').filter { it.isNotEmpty() }

@@ -44,6 +44,18 @@ object Mirror {
     // notification chosen by the routing must ALERT regardless of watch state
     // ("new message = pebble system notification, nothing can change it").
     @Volatile var watchAppOpen: Boolean = false
+    // Watchapp opens and closes so far (PebbleListenerService's onAppOpened/onAppClosed
+    // count them). Work started for one open checks these before it sends: the list
+    // refreshes behind an open stop once the app has closed, and a force-open stops
+    // when the app it launched has closed since.
+    @Volatile var watchOpens: Int = 0
+    @Volatile var watchCloses: Int = 0
+    // Force-opens under way (launch to pushForceOpen's end), and how many lists
+    // force-opens have streamed so far. A list refresh behind an open doesn't stream
+    // once a force-open has streamed one since the open's push began: the force-open
+    // fetched the newer list.
+    val forceOpensUnderWay = java.util.concurrent.atomic.AtomicInteger(0)
+    val forceListsSent = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile var currentOpenRoute: SimRoute? = null
     // Last display width the connected watch reported (via KEY_REQ_DISPLAY_W on its
     // requests): 144 Basalt / 200 Emery. 0 until the first request carries it. Used
@@ -903,6 +915,8 @@ object Schema {
                                      //   a reply (KEY_REPLY_TEXT) is text, never a reaction
     const val IMGCAP_CARD_OPEN = 128 //   a card tapped on a map app opens that message's
                                      //   enhanced view (KEY_OPEN_MSG)
+    const val IMGCAP_VOICE_MSG = 256 //   voice messages: a Voice message row in its reply
+                                     //   menu (KEY_THREAD_VOICE), the sound in KEY_REC
     val KEY_GIF_TABLE: UInt = 113u   // phone->watch (GIF_START): per frame [u16 bytes]
                                      //   [u16 delay ms][u8 bit0 delta, bit1 comp]; then
                                      //   KEY_GIF_FRAME -1 chunks, KEY_IMG_SEQ = offset
@@ -1139,6 +1153,11 @@ object Schema {
                                         // each from the low end, how many in bits 12-15
     val KEY_REQ_ACTION: UInt      = 145u // watch->phone: action (v shr 16) on message
                                         // (v and 0xFFFF) of the chat on screen
+    // Calls from the watch (Calls.kt): a Call row in the watch's reply menu, under Emoji.
+    val KEY_THREAD_CALL: UInt     = 148u // phone->watch (every thread frame of a chat Calls
+                                        // can call, to a watch that says IMGCAP_CALL): 1
+    val KEY_REQ_CALL: UInt        = 149u // watch->phone: call the chat on screen; v = its
+                                        // thread token (a stale one calls no one)
     // Reactions from the watch's reply menu (its React row, and the emoji list it opens):
     // asked for outright, so a reaction never goes as a message.
     val KEY_REQ_REACT: UInt       = 150u // watch->phone (text): react with this emoji to
@@ -1152,11 +1171,13 @@ object Schema {
     val KEY_REQ_NEWCHAT: UInt     = 152u // watch->phone: the people of switcher entry v
     val KEY_PEOPLE: UInt          = 153u // phone->watch (every list frame of the people):
                                         // the screen's token, which its draft ops name
-    // Calls from the watch (Calls.kt): a Call row in the watch's reply menu, under Emoji.
-    val KEY_THREAD_CALL: UInt     = 148u // phone->watch (every thread frame of a chat Calls
-                                        // can call, to a watch that says IMGCAP_CALL): 1
-    val KEY_REQ_CALL: UInt        = 149u // watch->phone: call the chat on screen; v = its
-                                        // thread token (a stale one calls no one)
+    // Voice messages (VoiceRec.kt): recorded on the watch, streamed here while it records,
+    // sent as the network's voice note on Send. Byte layouts in VoiceRec.
+    val KEY_THREAD_VOICE: UInt    = 160u // phone->watch (every thread frame of a chat a voice
+                                        // message can go to, to a watch that says
+                                        // IMGCAP_VOICE_MSG): 1
+    val KEY_REC: UInt             = 161u // watch->phone (bytes): start, a piece of sound, end
+    val KEY_REC_DATA: UInt        = 162u // watch->phone (bytes, with a piece): the sound
     val KEY_THREAD_GREW: UInt     = 138u // phone->watch (OP_MSG of a feed, step 95): these rows
                                         // were fetched in the background and go below what
                                         // the watch holds, its view unmoved (KEY_LIST_ABS =

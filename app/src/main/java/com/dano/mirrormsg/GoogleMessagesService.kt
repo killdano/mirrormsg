@@ -141,7 +141,7 @@ class GoogleMessagesService : MessagingService, ReactionRemover {
                 "($icons with an icon), $none 1:1 with no one to ask"
             if (sum != lastAvSummary) {
                 lastAvSummary = sum
-                LogStore.i("GoogleMessagesService", "Contact photos: $sum")
+                LogStore.i("GoogleMessagesService", "Contact photos: ${Pii.err(sum)}")
             }
         } catch (_: Exception) {}
     }
@@ -355,7 +355,7 @@ class GoogleMessagesService : MessagingService, ReactionRemover {
                 fpsFloor.toLong(), maxFrames.toLong(), gifBytes.toLong(), startRung.toLong()
             ) ?: ""
         } catch (e: Throwable) {
-            LogStore.w("GoogleMessagesService", "downloadMediaForWatch failed: ${e.message}")
+            LogStore.w("GoogleMessagesService", "downloadMediaForWatch failed: ${Pii.err(e.message)}")
             ""   // empty = caller falls back to the still path
         }
 
@@ -363,7 +363,7 @@ class GoogleMessagesService : MessagingService, ReactionRemover {
         try {
             Mirror.bridge?.downloadMediaToFile(mediaId, decryptionKeyB64, path) ?: -1L
         } catch (e: Throwable) {
-            LogStore.w("GoogleMessagesService", "downloadMediaToFile failed: ${e.message}")
+            LogStore.w("GoogleMessagesService", "downloadMediaToFile failed: ${Pii.err(e.message)}")
             -1L
         }
 
@@ -379,7 +379,7 @@ class GoogleMessagesService : MessagingService, ReactionRemover {
                 fpsFloor.toLong(), maxFrames.toLong(), gifBytes.toLong(), startRung.toLong()
             ) ?: ""
         } catch (e: Throwable) {
-            LogStore.w("GoogleMessagesService", "processInlineMediaForWatch failed: ${e.message}")
+            LogStore.w("GoogleMessagesService", "processInlineMediaForWatch failed: ${Pii.err(e.message)}")
             ""
         }
 }

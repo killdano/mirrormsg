@@ -307,11 +307,15 @@ object MirrorConnections {
             // for MainActivity's restore to deal with when the app is opened.
             lastGoogleFailAt = SystemClock.elapsedRealtime()
             LogStore.e(TAG, "Headless Google restore failed ($how)", e)
+            Diag.event("conn", "what" to "google_restore", "how" to how, "ok" to false,
+                "err" to e.javaClass.simpleName, worthy = true)
             return Restore.NONE
         }
         if (!b.isLoggedIn) {
             LogStore.w(TAG, "Saved Google session isn't logged in — clearing it ($how)")
             prefs.edit().remove(PREF_SESSION).apply()
+            Diag.event("conn", "what" to "google_restore", "how" to how, "ok" to false,
+                "err" to "logged_out", worthy = true)
             return Restore.NONE
         }
         val t0 = SystemClock.elapsedRealtime()
@@ -321,6 +325,8 @@ object MirrorConnections {
             try { b.disconnect() } catch (_: Exception) {}
             lastGoogleFailAt = SystemClock.elapsedRealtime()
             LogStore.e(TAG, "Headless Google restore failed ($how, attempt $retryAttempt)", e)
+            Diag.event("conn", "what" to "google_restore", "how" to how, "ok" to false,
+                "err" to e.javaClass.simpleName, "attempt" to retryAttempt, worthy = true)
             return Restore.FAILED
         }
         val connectMs = SystemClock.elapsedRealtime() - t0
@@ -328,6 +334,8 @@ object MirrorConnections {
         lastGoogleFailAt = 0L
         retryAttempt = 0
         LogStore.i(TAG, "Restored + connected (google, headless) in $connectMs ms ($how)")
+        Diag.event("conn", "what" to "google_restore", "how" to how, "ok" to true,
+            "ms" to connectMs, worthy = true)
         return Restore.UP
     }
 
@@ -390,11 +398,11 @@ object MirrorConnections {
         override fun onEvent(eventType: String, jsonPayload: String) {
             when (eventType) {
                 "MESSAGE" -> {
-                    LogStore.i(TAG, "MESSAGE $jsonPayload")
+                    LogStore.i(TAG, "MESSAGE ${Pii.msg(jsonPayload)}")
                     LiveRouter.ingestLiveMessage("google", jsonPayload)
                 }
                 "CONVERSATION" -> {
-                    LogStore.i(TAG, "CONVERSATION $jsonPayload")
+                    LogStore.i(TAG, "CONVERSATION ${Pii.msg(jsonPayload)}")
                     Mirror.invalidateConvoList()
                     if (Mirror.accountNumber.isEmpty()) {
                         try {
@@ -412,7 +420,7 @@ object MirrorConnections {
                         .edit().remove(PREF_SESSION).apply()
                 }
                 else -> {
-                    LogStore.d(TAG, "$eventType $jsonPayload")
+                    LogStore.d(TAG, "$eventType ${Pii.msg(jsonPayload)}")
                     // As MainActivity's sink: the Settings event (protobuf text,
                     // not JSON) carries the account's own number on every connect.
                     if (Mirror.accountNumber.isEmpty() && jsonPayload.contains("formattedPhoneNumber")) {
@@ -420,7 +428,7 @@ object MirrorConnections {
                         val num = m?.groupValues?.getOrNull(1) ?: ""
                         if (num.isNotEmpty()) {
                             Mirror.setAccountNumber(ctx, num)
-                            LogStore.i(TAG, "Captured account number")
+                            LogStore.i(TAG, "Captured account number: ${Pii.name(num)}")
                         }
                     }
                 }

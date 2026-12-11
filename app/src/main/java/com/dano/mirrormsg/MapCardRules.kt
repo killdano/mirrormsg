@@ -58,8 +58,8 @@ object MapCardRules {
     const val APP_MIRRORMAP = "mirrormap"
     const val APP_MIRRORMOV = "mirrormov"
 
-    /** The whole SHOW exchange: bind, send, Dash's own 1.5 s wait for the watch. */
-    const val SHOW_TIMEOUT_MS = 4000L
+    /** The whole SHOW exchange: bind, send, Dash's own wait for the watch (up to 3 s). */
+    const val SHOW_TIMEOUT_MS = 5500L
     /** The RETURN exchange: bind, send, Dash hands the launch to the Pebble app. */
     const val RETURN_TIMEOUT_MS = 4000L
     /** A "back to the map when this chat closes" mark lasts this long. */
@@ -94,6 +94,34 @@ object MapCardRules {
         RESULT_SHOWN, RESULT_QUEUED -> Action.DONE
         RESULT_NOT_SHOWN -> Action.NOTIFY
         else -> Action.FORCE_OPEN
+    }
+
+    /**
+     * Every result, event and map-app word, for the diagnostic logs' word list: they
+     * reach log lines and events as values, so the build's scan of log literals
+     * doesn't see them, and they'd be shaped.
+     */
+    val WORDS: List<String> = listOf(
+        RESULT_SHOWN, RESULT_QUEUED, RESULT_NOT_SHOWN, RESULT_NOT_OPEN, RESULT_NOT_ALLOWED,
+        RESULT_BAD_REQUEST, RESULT_FAILED, RESULT_TIMEOUT, RESULT_UNAVAILABLE,
+        EVENT_OPENED, EVENT_DISMISSED, EVENT_TIMEOUT, EVENT_DROPPED,
+        APP_MIRRORMAP, APP_MIRRORMOV,
+    )
+
+    /**
+     * The diagnostic `forward` event for Dash's answer to a card ([result]): `via=card`,
+     * [ms] since the message arrived (-1 unknown), `ok` when the card is up or will be,
+     * the answer as a word, `err` with it when not ok, and the map app [host] when Dash
+     * named one. Then [MapCard]'s fallback (the notification or the force-open) reports
+     * its own `forward`.
+     */
+    fun forwardEvent(svc: String, ms: Long, result: String?, host: String?): Array<Pair<String, Any?>> {
+        val ok = actionFor(result) == Action.DONE
+        val word = logWord(result)
+        val f = arrayListOf<Pair<String, Any?>>("svc" to svc, "via" to "card", "ms" to ms, "ok" to ok, "result" to word)
+        if (!ok) f += "err" to word
+        if (validApp(host)) f += "host" to host
+        return f.toTypedArray()
     }
 
     /** One of the map apps a card can be on (the only values RETURN may name). */

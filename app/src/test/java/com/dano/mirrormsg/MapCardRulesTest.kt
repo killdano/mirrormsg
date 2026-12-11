@@ -42,7 +42,7 @@ class MapCardRulesTest {
         assertEquals(3, MapCardRules.MSG_EVENT)
         assertEquals(4, MapCardRules.MSG_RETURN)
         assertEquals(5, MapCardRules.MSG_RETURNED)
-        assertEquals(4000L, MapCardRules.SHOW_TIMEOUT_MS)
+        assertEquals(5500L, MapCardRules.SHOW_TIMEOUT_MS)
         assertEquals(30L * 60 * 1000, MapCardRules.MARK_TTL_MS)
         assertEquals(8, MapCardRules.MAX_TOKENS)
     }
@@ -256,5 +256,44 @@ class MapCardRulesTest {
 
     @Test fun markHidesTheChat() {
         assertFalse(ReturnMark("secret-chat-id", "mirrormap", 0L).toString().contains("secret"))
+    }
+
+    // ---- The diagnostic `forward` event for a card ----------------------------------
+
+    @Test fun shownCardEvent() {
+        val f = MapCardRules.forwardEvent("google", 92, "shown", "mirrormap").toMap()
+        assertEquals(mapOf<String, Any?>("svc" to "google", "via" to "card", "ms" to 92L, "ok" to true,
+            "result" to "shown", "host" to "mirrormap"), f)
+    }
+
+    @Test fun queuedCardIsOk() {
+        val f = MapCardRules.forwardEvent("whatsapp", 40, "queued", null).toMap()
+        assertEquals(true, f["ok"])
+        assertFalse(f.containsKey("err"))
+        assertFalse(f.containsKey("host"))
+    }
+
+    @Test fun notShownCardEventCarriesTheAnswer() {
+        val f = MapCardRules.forwardEvent("google", 21, "not_shown", "mirrormov").toMap()
+        assertEquals(false, f["ok"])
+        assertEquals("not_shown", f["err"])
+        assertEquals("mirrormov", f["host"])
+        for (r in listOf(MapCardRules.RESULT_TIMEOUT, MapCardRules.RESULT_UNAVAILABLE, MapCardRules.RESULT_NOT_OPEN)) {
+            assertEquals(r, MapCardRules.forwardEvent("google", -1, r, null).toMap()["err"])
+        }
+    }
+
+    @Test fun cardEventNeverCarriesAStrangeWordOrHost() {
+        val f = MapCardRules.forwardEvent("google", -1, "Some Text!", "com.example").toMap()
+        assertEquals(false, f["ok"])
+        assertEquals("?", f["err"])
+        assertEquals("?", f["result"])
+        assertFalse(f.containsKey("host"))
+        assertEquals("?", MapCardRules.forwardEvent("google", -1, null, null).toMap()["err"])
+    }
+
+    @Test fun cardWordsAreReadable() {
+        for (w in MapCardRules.WORDS) assertEquals(w, MapCardRules.logWord(w))
+        assertTrue(MapCardRules.WORDS.containsAll(listOf("shown", "queued", "not_shown", "timeout", "unavailable")))
     }
 }

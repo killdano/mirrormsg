@@ -38,7 +38,7 @@ object WatchNotice {
                 .setTimeoutAfter(5 * 60_000L)
                 .build()
             mgr.notify(NOTIF_ID, n)
-            LogStore.i(TAG, "Notice: $title")
+            LogStore.i(TAG, "Notice: ${Pii.err(title)}")
         } catch (e: Exception) {
             LogStore.e(TAG, "Couldn't post a watch notice", e)
         }

@@ -52,7 +52,7 @@ class TelegramService : MessagingService, ReactionRemover {
         val status = bridge().connectStatus()
         val ok = status == "authorized"
         Mirror.appContext?.let { prefs(it).edit().putBoolean(KEY_AUTHED, ok).apply() }
-        if (!ok) LogStore.i(TAG, "TG connectIfPossible: $status")
+        if (!ok) LogStore.i(TAG, "TG connectIfPossible: ${Pii.err(status)}")
         return ok
     }
 
@@ -83,7 +83,7 @@ class TelegramService : MessagingService, ReactionRemover {
             val fjson = try {
                 bridge().listFolderConversations(folder.toLong(), count.toLong())
             } catch (e: Throwable) {
-                LogStore.w(TAG, "TG folder $folder list failed: ${e.message}")
+                LogStore.w(TAG, "TG folder ${Pii.num(folder)} list failed: ${Pii.err(e.message)}")
                 return "{\"conversations\":[]}"
             }
             return if (fjson.startsWith("{")) fjson else "{\"conversations\":[]}"
@@ -91,7 +91,7 @@ class TelegramService : MessagingService, ReactionRemover {
         val json = try {
             bridge().listConversations(count.toLong())
         } catch (e: Throwable) {
-            LogStore.w(TAG, "TG listConversations failed: ${e.message}")
+            LogStore.w(TAG, "TG listConversations failed: ${Pii.err(e.message)}")
             return "{\"conversations\":[]}"
         }
         return if (json.startsWith("{")) json else "{\"conversations\":[]}"
@@ -114,13 +114,13 @@ class TelegramService : MessagingService, ReactionRemover {
                 // Bridge-direct on purpose: bypasses listConversations' legacy
                 // activeTgFolder branch so a previously-active folder can't leak in here.
                 val json = try { bridge().listConversations(count.toLong()) }
-                catch (e: Throwable) { LogStore.w(TAG, "TG DMs failed: ${e.message}"); "{\"conversations\":[]}" }
+                catch (e: Throwable) { LogStore.w(TAG, "TG DMs failed: ${Pii.err(e.message)}"); "{\"conversations\":[]}" }
                 if (json.startsWith("{")) json else "{\"conversations\":[]}"
             }
             cur.startsWith("folder:") -> {             // a folder's chats (OPEN)
                 val fid = cur.removePrefix("folder:").toLongOrNull() ?: return "{\"conversations\":[]}"
                 val json = try { bridge().listFolderConversations(fid, count.toLong()) }
-                catch (e: Throwable) { LogStore.w(TAG, "TG folder chats failed: ${e.message}"); "{\"conversations\":[]}" }
+                catch (e: Throwable) { LogStore.w(TAG, "TG folder chats failed: ${Pii.err(e.message)}"); "{\"conversations\":[]}" }
                 if (json.startsWith("{")) json else "{\"conversations\":[]}"
             }
             else -> "{\"conversations\":[]}"
@@ -141,7 +141,7 @@ class TelegramService : MessagingService, ReactionRemover {
                 val title = f.optString("title").ifEmpty { "Folder" }
                 convos.put(enterEntry("folder:$fid", title))
             }
-        } catch (e: Throwable) { LogStore.w(TAG, "TG root build failed: ${e.message}") }
+        } catch (e: Throwable) { LogStore.w(TAG, "TG root build failed: ${Pii.err(e.message)}") }
         return org.json.JSONObject().put("conversations", convos).toString()
     }
 
@@ -184,7 +184,7 @@ class TelegramService : MessagingService, ReactionRemover {
         val json = try {
             bridge().fetchMessages(conversationId, count, offsetId)
         } catch (e: Throwable) {
-            LogStore.w(TAG, "TG fetchMessages failed: ${e.message}")
+            LogStore.w(TAG, "TG fetchMessages failed: ${Pii.err(e.message)}")
             return "{\"messages\":[]}"
         }
         // Capture the bridge's cursor (= oldest message id in this batch) so the generic
@@ -364,7 +364,7 @@ class TelegramService : MessagingService, ReactionRemover {
         return try {
             bridge().avatarID(conversationId).ifEmpty { null }
         } catch (e: Throwable) {
-            LogStore.w(TAG, "TG avatarId failed: ${e.message}")
+            LogStore.w(TAG, "TG avatarId failed: ${Pii.err(e.message)}")
             null
         }
     }
@@ -419,7 +419,7 @@ class TelegramService : MessagingService, ReactionRemover {
                                             PebbleListenerService.instance?.refreshOpenThread(open)
                                         }
                                     }
-                                    "DIAG" -> LogStore.i(TAG, jsonPayload)
+                                    "DIAG" -> LogStore.i(TAG, Pii.err(jsonPayload))
                                     else -> {}
                                 }
                             }
@@ -446,7 +446,7 @@ class TelegramService : MessagingService, ReactionRemover {
 
         /** Sub-accounts (Telegram folders) as JSON, for the Networks-page rows. */
         fun foldersJson(): String = try { bridge().listFolders() } catch (e: Throwable) {
-            LogStore.w(TAG, "TG foldersJson failed: ${e.message}"); "{\"folders\":[]}"
+            LogStore.w(TAG, "TG foldersJson failed: ${Pii.err(e.message)}"); "{\"folders\":[]}"
         }
 
         /** Called by TelegramLoginActivity once login reports "authorized". */
