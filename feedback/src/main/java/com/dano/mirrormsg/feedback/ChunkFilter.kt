@@ -11,7 +11,8 @@ import org.json.JSONObject
  *
  * The chunk's own fields (`v`, `app`, `session`, `seq`, times, `client`,
  * `end`, `dropped`) are the recorder's and stay as they are. Event names
- * (`k`) and field names are the app's code and stay too.
+ * (`k`) and field names are the app's code and stay too, and so do another
+ * app's identifiers in a `notif` event (its extras keys and channel id).
  */
 object ChunkFilter {
 
@@ -35,11 +36,48 @@ object ChunkFilter {
     /** One event: its kind and times as they are, every text checked. */
     fun event(e: JSONObject, full: Boolean, words: Set<String>): JSONObject {
         val out = JSONObject()
+        val ids = IDENTIFIER_FIELDS[e.optString("k")].orEmpty()
         for (key in e.keys()) {
             val v = e.get(key)
-            out.put(key, if (key == "k" || key == "t") v else value(key, v, full, words))
+            out.put(
+                key,
+                when {
+                    key == "k" || key == "t" -> v
+                    key in ids -> identifiers(v, full, words)
+                    else -> value(key, v, full, words)
+                },
+            )
         }
         return out
+    }
+
+    /**
+     * Event fields that hold another app's identifiers, not user text: a
+     * notification's extras key names and its channel id, which are what a
+     * format change shows up in (trip-review/SPEC.md). They skip the word
+     * check when they look like an identifier ([IDENTIFIER]); anything else
+     * in them is checked like any other text.
+     */
+    private val IDENTIFIER_FIELDS: Map<String, Set<String>> = mapOf(
+        "notif" to setOf("keys", "channel"),
+    )
+
+    /** Letters, digits and `_ . $ -`, up to 64: `android.title`, `xx_yy`, `chan_2`. */
+    private val IDENTIFIER = Regex("""[A-Za-z0-9_.$\-]{1,64}""")
+
+    /** Codes and links stay checked even when they look like an identifier. */
+    private val NOT_IDENTIFIER = Regex("""^mm_(?:live|beta|test)_|://|@""", RegexOption.IGNORE_CASE)
+
+    private fun identifiers(v: Any, full: Boolean, words: Set<String>): Any = when (v) {
+        is JSONArray -> {
+            val a = JSONArray()
+            for (i in 0 until v.length()) a.put(identifiers(v.get(i), full, words))
+            a
+        }
+        is String ->
+            if (IDENTIFIER.matches(v) && !NOT_IDENTIFIER.containsMatchIn(v)) v else MsgLogFilter.line(v, full, words)
+        is JSONObject -> value("", v, full, words)
+        else -> v
     }
 
     private fun value(key: String, v: Any, full: Boolean, words: Set<String>): Any = when (v) {
