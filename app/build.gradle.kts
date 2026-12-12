@@ -124,6 +124,7 @@ dependencies {
     debugImplementation(project(":kit-updater"))
     debugImplementation("androidx.work:work-runtime-ktx:2.10.1")
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20250517")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 }

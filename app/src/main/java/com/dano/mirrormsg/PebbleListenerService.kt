@@ -513,20 +513,19 @@ class PebbleListenerService : BasePebbleListenerService() {
     suspend fun pushThreadUpdate(convoId: String, openView: Int = Schema.VIEW_CHAT, pnRow: Int = -1, reactionOnly: Boolean = false,
                                  openMsgId: String? = null) {
         try {
-            // Taken before the load: a message stored in between makes the next
-            // comparison see a change and send again, never miss one.
-            val ver = MessageStore.version(this, convoId)
-            val json = MessageStore.loadAsThreadJson(this, convoId)
+            val started = android.os.SystemClock.elapsedRealtime()
+            val thread = MessageStore.loadThread(this, convoId)
             // A reaction/badge re-push holds the reader's current page; a live NEW
             // Live update: push the newest span so a new message lands at the bottom.
             // reactionOnly rides along (the watch keeps its scroll position and just
             // repaints reaction badges for resident rows). No page concept anymore —
             // streamMessages defaults spanStart=-1 to the newest window.
-            streamMessages(convoId, json, openView, pnRow, reactionOnly, openMsgId = openMsgId)
-            threadSent[convoId] = ver
+            streamMessages(convoId, thread, openView, pnRow, reactionOnly, openMsgId = openMsgId,
+                pushStarted = started)
+            threadSent[convoId] = thread.sentVersion
             LogStore.i(TAG, "Live thread update pushed for convo $convoId (view=$openView${if (reactionOnly) " reactOnly" else ""})")
             if (!reactionOnly) Diag.event("forward", "via" to "thread", "ms" to Diag.sinceArrival(convoId, "thread"),
-                "bytes" to json.length, "ok" to true, worthy = true)
+                "bytes" to thread.storedBytes, "ok" to true, worthy = true)
         } catch (e: Exception) {
             LogStore.e(TAG, "pushThreadUpdate failed", e)
             Diag.event("forward", "via" to "thread", "ok" to false, "err" to e.javaClass.simpleName)
@@ -562,14 +561,13 @@ class PebbleListenerService : BasePebbleListenerService() {
      */
     private suspend fun pushAfterSend(convoId: String, changed: Int, what: String) {
         if (Mirror.currentOpenConvoId != convoId) return
-        // Taken before the load, as in pushThreadUpdate.
-        val ver = MessageStore.version(this, convoId)
-        if (changed == 0 && ver == threadSent[convoId]) {
+        val thread = MessageStore.loadThread(this, convoId)
+        if (changed == 0 && thread.sentVersion == threadSent[convoId]) {
             LogStore.i(TAG, "$what: convo $convoId already sent with its newest messages; not sent again")
             return
         }
-        streamMessages(convoId, MessageStore.loadAsThreadJson(this, convoId))
-        threadSent[convoId] = ver
+        streamMessages(convoId, thread)
+        threadSent[convoId] = thread.sentVersion
     }
 
     /**
@@ -1082,7 +1080,6 @@ class PebbleListenerService : BasePebbleListenerService() {
                     // backfill-vs-new-message contract).
                     maybeBackfill(convoId, reqMsgSpan, if (spanCount > 0) spanCount else Mirror.msgSpanCount)
                     streamMessages(convoId,
-                        MessageStore.loadAsThreadJson(this@PebbleListenerService, convoId),
                         spanStart = reqMsgSpan, spanCount = spanCount)
                 }
             } else LogStore.w(TAG, "Msg span requested but no open thread")
@@ -1495,7 +1492,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 val sent = sentJson(net, result, text)
                 room.sent(sent)
                 val at = buildTrimmedCached(convoId).indexOfFirst { it.messageId == sent.optString("messageID") }
-                streamMessages(convoId, "{}", landAbs = at.coerceAtLeast(0))
+                streamMessages(convoId, landAbs = at.coerceAtLeast(0))
             }
         } else {
             // A reply optimistically inserts itself in the service; re-push the open
@@ -2079,9 +2076,10 @@ class PebbleListenerService : BasePebbleListenerService() {
             // older one never opened here) waits for the network's messages instead, so
             // someone you already talk to never opens as an empty chat first, or stays one
             // when the fetch fails. One the network has none of either is the new chat.
-            val hasStored = MessageStore.load(this, convoId).length() > 0
+            val stored = MessageStore.loadThread(this, convoId)
+            val hasStored = stored.messages.length() > 0
             if (hasStored) {
-                streamMessages(convoId, MessageStore.loadAsThreadJson(this, convoId), pnRow = pnRow)
+                streamMessages(convoId, stored, pnRow = pnRow)
                 pushDraft(convoId)
             }
             val t1 = System.currentTimeMillis()
@@ -2095,7 +2093,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             LogStore.i(TAG, "New chat: ${if (hasStored) "stored" else "none stored"}, catch-up added $added " +
                 "in ${System.currentTimeMillis() - t1} ms")
             if ((added > 0 || !hasStored) && Mirror.currentOpenConvoId == convoId) {
-                streamMessages(convoId, MessageStore.loadAsThreadJson(this, convoId), pnRow = pnRow)
+                streamMessages(convoId, pnRow = pnRow)
                 if (!hasStored) pushDraft(convoId)
             }
         } catch (e: Exception) {
@@ -2128,8 +2126,8 @@ class PebbleListenerService : BasePebbleListenerService() {
         //    caches thread text (no version handshake), so we always send the full
         //    blob — the re-stream is near-instant and the open animation covers it.
         //    A network can ask to show its catch-up instead (catchUpBeforeShowing).
-        val stored = MessageStore.loadAsThreadJson(this, convoId)
-        val hasStored = (JSONObject(stored).optJSONArray("messages")?.length() ?: 0) > 0
+        val stored = MessageStore.loadThread(this, convoId)
+        val hasStored = stored.messages.length() > 0
         val catchUpFirst = try {
             Mirror.activeService()?.catchUpBeforeShowing(convoId) == true
         } catch (_: Throwable) { false }
@@ -2149,14 +2147,14 @@ class PebbleListenerService : BasePebbleListenerService() {
             LogStore.i(TAG, "Catch-up added $added new messages for $convoId")
             if (added > 0 || !hasStored || catchUpFirst) {
                 if (Mirror.currentOpenConvoId == convoId) {
-                    streamMessages(convoId, MessageStore.loadAsThreadJson(this, convoId))
+                    streamMessages(convoId)
                     if (!hasStored || catchUpFirst) pushDraft(convoId)
                 }
             }
         } catch (e: Exception) {
             LogStore.e(TAG, "Catch-up fetch failed", e)
             if (catchUpFirst && hasStored && Mirror.currentOpenConvoId == convoId) {
-                streamMessages(convoId, MessageStore.loadAsThreadJson(this, convoId))
+                streamMessages(convoId)
                 pushDraft(convoId)
             }
         }
@@ -2209,7 +2207,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 LogStore.i(TAG, "Feed fill: page $page, $total -> $newTotal rows in " +
                         "${System.currentTimeMillis() - t0} ms, sent below")
                 if (Mirror.currentOpenConvoId != convoId) return
-                streamMessages(convoId, MessageStore.loadAsThreadJson(this, convoId),
+                streamMessages(convoId,
                     spanStart = total, spanCount = minOf(newTotal, want) - total, grew = true)
             }
         } catch (e: Exception) {
@@ -2272,7 +2270,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             pruneRoomParses()
             Mirror.backfillCursor[room.id] = ""          // its replies' first page
             LogStore.i(TAG, "Room ${Rooms.depth()} opened at row $abs: post ..${row.postId.takeLast(8)}, ${Pii.num(row.drill)} replies")
-            streamMessages(room.id, "{}")
+            streamMessages(room.id)
             room.id
         }
         fillFeedBelow(roomId, first = true)
@@ -2290,7 +2288,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             val at = rows.indexOfFirst { it.postId == r.postId && it.drill >= 0 }.takeIf { it >= 0 }
                 ?: r.anchor.coerceIn(0, maxOf(0, rows.size - 1))
             LogStore.i(TAG, "Back out of a room to depth ${Rooms.depth()}: lands on row ${Pii.num(at)}")
-            streamMessages(r.below, if (Rooms.isRoom(r.below)) "{}" else MessageStore.loadAsThreadJson(this, r.below),
+            streamMessages(r.below,
                 landAbs = at, roomNav = true)
             pruneRoomParses()
         }
@@ -2587,9 +2585,7 @@ class PebbleListenerService : BasePebbleListenerService() {
 
     /** Parse + sort + trim a stored thread JSON into the exact row list the
      *  watch indexes against (so msg indices match between thread + image). */
-    private fun buildSorted(json: String): List<MsgRow> {
-        val root = JSONObject(json)
-        val arr = root.optJSONArray("messages") ?: JSONArray()
+    private fun buildSorted(arr: JSONArray, ordered: Boolean): List<MsgRow> {
         // Index messages by id so a reply can resolve its quoted message's
         // sender/text/isMe from the stored thread when the source only gave us the
         // quoted id (E2EE arrivals, and our own optimistically-inserted replies).
@@ -2600,6 +2596,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             if (id.isNotEmpty()) byId[id] = mm
         }
         val list = ArrayList<MsgRow>()
+        var imageCount = 0
         for (i in 0 until arr.length()) {
             val m = arr.getJSONObject(i)
             val first = list.size   // (step 99: this message's rows start here, for roomTag)
@@ -2663,8 +2660,6 @@ class PebbleListenerService : BasePebbleListenerService() {
             var animated = false
             var videoMediaID = ""
             var videoKeyB64 = ""
-            var mediaFmt = ""
-            var mediaMime = ""
             var voiceID = ""
             var voiceKey = ""
             var sawVoicePart = false
@@ -2704,8 +2699,6 @@ class PebbleListenerService : BasePebbleListenerService() {
                                 decryptionKeyB64 = media.optString("decryptionKey")
                                 animated = true
                                 sawMediaPart = true
-                                if (mediaFmt.isEmpty()) mediaFmt = "IMAGE"
-                                if (mediaMime.isEmpty()) mediaMime = "image/gif"
                                 continue
                             }
                             sawVideoPart = true
@@ -2755,7 +2748,6 @@ class PebbleListenerService : BasePebbleListenerService() {
                                 media.optString("mediaData"),
                                 mime.equals("image/gif", ignoreCase = true) || fmt.contains("GIF", ignoreCase = true)))
                         }
-                        if (mediaFmt.isEmpty() && mediaMime.isEmpty()) { mediaFmt = fmt; mediaMime = mime }
                         if (mime.equals("image/gif", ignoreCase = true) ||
                             fmt.contains("GIF", ignoreCase = true)) animated = true
                         if (mediaID.isEmpty()) {
@@ -2810,8 +2802,6 @@ class PebbleListenerService : BasePebbleListenerService() {
                     decryptionKeyB64 = ""
                     animated = true
                     sawMediaPart = true
-                    if (mediaFmt.isEmpty()) mediaFmt = "IMAGE_GIF"
-                    if (mediaMime.isEmpty()) mediaMime = "image/gif"
                     text = MediaUrls.stripUrl(text, gifUrl)   // the link itself isn't worth reading
                 }
             }
@@ -2857,8 +2847,6 @@ class PebbleListenerService : BasePebbleListenerService() {
                         mediaID = lm.url; decryptionKeyB64 = ""
                         animated = lm.kind == LinkMedia.Kind.GIF
                         sawMediaPart = true
-                        if (mediaFmt.isEmpty()) mediaFmt = if (animated) "IMAGE_GIF" else "IMAGE"
-                        if (mediaMime.isEmpty()) mediaMime = if (animated) "image/gif" else "image/jpeg"
                         linkCaption = LinkMedia.caption(text, link)
                         linkFull = LinkMedia.fullCaption(text, link)
                         text = ""
@@ -2877,16 +2865,12 @@ class PebbleListenerService : BasePebbleListenerService() {
                 animated = true
                 sawMediaPart = true
                 sawVideoPart = false
-                if (mediaFmt.isEmpty()) mediaFmt = "IMAGE"
-                if (mediaMime.isEmpty()) mediaMime = "image/gif"
                 if (isMediaPlaceholder(text)) text = ""
                 videoMediaID = ""; videoKeyB64 = ""
                 posterB64 = ""; posterID = ""; posterKey = ""
             }
             val isImageMsg = mediaID.isNotEmpty() || mediaDataB64.isNotEmpty() || sawMediaPart
-            if (isImageMsg) {
-                LogStore.i(TAG, "IMGPARSE v3: mediaID=${if (mediaID.isEmpty()) "<none>" else "present(${mediaID.length})"} inline=${mediaDataB64.length} isMe=$isMe fmt=${Pii.err(mediaFmt.ifEmpty { "-" })} mime=${Pii.err(mediaMime.ifEmpty { "-" })} anim=$animated")
-            }
+            if (isImageMsg) imageCount++
             // A video-only message (no still image, no text) shows a placeholder
             // so it doesn't fall through to "[Image]" and trigger a doomed decode. So does
             // a voice note whose file isn't there yet (no media id: still downloading).
@@ -2955,7 +2939,8 @@ class PebbleListenerService : BasePebbleListenerService() {
         // its image-then-caption order. NO cap here — the full history (up to the
         // store's MAX_PER_CONVO) is returned so pageWindow() can slice any page.
         // A reply room's rows (step 99) keep the network's order.
-        if (!root.optBoolean("ordered")) list.sortBy { it.ts }
+        if (imageCount > 0) LogStore.i(TAG, "Thread images: $imageCount in ${arr.length()} messages")
+        if (!ordered) list.sortBy { it.ts }
         return mergeAlbums(list)
     }
 
@@ -3340,42 +3325,31 @@ class PebbleListenerService : BasePebbleListenerService() {
         return out
     }
 
-    // The full flat thread, NEWEST-FIRST — absolute index 0 = newest, increasing
-    // into the past. This is the Stage 3 flip: 0=newest makes lazy backfill glitch-
-    // free (older history appends at the high-abs end, off-screen, never renumbering
-    // anything resident or in-flight), and the new-message +1 shift rides the jump-
-    // to-newest we already do. Every row-indexed request the watch sends (reply/react
-    // target 60, image 40/41, full-text 52) is thread-absolute in THIS space, so it
-    // indexes directly: buildTrimmed(json)[abs]. Split-pair links are not resolved
-    // here (handlers use mediaID/fullText, not .link); streamMessages links them on
-    // copies of its span's rows (withSplitLinks).
-    private fun buildTrimmed(json: String): List<MsgRow> = buildSorted(json).reversed()
-
-    // Per-thread parse cache. buildSorted re-parses the whole thread (incl. every
-    // inline image) on each call, and the span hot path calls buildTrimmed several
-    // times per span — ~87 image parses × many spans dominated the span-serve time
-    // and slowed the fill enough to feed the scroll freeze. This caches the parsed,
-    // newest-first thread per convo, invalidated by MessageStore.threadVersion (file
-    // mtime+length) — so any store write (new message, backfill merge, reaction) is
-    // reflected immediately, with no JSON hashing or collision risk. Callers on the
-    // hot path use buildTrimmedCached(convoId); callers holding non-store json (rare)
-    // still use buildTrimmed(json) directly.
+    // Every row-indexed watch request uses these newest-first rows. The stream
+    // fills in split-pair links on copies, so cached rows keep their absolute indices.
     private val parseCache = java.util.Collections.synchronizedMap(
         HashMap<String, Pair<Long, List<MsgRow>>>())
     // Which videos are clips changed (one turned out to loop, or the sound setting or
     // the watch's speaker did): every chat's rows are built again.
     @Volatile private var parseGen = 0
-    internal fun buildTrimmedCached(convoId: String): List<MsgRow> {
+    internal fun buildTrimmedCached(convoId: String, thread: MessageStore.ThreadSnapshot? = null): List<MsgRow> {
         val gen = Mirror.clipGen
         if (gen != parseGen) { parseCache.clear(); parseGen = gen }
         // A reply room (step 99) is held in memory (Rooms), its version its own.
         val room = Rooms.get(convoId)
-        val ver = room?.version ?: MessageStore.threadVersion(this, convoId)
+        val ver = room?.version ?: thread?.fileVersion ?: MessageStore.threadVersion(this, convoId)
         parseCache[convoId]?.let { if (it.first == ver) return it.second }
-        // Cache miss: do the real parse (load store json + buildSorted).reversed().
-        val list = buildTrimmed(room?.json() ?: MessageStore.loadAsThreadJson(this, convoId))
-        parseCache[convoId] = ver to list
-        return list
+        // A room keeps the network's order. A stored thread uses the same snapshot
+        // for reactions, rows and the cache key, even if another message arrives.
+        val entry = if (room != null) {
+            val root = JSONObject(room.json())
+            ver to buildSorted(root.getJSONArray("messages"), ordered = true).reversed()
+        } else {
+            val source = thread ?: MessageStore.loadThread(this, convoId)
+            source.fileVersion to buildSorted(source.messages, ordered = false).reversed()
+        }
+        parseCache[convoId] = entry
+        return entry.second
     }
 
     // Links in the open thread's newest span that are being looked up: the thread is
@@ -3569,8 +3543,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         LogStore.i(TAG, "Picture request missed (${Pii.err(why)}): resyncing the open chat")
         scope.launch {
             try {
-                streamMessages(convoId,
-                    MessageStore.loadAsThreadJson(this@PebbleListenerService, convoId), landAbs = 0)
+                streamMessages(convoId, landAbs = 0)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { LogStore.w(TAG, "Resync failed: ${Pii.err(e.message)}") }
         }
@@ -3589,31 +3562,24 @@ class PebbleListenerService : BasePebbleListenerService() {
     // A reply room's push, or the feed's after a Back out of one (step 99): landAbs, the
     // message the watch lands on (the frame's rows around it), and roomNav, the room depth
     // sent with it (a room's frames always carry theirs).
-    private suspend fun streamMessages(convoId: String, json: String,
+    private suspend fun streamMessages(convoId: String, snapshot: MessageStore.ThreadSnapshot? = null,
                                        openView: Int = Schema.VIEW_CHAT, pnRow: Int = -1,
                                        reactionOnly: Boolean = false,
                                        spanStart: Int = -1, spanCount: Int = 0,
                                        grew: Boolean = false,
                                        landAbs: Int = -1, roomNav: Boolean = false,
-                                       openMsgId: String? = null) {
+                                       openMsgId: String? = null, pushStarted: Long? = null) {
         if (!watchSendAllowed()) return
         try {
-            // Google embeds the reaction set on each message but only the live path
-            // parsed it, so a thread's PRE-EXISTING reactions never populated the
-            // store. Hydrate from the thread here so they render on load/reopen and
-            // after a restart. Gated to Google; inert for other networks anyway
-            // (they don't embed a "reactions" field) but this avoids the per-msg scan.
-            if (Mirror.activeServiceId == "google") LiveRouter.hydrateGoogleReactions(json)
-            else if (Mirror.activeServiceId == "tgnative") LiveRouter.hydrateTelegramReactions(json)
-            else if (Mirror.activeServiceId == "discord") LiveRouter.hydrateDiscordReactions(json)
-            // Flat thread, oldest..newest. The watch requests spans over this whole
-            // list; only a window is resident. Row-indexed requests (40/41/52/60)
-            // resolve straight against this flat set via buildTrimmed.
-            // Flat thread, NEWEST-FIRST (abs 0 = newest). Parsed via the per-thread
-            // cache (invalidated on store writes) so the hot span path doesn't re-parse
-            // every inline image each time — the main span-serve latency cost. json is
-            // always store content here, so cache-by-convoId is consistent.
-            val flat = buildTrimmedCached(convoId)
+            // Embedded reactions must also appear on reopen and after a restart.
+            // Reply rooms are supplied by Rooms and have no stored reaction snapshot.
+            val thread = snapshot ?: if (Rooms.isRoom(convoId)) null else MessageStore.loadThread(this, convoId)
+            if (thread != null) when (Mirror.activeServiceId) {
+                "google" -> LiveRouter.hydrateGoogleReactions(thread.messages)
+                "tgnative" -> LiveRouter.hydrateTelegramReactions(thread.messages)
+                "discord" -> LiveRouter.hydrateDiscordReactions(thread.messages)
+            }
+            val flat = buildTrimmedCached(convoId, thread)
             val threadTotal = flat.size
             // Resolve the span to stream: explicit counted request, or newest window.
             // For newest-span pushes (spanStart<0) n MUST match the watch's real
@@ -3644,6 +3610,10 @@ class PebbleListenerService : BasePebbleListenerService() {
                 LinkMedia.request(applicationContext, u) { m -> onLinkResolved(u, m) }
             }
             val sender = Mirror.sender(this)
+            if (pushStarted != null) {
+                val prepareMs = android.os.SystemClock.elapsedRealtime() - pushStarted
+                LogStore.i(TAG, "Live thread span prepared in $prepareMs ms")
+            }
             LogStore.i(TAG, "Streaming msg span [$absStart,$absEnd) of $threadTotal (count=$count) to watch for convo $convoId")
 
             // Pack the whole thread into a single string:
