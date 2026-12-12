@@ -70,6 +70,35 @@ class ChunkFilterTest {
     }
 
     @Test
+    fun notifKeysAndChannelStayVerbatim() {
+        val keys = JSONArray().put("android.title").put("abcd_ef").put("xyz_abcde_fghijklm_nopq_rs")
+            .put("Outer${'$'}Inner").put("two words").put("mm_live_placeholder").put("caf\u00e9_key")
+        val e = JSONObject().put("t", 1).put("k", "notif").put("pkg", "com.beeper.android")
+            .put("channel", "ABCDEFGH_2").put("keys", keys).put("style", "Placeholder")
+        for (full in listOf(true, false)) {
+            val out = ChunkFilter.event(e, full, words)
+            assertEquals("ABCDEFGH_2", out.getString("channel"))
+            val k = out.getJSONArray("keys")
+            assertEquals("android.title", k.getString(0))
+            assertEquals("abcd_ef", k.getString(1))
+            assertEquals("xyz_abcde_fghijklm_nopq_rs", k.getString(2))
+            assertEquals("Outer${'$'}Inner", k.getString(3))
+            assertEquals("xxx xxxxx", k.getString(4))
+            assertEquals("[code]", k.getString(5))
+            assertFalse(k.getString(6).contains("caf"))
+            // Other fields keep the word check.
+            assertEquals("Xxxxxxxxxxx", out.getString("style"))
+        }
+        // A long one is checked like any other text.
+        val long = "a".repeat(65)
+        val out = ChunkFilter.event(JSONObject().put("k", "notif").put("channel", long), true, words)
+        assertEquals("x".repeat(65), out.getString("channel"))
+        // Only the notif event's fields skip the check.
+        val other = ChunkFilter.event(JSONObject().put("k", "route").put("channel", "ABCDEFGH_2"), true, words)
+        assertEquals("XXXXXXXX_9", other.getString("channel"))
+    }
+
+    @Test
     fun aShapeThatIsntOneIsShapedAgain() {
         val c = chunk()
         c.getJSONArray("events").getJSONObject(0).getJSONObject("text").put("shape", "Hello")

@@ -13,9 +13,9 @@ import kotlin.concurrent.thread
  * Is the Google session still hearing anything?
  *
  * 1. Every change of the Google connection's state (the libgm events that say
- *    the long-poll or the phone stopped or came back) is logged at info level
- *    and recorded as a carried diagnostic event, with how long the bridge had
- *    been silent before it, so a quiet stretch shows up in the logs.
+ *    the long-poll or the phone stopped or came back) is logged at info level,
+ *    with how long the bridge had been silent before it. (The diagnostic
+ *    logs' `conn` events for the same changes come from ConnDiag.)
  * 2. The phone's own Messages app is the alarm: when it posts a message
  *    notification and the bridge hasn't delivered a message within
  *    [GRACE_MS], the session is woken ([fi.mirrormsg.mirrorbridge.Bridge.wake])
@@ -41,6 +41,10 @@ object GoogleLiveness {
     private const val FETCH_CHATS = 3
     private const val FETCH_MESSAGES = 5L
 
+    /** Code words the `gwake` event carries, for the diagnostic logs' word list. */
+    val WORDS: List<String> = listOf("gwake", "reconnect", "active", "failed", "waitedMs",
+        "silentMs", "wakeMs", "delivered", "fetched", "added")
+
     @Volatile private var lastEventAt = 0L     // elapsedRealtime of the bridge's last event
     @Volatile private var lastMessageAt = 0L   // ... of its last MESSAGE
     @Volatile private var lastWakeAt = 0L
@@ -64,7 +68,6 @@ object GoogleLiveness {
             if (eventType == "MESSAGE") lastMessageAt = now
             val state = stateOf(eventType, jsonPayload) ?: return
             LogStore.i(TAG, "Google state $state (bridge silent ${silentMs / 1000} s before)")
-            Diag.event("gconn", "state" to state, "silentMs" to silentMs, carry = true)
         } catch (_: Throwable) {
         }
     }

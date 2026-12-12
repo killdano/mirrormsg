@@ -410,6 +410,7 @@ class TelegramService : MessagingService, ReactionRemover {
                         // the badge store; DIAG surfaces bridge diagnostics.
                         b.setLiveSink(object : LiveSink {
                             override fun onEvent(eventType: String, jsonPayload: String) {
+                                ConnDiag.bridgeEvent("tgnative", eventType, jsonPayload)   // diagnostic logs: connection
                                 when (eventType) {
                                     "MESSAGE" -> LiveRouter.ingestLiveMessage("tgnative", jsonPayload)
                                     "REACTION" -> {

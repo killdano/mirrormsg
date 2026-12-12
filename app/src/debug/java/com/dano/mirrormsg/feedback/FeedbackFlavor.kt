@@ -8,6 +8,7 @@ import android.os.Build
 import android.text.InputType
 import android.widget.EditText
 import android.widget.FrameLayout
+import com.dano.mirrormsg.ConnDiag
 import com.dano.mirrormsg.Diag
 import com.dano.mirrormsg.LogStore
 import com.dano.mirrormsg.MainActivity
@@ -155,8 +156,9 @@ internal object FeedbackFlavor {
                     if (!it.isNullOrBlank()) TestBuilds.ownerCodeSet()
                 },
                 // The networks' ids ("whatsapp", "tgnative") are code words, never accounts;
-                // so are Dash's answers to a message card ("shown", "not_shown").
-                extraWords = { ServiceRegistry.available(app).map { it.id } + MapCardRules.WORDS },
+                // so are Dash's answers to a message card ("shown", "not_shown"), and the
+                // networks' connection words (Google's alert names, "PingFailed").
+                extraWords = { ServiceRegistry.available(app).map { it.id } + MapCardRules.WORDS + ConnDiag.WORDS + GoogleLiveness.WORDS },
                 // A Feedback screen the share sheet opened ("Feedback") draws
                 // the home tabs too; a tap on one opens the home screen on it.
                 homeTabs = MainActivity.HOME_TABS.map { it.first },

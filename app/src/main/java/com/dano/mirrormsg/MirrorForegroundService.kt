@@ -327,6 +327,7 @@ object MirrorConnections {
             LogStore.e(TAG, "Headless Google restore failed ($how, attempt $retryAttempt)", e)
             Diag.event("conn", "what" to "google_restore", "how" to how, "ok" to false,
                 "err" to e.javaClass.simpleName, "attempt" to retryAttempt, worthy = true)
+            ConnDiag.state("google", ConnDiag.RECONNECTING)
             return Restore.FAILED
         }
         val connectMs = SystemClock.elapsedRealtime() - t0
@@ -336,6 +337,7 @@ object MirrorConnections {
         LogStore.i(TAG, "Restored + connected (google, headless) in $connectMs ms ($how)")
         Diag.event("conn", "what" to "google_restore", "how" to how, "ok" to true,
             "ms" to connectMs, worthy = true)
+        ConnDiag.state("google", ConnDiag.CONNECTED)
         return Restore.UP
     }
 
@@ -396,6 +398,7 @@ object MirrorConnections {
      */
     private fun headlessSink(ctx: Context) = object : EventSink {
         override fun onEvent(eventType: String, jsonPayload: String) {
+            ConnDiag.bridgeEvent("google", eventType, jsonPayload)   // diagnostic logs: connection
             GoogleLiveness.onBridgeEvent(eventType, jsonPayload)
             when (eventType) {
                 "MESSAGE" -> {
