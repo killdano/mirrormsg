@@ -399,6 +399,7 @@ object MirrorConnections {
     private fun headlessSink(ctx: Context) = object : EventSink {
         override fun onEvent(eventType: String, jsonPayload: String) {
             ConnDiag.bridgeEvent("google", eventType, jsonPayload)   // diagnostic logs: connection
+            GoogleLiveness.onBridgeEvent(eventType, jsonPayload)
             when (eventType) {
                 "MESSAGE" -> {
                     LogStore.i(TAG, "MESSAGE ${Pii.msg(jsonPayload)}")

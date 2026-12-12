@@ -158,7 +158,7 @@ internal object FeedbackFlavor {
                 // The networks' ids ("whatsapp", "tgnative") are code words, never accounts;
                 // so are Dash's answers to a message card ("shown", "not_shown"), and the
                 // networks' connection words (Google's alert names, "PingFailed").
-                extraWords = { ServiceRegistry.available(app).map { it.id } + MapCardRules.WORDS + ConnDiag.WORDS },
+                extraWords = { ServiceRegistry.available(app).map { it.id } + MapCardRules.WORDS + ConnDiag.WORDS + GoogleLiveness.WORDS },
                 // A Feedback screen the share sheet opened ("Feedback") draws
                 // the home tabs too; a tap on one opens the home screen on it.
                 homeTabs = MainActivity.HOME_TABS.map { it.first },
