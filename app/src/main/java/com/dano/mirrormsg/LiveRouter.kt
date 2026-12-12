@@ -280,9 +280,8 @@ object LiveRouter {
      * networks that don't embed one; callers should still restrict it to Google.
      * Idempotent — each message is a wholesale replace.
      */
-    fun hydrateGoogleReactions(threadJson: String) {
+    fun hydrateGoogleReactions(msgs: JSONArray) {
         try {
-            val msgs = JSONObject(threadJson).optJSONArray("messages") ?: return
             for (i in 0 until msgs.length()) {
                 val m = msgs.optJSONObject(i) ?: continue
                 if (!m.has("reactions")) continue
@@ -319,9 +318,8 @@ object LiveRouter {
      * message, so [ReactionStore.setCounts] synthesizes count keys. Call on thread
      * load for tgnative convos, before the thread is built. Idempotent.
      */
-    fun hydrateTelegramReactions(threadJson: String) {
+    fun hydrateTelegramReactions(msgs: JSONArray) {
         try {
-            val msgs = JSONObject(threadJson).optJSONArray("messages") ?: return
             for (i in 0 until msgs.length()) {
                 val m = msgs.optJSONObject(i) ?: continue
                 if (!m.has("reactions")) continue
@@ -356,9 +354,8 @@ object LiveRouter {
      * server-sync path: every fetch carries the authoritative reaction snapshot, so a
      * reopen reconciles any live per-actor deltas back to the true counts. Idempotent.
      */
-    fun hydrateDiscordReactions(threadJson: String) {
+    fun hydrateDiscordReactions(msgs: JSONArray) {
         try {
-            val msgs = JSONObject(threadJson).optJSONArray("messages") ?: return
             for (i in 0 until msgs.length()) {
                 val m = msgs.optJSONObject(i) ?: continue
                 if (!m.has("reactions")) continue

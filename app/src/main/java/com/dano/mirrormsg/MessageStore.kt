@@ -39,19 +39,19 @@ object MessageStore {
      * file yet.
      */
     @Synchronized
-    fun threadVersion(ctx: Context, convoId: String): Long {
-        val f = fileFor(ctx, convoId)
-        if (!f.exists()) return 0L
-        return f.lastModified() xor (f.length() * 2654435761L)  // mix mtime + length
-    }
+    fun threadVersion(ctx: Context, convoId: String): Long = fileVersion(fileFor(ctx, convoId))
+
+    private fun fileVersion(file: File): Long =
+        file.lastModified() xor (file.length() * 2654435761L)
 
     /** Load all stored messages for a conversation as a JSON array string. */
     @Synchronized
-    fun load(ctx: Context, convoId: String): JSONArray {
-        val f = fileFor(ctx, convoId)
-        if (!f.exists()) return JSONArray()
+    fun load(ctx: Context, convoId: String): JSONArray = load(fileFor(ctx, convoId), convoId)
+
+    private fun load(file: File, convoId: String): JSONArray {
+        if (!file.exists()) return JSONArray()
         return try {
-            JSONArray(f.readText())
+            JSONArray(file.readText())
         } catch (e: Exception) {
             Log.e(TAG, "MessageStore.load failed for $convoId", e)
             JSONArray()
@@ -61,19 +61,40 @@ object MessageStore {
     /** Returns the stored messages wrapped as {"messages":[...]} for streaming. */
     @Synchronized
     fun loadAsThreadJson(ctx: Context, convoId: String): String {
-        val arr = load(ctx, convoId)
+        return JSONObject().put("messages", sortedMessages(load(ctx, convoId))).toString()
+    }
+
+    /** One store read supplies the push, its cache key, and the version the watch receives. */
+    internal data class ThreadSnapshot(
+        val messages: JSONArray,
+        val fileVersion: Long,
+        val sentVersion: String,
+        val storedBytes: Long
+    )
+
+    @Synchronized
+    internal fun loadThread(ctx: Context, convoId: String): ThreadSnapshot {
+        val file = fileFor(ctx, convoId)
+        val messages = load(file, convoId)
+        return ThreadSnapshot(sortedMessages(messages), fileVersion(file), version(messages), file.length())
+    }
+
+    internal fun sortedMessages(arr: JSONArray): JSONArray {
         // Messages can be stored out of chronological order (Facebook delivers
         // history/realtime in bursts that are newest-first within each batch and
         // across batches). Sort ascending by timestamp so the thread reads
         // oldest→newest top to bottom on the watch. No-op for already-ordered data.
-        val items = ArrayList<JSONObject>(arr.length())
-        for (i in 0 until arr.length()) items.add(arr.getJSONObject(i))
-        items.sortBy { it.optString("timestamp").toLongOrNull() ?: 0L }
-        val sorted = JSONArray()
-        for (m in items) sorted.put(m)
-        val obj = JSONObject()
-        obj.put("messages", sorted)
-        return obj.toString()
+        fun timestamp(m: JSONObject) = m.optString("timestamp").toLongOrNull() ?: 0L
+        var previous = Long.MIN_VALUE
+        for (i in 0 until arr.length()) {
+            val current = timestamp(arr.getJSONObject(i))
+            if (current < previous) {
+                val items = (0 until arr.length()).map { arr.getJSONObject(it) }.sortedBy(::timestamp)
+                return JSONArray(items)
+            }
+            previous = current
+        }
+        return arr
     }
 
     /** The newest stored message timestamp (microseconds), or 0 if empty. */
@@ -147,8 +168,9 @@ object MessageStore {
      * messages.
      */
     @Synchronized
-    fun version(ctx: Context, convoId: String): String {
-        val arr = load(ctx, convoId)
+    fun version(ctx: Context, convoId: String): String = version(load(ctx, convoId))
+
+    internal fun version(arr: JSONArray): String {
         if (arr.length() == 0) return "0:none"
         // Find newest by timestamp, take its id.
         var newestTs = -1L
