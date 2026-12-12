@@ -400,6 +400,7 @@ class XService : MessagingService, ReplySource, ReactionRemover {
 
         private val sink = object : XEventSink {
             override fun onEvent(eventType: String, jsonPayload: String) {
+                ConnDiag.bridgeEvent(ID, eventType, jsonPayload)   // diagnostic logs: connection
                 try {
                     when (eventType) {
                         "MESSAGE" -> onMessage(JSONObject(jsonPayload))

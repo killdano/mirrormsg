@@ -61,6 +61,7 @@ class WhatsAppService : MessagingService, ReactionRemover {
     // The bridge's single sink. Fans events out to the right consumer.
     private val sink = object : WaEventSink {
         override fun onEvent(eventType: String, jsonPayload: String) {
+            ConnDiag.bridgeEvent("whatsapp", eventType, jsonPayload)   // diagnostic logs: connection
             when (eventType) {
                 "MESSAGE" -> LiveRouter.ingestLiveMessage("whatsapp", jsonPayload)
                 "REACTION" -> {

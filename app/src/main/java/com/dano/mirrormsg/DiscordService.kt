@@ -537,6 +537,7 @@ class DiscordService : MessagingService, ReactionRemover {
                         // buzzing the wrist); DIAG surfaces bridge diagnostics.
                         b.setLiveSink(object : LiveSink {
                             override fun onEvent(eventType: String, jsonPayload: String) {
+                                ConnDiag.bridgeEvent("discord", eventType, jsonPayload)   // diagnostic logs: connection
                                 when (eventType) {
                                     "MESSAGE" -> {
                                         diagReplyShape("gw", jsonPayload)

@@ -36,6 +36,9 @@ object LiveRouter {
     // it when you open the thread), and it still rejects months-old re-syncs.
     private const val ROUTE_MAX_AGE_MS = 2 * 60 * 60 * 1000L
 
+    /** Diagnostic logs: an `incoming` this late also says how long its network was silent. */
+    private const val LATE_MS = 60_000L
+
     // Message IDs we've already force-opened/notified on, so a later status stage
     // (delivered/read/image-attached) doesn't re-buzz. Bounded so it can't grow
     // without limit.
@@ -72,8 +75,12 @@ object LiveRouter {
      * Mirror.appContext (set in MainActivity.onCreate, process-lifetime), never on
      * a live Activity.
      */
-    fun ingestLiveMessage(serviceId: String, jsonPayload: String) =
+    fun ingestLiveMessage(serviceId: String, jsonPayload: String) {
+        // Diagnostic logs: data on that network's connection (the Beeper networks'
+        // only sign of it; the bridges' sinks note theirs already).
+        ConnDiag.heard(serviceId)
         handleLiveMessage(jsonPayload, serviceId)
+    }
 
     private fun handleLiveMessage(jsonPayload: String, ownerServiceId: String = Mirror.activeServiceId) {
         val ctx = Mirror.appContext ?: run {
@@ -204,12 +211,16 @@ object LiveRouter {
                         if (isRecent) Diag.arrivedNow(convoId)
                         val quiet = silent ||
                             Mirror.appContext?.let { MuteState.isMuted(it, ownerServiceId) } == true
+                        // A late message: how long its network's connection had been
+                        // silent before it.
+                        val late: Array<Pair<String, Any?>> =
+                            if (ageMs > LATE_MS) arrayOf("lastDataMs" to ConnDiag.lastDataMs(ownerServiceId)) else emptyArray()
                         Diag.event("incoming",
                             "svc" to ownerServiceId, "added" to added, "changed" to changed,
                             "recent" to isRecent, "ageMs" to ageMs, "img" to hasImage,
                             "downloading" to downloadingMedia, "silent" to silent,
                             "group" to groupName.isNotEmpty(), "sender" to Diag.Name(sender),
-                            "text" to Diag.Text(body), worthy = !quiet, carry = quiet)
+                            "text" to Diag.Text(body), *late, worthy = !quiet, carry = quiet)
                     }
 
                     // Route ONLY for a genuinely NEW incoming message — not for
