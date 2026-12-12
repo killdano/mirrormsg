@@ -102,7 +102,7 @@ object LiveRouter {
                 if (rMsgId.isNotEmpty() && applyGoogleReactions(m, rMsgId)) {
                     LogStore.i(TAG, "Google reactions updated for msg ${rMsgId.takeLast(8)} in convo $convoId")
                     Mirror.invalidateConvoList()
-                    PebbleListenerService.onLiveReaction(convoId, rMsgId)
+                    PebbleListenerService.onLiveReaction(convoId, rMsgId, ownerServiceId)
                 }
             }
 
@@ -115,7 +115,7 @@ object LiveRouter {
                 if (rMsgId.isNotEmpty() && m.has("reactions") && applyTelegramReactions(m, rMsgId)) {
                     LogStore.i(TAG, "Telegram reactions updated for msg ${rMsgId.takeLast(8)} in convo $convoId")
                     Mirror.invalidateConvoList()
-                    PebbleListenerService.onLiveReaction(convoId, rMsgId)
+                    PebbleListenerService.onLiveReaction(convoId, rMsgId, ownerServiceId)
                 }
             }
 
@@ -134,7 +134,7 @@ object LiveRouter {
                     // Always re-push the thread so a status progression that added
                     // media (image arriving in stages) reaches the watch — even when
                     // no brand-new messageID was added.
-                    PebbleListenerService.onLiveMessage(convoId)
+                    PebbleListenerService.onLiveMessage(convoId, ownerServiceId)
                 }
 
                 val sp = m.optJSONObject("senderParticipant")
