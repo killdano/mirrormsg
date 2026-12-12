@@ -18,6 +18,8 @@ import kotlin.concurrent.thread
  * and ignore everything else, with one exception: Calls from the watch (Calls.kt)
  * looks for the ongoing call notification of a call it started, only to press its
  * hang-up (Hang up from the watch) and to know when that call ended.
+ * And Google Messages' own message notifications are passed to GoogleLiveness,
+ * which uses only the fact that one posted (never its words).
  *
  * Threading: callbacks arrive on the system binder thread; image decode + file
  * I/O is pushed onto a worker thread so we never block the binder.
@@ -91,6 +93,9 @@ class BeeperNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val n = sbn ?: return
+        // Google Messages' own notification: the alarm for a Google session that
+        // went quiet (GoogleLiveness). Only the fact that it posted is used.
+        GoogleLiveness.onNotificationPosted(n)
         if (n.packageName != BEEPER_PACKAGE) return
         diag(n)
         val ctx = Mirror.appContext ?: applicationContext
