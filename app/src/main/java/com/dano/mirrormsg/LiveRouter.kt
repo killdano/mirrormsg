@@ -756,6 +756,14 @@ object LiveRouter {
                     val wasOpen = Mirror.watchAppOpen
                     val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
                     LogStore.i(TAG, "forceOpenWatch startAppOnTheWatch -> $launched (view=$openView, owner=$ownerServiceId, wasOpen=$wasOpen)")
+                    // An empty answer means no connected watch took the launch (out of range,
+                    // Bluetooth off). The watchapp won't open and the service won't start, so
+                    // there is nothing to wait for or push: say so and stop. The message is in
+                    // the store; the watch gets it the next time the watchapp opens.
+                    if (launched?.isEmpty() == true && !wasOpen) {
+                        LogStore.w(TAG, "forceOpenWatch: no watch connected, convo $convoId not opened (view=$openView, owner=$ownerServiceId)")
+                        return@withLock
+                    }
                     // The launch handshake only needs real time when the watchapp was
                     // closed; when it's already open a short settle keeps the IAN snappy.
                     delay(if (wasOpen) 250 else 1200)
