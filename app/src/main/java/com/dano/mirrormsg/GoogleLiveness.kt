@@ -162,7 +162,7 @@ object GoogleLiveness {
      * The newest chats whose last message is newer than the stored one: fetch
      * their newest messages and hand each to the live path, oldest first. The
      * store skips messages it already has, so nothing alerts twice.
-     * Returns (chats fetched, messages new to the store).
+     * Returns (chats fetched, messages newer than the stored newest).
      */
     private fun fetchNewest(b: fi.mirrormsg.mirrorbridge.Bridge): Pair<Int, Int> {
         val ctx: Context = Mirror.appContext ?: return 0 to 0
@@ -179,7 +179,8 @@ object GoogleLiveness {
             val id = c.optString("conversationID")
             if (id.isEmpty()) continue
             val last = c.optString("lastMessageTimestamp").toLongOrNull() ?: 0L
-            if (last != 0L && last <= MessageStore.newestTimestamp(ctx, id)) continue
+            val stored = MessageStore.newestTimestamp(ctx, id)
+            if (last != 0L && last <= stored) continue
             val msgs = try {
                 JSONObject(b.fetchMessages(id, FETCH_MESSAGES, "")).optJSONArray("messages")
             } catch (e: Exception) {
@@ -190,9 +191,8 @@ object GoogleLiveness {
             val list = (0 until msgs.length()).mapNotNull { msgs.optJSONObject(it) }
                 .sortedBy { it.optString("timestamp").toLongOrNull() ?: 0L }
             for (m in list) {
-                MessageStore.lastMergeAdded = 0
+                if ((m.optString("timestamp").toLongOrNull() ?: 0L) > stored) added++
                 LiveRouter.ingestLiveMessage("google", m.toString())
-                added += MessageStore.lastMergeAdded
             }
         }
         return fetched to added
