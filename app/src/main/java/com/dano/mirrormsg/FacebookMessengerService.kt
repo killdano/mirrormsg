@@ -121,6 +121,7 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
     // notification/watch path is done where the core consumes service events.
     private val sink = object : FbEventSink {
         override fun onEvent(eventType: String, jsonPayload: String) {
+            ConnDiag.bridgeEvent(id, eventType, jsonPayload)   // diagnostic logs: connection
             LogStore.i(logTag, "FB EVENT $eventType ${Pii.err(logSafe(jsonPayload))}")
             when (eventType) {
                 "READY" -> {

@@ -114,6 +114,7 @@ class MainActivity : Activity() {
 
     private val sink = object : EventSink {
         override fun onEvent(eventType: String, jsonPayload: String) {
+            ConnDiag.bridgeEvent("google", eventType, jsonPayload)   // diagnostic logs: connection
             when (eventType) {
                 "PAIR_EMOJI" -> {
                     LogStore.w(TAG, ">>> Confirm THIS emoji on your phone: ${Pii.err(jsonPayload)}")

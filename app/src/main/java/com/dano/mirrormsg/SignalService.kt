@@ -50,6 +50,7 @@ class SignalService : MessagingService, ReactionRemover {
 
     private val sink = object : SigEventSink {
         override fun onEvent(eventType: String, jsonPayload: String) {
+            ConnDiag.bridgeEvent(id, eventType, jsonPayload)   // diagnostic logs: connection
             when (eventType) {
                 "MESSAGE" -> LiveRouter.ingestLiveMessage(id, jsonPayload)
                 "REACTION" -> {
