@@ -9,6 +9,7 @@ import android.text.InputType
 import android.widget.EditText
 import android.widget.FrameLayout
 import com.dano.mirrormsg.ConnDiag
+import com.dano.mirrormsg.GoogleLiveness
 import com.dano.mirrormsg.Diag
 import com.dano.mirrormsg.LogStore
 import com.dano.mirrormsg.MainActivity
