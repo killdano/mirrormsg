@@ -99,6 +99,7 @@ type Bridge struct {
 	// the handle has to be too — otherwise old images show a dead icon).
 	imgMu    sync.Mutex
 	imgStore map[string]string // msgID -> base64(proto-marshaled ImageMessage)
+	mediaFailures map[string]*mediaFailure // guarded by imgMu
 	imgOrder []string
 	imgPath  string
 
@@ -450,6 +451,8 @@ func (b *Bridge) handleEvent(evt any) {
 	switch e := evt.(type) {
 	case *events.Message:
 		b.emitMessage(e)
+	case *events.MediaRetry:
+		b.mediaRetry(e)
 	case *events.HistorySync:
 		b.handleHistorySync(e)
 	case *events.Connected:
@@ -732,8 +735,8 @@ func (b *Bridge) loadImages() {
 
 func (b *Bridge) saveImages() {
 	b.imgMu.Lock()
+	defer b.imgMu.Unlock()
 	data, err := json.Marshal(b.imgStore)
-	b.imgMu.Unlock()
 	if err == nil {
 		_ = os.WriteFile(b.imgPath, data, 0600)
 	}
@@ -1891,7 +1894,7 @@ func (b *Bridge) DownloadImageForWatch(msgID string, maxW, maxH, maxBytes, quali
 	if err := proto.Unmarshal(rawProto, img); err != nil {
 		return errJSON("unmarshal image: " + err.Error()), nil
 	}
-	raw, err := b.client.Download(b.ctx, img)
+	raw, err := b.downloadAttachment(msgID, msgID, enc, img)
 	if err != nil {
 		return errJSON("download: " + err.Error()), nil
 	}
@@ -1917,59 +1920,61 @@ func (b *Bridge) mediaDiag(kind, msgID, why string) {
 // the audio key. Writes the whole playable file or nothing; returns the byte
 // count, or -1 on any failure (with a DIAG saying why).
 func (b *Bridge) DownloadMediaToFile(msgID, path string) int64 {
-	kind := "video"
+	n, err := b.DownloadMediaFile(msgID, path)
+	if err != nil {
+		b.mediaDiag("file", msgID, err.Error())
+		return -1
+	}
+	return n
+}
+
+// DownloadMediaFile also returns a reason when a clip cannot be fetched.
+func (b *Bridge) DownloadMediaFile(msgID, path string) (int64, error) {
+	storeKey := videoKey(msgID)
 	b.imgMu.Lock()
-	enc := b.imgStore[videoKey(msgID)]
+	enc := b.imgStore[storeKey]
 	if enc == "" {
-		kind = "audio"
-		enc = b.imgStore[audioKey(msgID)]
+		storeKey = audioKey(msgID)
+		enc = b.imgStore[storeKey]
 	}
 	b.imgMu.Unlock()
 	if enc == "" {
-		b.mediaDiag("none", msgID, "no stored handle")
-		return -1
+		return -1, errors.New("no stored handle")
 	}
 	rawProto, err := base64.StdEncoding.DecodeString(enc)
 	if err != nil {
-		b.mediaDiag(kind, msgID, "bad stored handle: "+err.Error())
-		return -1
+		return -1, errors.New("bad stored handle: "+err.Error())
 	}
 	var dl whatsmeow.DownloadableMessage
 	var size uint64
-	if kind == "video" {
+	if storeKey == videoKey(msgID) {
 		v := &waE2E.VideoMessage{}
 		if err := proto.Unmarshal(rawProto, v); err != nil {
-			b.mediaDiag(kind, msgID, "unmarshal: "+err.Error())
-			return -1
+			return -1, errors.New("unmarshal: "+err.Error())
 		}
 		dl, size = v, v.GetFileLength()
 	} else {
 		a := &waE2E.AudioMessage{}
 		if err := proto.Unmarshal(rawProto, a); err != nil {
-			b.mediaDiag(kind, msgID, "unmarshal: "+err.Error())
-			return -1
+			return -1, errors.New("unmarshal: "+err.Error())
 		}
 		dl, size = a, a.GetFileLength()
 	}
 	if size > maxVideoBytes {
-		b.mediaDiag(kind, msgID, "too large")
-		return -1
+		return -1, errors.New("too large")
 	}
-	raw, err := b.client.Download(b.ctx, dl)
+	raw, err := b.downloadAttachment(msgID, storeKey, enc, dl)
 	if err != nil {
-		b.mediaDiag(kind, msgID, "download failed: "+err.Error())
-		return -1
+		return -1, errors.New("download failed: "+scrubURLs(err.Error()))
 	}
 	if len(raw) == 0 || len(raw) > maxVideoBytes {
-		b.mediaDiag(kind, msgID, fmt.Sprintf("bad size %d", len(raw)))
-		return -1
+		return -1, fmt.Errorf("bad size %d", len(raw))
 	}
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		_ = os.Remove(path)
-		b.mediaDiag(kind, msgID, "write: "+err.Error())
-		return -1
+		return -1, errors.New("write: "+err.Error())
 	}
-	return int64(len(raw))
+	return int64(len(raw)), nil
 }
 
 // it just connects. Otherwise it sets up QR pairing FIRST (required before

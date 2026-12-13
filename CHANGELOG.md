@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- One line per user-visible change, in plain words. -->
+- Older WhatsApp pictures and clips can load again when the original link expires.
 
 - MirrorMsg no longer checks Google Messages again and again when the Messages app updates a notification without a new text, which saves battery overnight.
 - Open networks, status and settings from the bottom bar, manage accounts in their own screens and see details side by side on larger displays.
