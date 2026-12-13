@@ -4,6 +4,7 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+- MirrorMsg now has a pinned-note icon.
 - Google Messages texts that arrive while the phone has been idle for a long time no longer reach the watch late, when MirrorMsg has notification access.
 - A new Google Messages message in the chat you have open on the watch shows up in about a second, without waiting for the chat list. A slow chat list no longer holds up a message that opens the watch app.
 - Automatic Dash Cam links reach a chat at most once an hour across trips and workouts. You can still send a link yourself.
