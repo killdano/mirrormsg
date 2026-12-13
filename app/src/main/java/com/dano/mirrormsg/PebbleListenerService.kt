@@ -522,11 +522,18 @@ class PebbleListenerService : BasePebbleListenerService() {
             // reactionOnly rides along (the watch keeps its scroll position and just
             // repaints reaction badges for resident rows). No page concept anymore —
             // streamMessages defaults spanStart=-1 to the newest window.
-            streamMessages(convoId, json, openView, pnRow, reactionOnly, openMsgId = openMsgId)
+            val sent = streamMessages(convoId, json, openView, pnRow, reactionOnly, openMsgId = openMsgId)
             threadSent[convoId] = ver
             LogStore.i(TAG, "Live thread update pushed for convo $convoId (view=$openView${if (reactionOnly) " reactOnly" else ""})")
-            if (!reactionOnly) Diag.event("forward", "via" to "thread", "ms" to Diag.sinceArrival(convoId, "thread"),
-                "bytes" to json.length, "ok" to true, worthy = true)
+            // Sizes (trip-review SPEC): storedBytes is the chat's stored file, read and
+            // parsed for the push; blobBytes is the span that went to the watch. Older
+            // builds sent one `bytes`, the stored chat's length, never the span's.
+            // A push that sent nothing says so, and leaves the arrival's time for the next.
+            if (!reactionOnly) {
+                if (sent != null) Diag.event("forward", "via" to "thread", "ms" to Diag.sinceArrival(convoId, "thread"),
+                    *ThreadSize.fields(MessageStore.storedBytes(this, convoId), sent), "ok" to true, worthy = true)
+                else Diag.event("forward", "via" to "thread", "ok" to false, "err" to "NotSent")
+            }
         } catch (e: Exception) {
             LogStore.e(TAG, "pushThreadUpdate failed", e)
             Diag.event("forward", "via" to "thread", "ok" to false, "err" to e.javaClass.simpleName)
@@ -3595,8 +3602,8 @@ class PebbleListenerService : BasePebbleListenerService() {
                                        spanStart: Int = -1, spanCount: Int = 0,
                                        grew: Boolean = false,
                                        landAbs: Int = -1, roomNav: Boolean = false,
-                                       openMsgId: String? = null) {
-        if (!watchSendAllowed()) return
+                                       openMsgId: String? = null): ThreadSize.Sent? {
+        if (!watchSendAllowed()) return null
         try {
             // Google embeds the reaction set on each message but only the live path
             // parsed it, so a thread's PRE-EXISTING reactions never populated the
@@ -3727,7 +3734,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 }
                 return b.toString() to imgs
             }
-            fun bytesOf(s: String) = s.toByteArray(Charsets.UTF_8).size
+            fun bytesOf(s: String) = ThreadSize.blobBytes(s)
 
             // Fit the blob to the watch's 4096 dict. First drop quoted snippets (field
             // 9), then reply titles (field 8). If STILL over — an image/long-text-dense
@@ -3870,7 +3877,8 @@ class PebbleListenerService : BasePebbleListenerService() {
             else if (spanStart >= 0)
                 frame[Schema.KEY_SPAN_REPLY] = PebbleDictionaryItem.Int32(absStart)
             sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
-            LogStore.i(TAG, "Sent packed thread (${blob.length} chars, ${imgIndices.size} images, ${imgIndices.count { trimmed[it].animated }} animated, watchAnim=${Mirror.watchAnimThumbs})")
+            val sent = ThreadSize.Sent(bytesOf(blob), effCount, threadTotal)
+            LogStore.i(TAG, "Sent packed thread (${blob.length} chars, ${sent.blobBytes} bytes, ${imgIndices.size} images, ${imgIndices.count { trimmed[it].animated }} animated, watchAnim=${Mirror.watchAnimThumbs})")
 
             // Previews: the watch asks for each one it shows (the rows on its screen
             // first, wherever its selector is), so none is pushed unasked here — an
@@ -3879,8 +3887,10 @@ class PebbleListenerService : BasePebbleListenerService() {
             // previews are encoded ahead, so its first requests skip the download.
             if (openView != Schema.VIEW_ENHANCED && spanStart < 0)
                 scope.launch { warmThumbs(convoId, 0) }
+            return sent
         } catch (e: Exception) {
             LogStore.e(TAG, "streamMessages failed", e)
+            return null
         }
     }
 
