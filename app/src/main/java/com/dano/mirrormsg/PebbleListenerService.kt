@@ -177,6 +177,8 @@ class PebbleListenerService : BasePebbleListenerService() {
         // appear in names/snippets (fit + sanitized), so no escaping is needed.
         private const val BLOB_US = "\u001f"
         private const val BLOB_RS = "\u001e"
+        // A row whose badge on the watch isn't known (reactsSent): never equals a badge.
+        private const val REACTS_UNKNOWN = "\u0000?"
         // Cap for a convo-span blob (Watch Claude's inbox is sized for the 4096 thread
         // blob; 2KB keeps convo spans comfortably under it). 20 rows ~1KB, so this
         // clamp is effectively never hit; if a span would exceed it we send as many
@@ -458,6 +460,30 @@ class PebbleListenerService : BasePebbleListenerService() {
         }
     }
 
+    // Record what the watch was sent for these rows (watch id to badge). A send that
+    // didn't go through, or a span reply the watch may drop (it does when it stopped
+    // waiting) that changes a badge, leaves the row unknown: the next bulk patches it.
+    private fun noteReactsSent(convoId: String, rows: List<Pair<String, String>>,
+                               ok: Boolean, mayBeDropped: Boolean = false) {
+        synchronized(reactsSent) {
+            if (reactsSentConvo != convoId) { reactsSent.clear(); reactsSentConvo = convoId }
+            for ((id, set) in rows) {
+                if (id.isEmpty()) continue
+                val old = reactsSent[id]
+                reactsSent[id] = if (!ok || (mayBeDropped && old != null && old != set)) REACTS_UNKNOWN else set
+            }
+        }
+    }
+
+    private fun forgetReactsSent() {
+        synchronized(reactsSent) { reactsSent.clear(); reactsSentConvo = null }
+    }
+
+    // Whether a sendDataToPebble result says every watch took the message (the same
+    // test sendImgFrame uses).
+    private fun sendTook(res: Map<*, *>?): Boolean =
+        res != null && res.values.none { it.toString().contains("fail", ignoreCase = true) }
+
     // Send a targeted reaction patch (OP_REACT_PATCH) per changed message: match by
     // stable msgId, repaint that one badge in place on the watch, no window touch.
     // The reaction set is pulled from ReactionStore in the SAME format as thread-blob
@@ -478,16 +504,24 @@ class PebbleListenerService : BasePebbleListenerService() {
                 albumOf[mm.messageId] = mm
                 for (p in mm.album) if (p.messageId.isNotEmpty()) albumOf.putIfAbsent(p.messageId, mm)
             }
-            // If no specific IDs were captured (e.g. a bulk "reactions changed" signal),
-            // patch every message that currently has a reaction — the watch applies the
-            // resident ones and ignores the rest. Never a span, so the view can't blank.
-            // (A feed post's likes alone, step 99, aren't a reaction: not patched in bulk.)
-            val targets: Collection<String> = if (msgIds.isNotEmpty()) msgIds
-                else flat.mapNotNull { mm ->
-                    mm.messageId.takeIf {
-                        it.isNotEmpty() && rowReactions(mm.copy(likes = 0L, liked = -1), convoId).isNotEmpty()
-                    }
+            // If no specific IDs were captured (a bulk "reactions changed" signal), patch
+            // only the rows the watch was sent for this chat whose badge now differs from
+            // what it was sent. Rows it was never sent ride the next push with their
+            // badges; rows a push just sent already carry theirs. Never a span, so the
+            // view can't blank.
+            val targets: Collection<String> = if (msgIds.isNotEmpty()) msgIds else {
+                val known = synchronized(reactsSent) {
+                    if (reactsSentConvo == convoId) HashMap(reactsSent) else HashMap()
                 }
+                val out = ArrayList<String>()
+                for (mm in flat) {
+                    if (mm.messageId.isEmpty()) continue
+                    val was = known[rowWatchId(mm).replace(BLOB_RS, "").replace(BLOB_US, "")] ?: continue
+                    if (was != rowReactions(mm, convoId)) out.add(mm.messageId)
+                }
+                LogStore.i(TAG, "Reaction patch (bulk): ${out.size} of ${known.size} rows the watch was sent changed, convo $convoId")
+                out
+            }
             val sent = HashSet<String>()
             for (id in targets) {
                 if (id.isEmpty()) continue
@@ -502,7 +536,8 @@ class PebbleListenerService : BasePebbleListenerService() {
                 frame[Schema.KEY_OP]           = PebbleDictionaryItem.Int32(Schema.OP_REACT_PATCH)
                 frame[Schema.KEY_REACT_MSG_ID] = PebbleDictionaryItem.Text(watchId)
                 frame[Schema.KEY_REACT_SET]    = PebbleDictionaryItem.Text(set)
-                sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
+                val took = sendTook(sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null))
+                noteReactsSent(convoId, listOf(watchId to set), took)
                 LogStore.i(TAG, "Reaction patch: msg ${id.takeLast(8)}${if (album != null) " (album)" else ""} set=\"${Pii.msg(set)}\" convo $convoId")
             }
         } catch (e: Exception) {
@@ -773,6 +808,15 @@ class PebbleListenerService : BasePebbleListenerService() {
     // What the watch's list holds from the last span sent (context, start, total and
     // the packed rows), or null when unknown. Set only by a send the watch took.
     @Volatile private var lastSpanSig: String? = null
+    // Each row's reaction badge as the watch was last sent it (a thread push's 7th field
+    // or an OP_REACT_PATCH), by the row's watch id, for the chat in reactsSentConvo
+    // only. A bulk "reactions changed" signal patches just these rows, and only those
+    // whose badge differs: the watch holds only rows it was sent, and the push that
+    // sent them already carried their badges. Before, a bulk signal sent one patch per
+    // reacted message in the whole stored chat (123 per signal in a big chat). Cleared
+    // when the watch leaves the thread or the watchapp closes. Guarded by itself.
+    private val reactsSent = HashMap<String, String>()
+    private var reactsSentConvo: String? = null
 
     suspend fun refreshConversationList(skipIfUnchanged: Boolean = false) {
         try {
@@ -1237,6 +1281,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             // position lasts as long as the viewing session and no longer.
             Mirror.clearGifRungs()
             Mirror.currentOpenConvoId = null
+            forgetReactsSent()
             // A chat opened from a message card on a map app: Back brings that app back.
             MapCard.onThreadClosed(applicationContext, closedConvoId)
             return ReceiveResult.Ack
@@ -1346,11 +1391,23 @@ class PebbleListenerService : BasePebbleListenerService() {
         }
     }
 
-    fun refreshOpenThread(convoId: String) {
+    // [reaction] is the bridge's REACTION payload, when the caller has it. One that names
+    // its chat ("conversationID", as Discord's does) and message ("msg") patches just that
+    // message, and nothing when it's another chat: Discord's gateway sends reactions from
+    // every channel of every enabled server, and each one used to patch the open chat.
+    fun refreshOpenThread(convoId: String, reaction: String? = null) {
+        var chat = ""
+        var msg = ""
+        if (reaction != null) try {
+            val o = org.json.JSONObject(reaction)
+            chat = o.optString("conversationID")
+            msg = o.optString("msg")
+        } catch (_: Exception) {}
+        if (chat.isNotEmpty() && chat != convoId) return
         scope.launch {
             try {
                 if (Mirror.currentOpenConvoId != convoId) return@launch
-                pushReactionPatches(convoId, emptyList())
+                pushReactionPatches(convoId, if (chat.isNotEmpty() && msg.isNotEmpty()) listOf(msg) else emptyList())
             } catch (e: Exception) {
                 LogStore.e(TAG, "refreshOpenThread failed", e)
             }
@@ -3876,7 +3933,11 @@ class PebbleListenerService : BasePebbleListenerService() {
             // newest).
             else if (spanStart >= 0)
                 frame[Schema.KEY_SPAN_REPLY] = PebbleDictionaryItem.Int32(absStart)
-            sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
+            val took = sendTook(sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null))
+            // The badges the watch now holds for these rows (the 7th field, as packed).
+            noteReactsSent(convoId, (0 until effCount).map { i ->
+                rowWatchId(trimmed[i]).replace(RS, "").replace(US, "") to rowReactions(trimmed[i], convoId)
+            }, took, mayBeDropped = spanStart >= 0)
             val sent = ThreadSize.Sent(bytesOf(blob), effCount, threadTotal)
             LogStore.i(TAG, "Sent packed thread (${blob.length} chars, ${sent.blobBytes} bytes, ${imgIndices.size} images, ${imgIndices.count { trimmed[it].animated }} animated, watchAnim=${Mirror.watchAnimThumbs})")
 
@@ -5731,6 +5792,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             // (the flag was previously never cleared, so the last-open convo
             // kept getting pushed forever).
             Mirror.currentOpenConvoId = null
+            forgetReactsSent()
             // A chat opened from a map app's message card no longer brings it back.
             MapCard.onWatchAppClosed()
             LogStore.i(TAG, "Watchapp closed")
