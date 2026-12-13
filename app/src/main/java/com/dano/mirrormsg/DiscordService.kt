@@ -547,7 +547,7 @@ class DiscordService : MessagingService, ReactionRemover {
                                         ReactionStore.handleBridgeEvent(jsonPayload)
                                         val open = Mirror.currentOpenConvoId
                                         if (open != null && Mirror.activeServiceId == "discord") {
-                                            PebbleListenerService.instance?.refreshOpenThread(open)
+                                            PebbleListenerService.instance?.refreshOpenThread(open, jsonPayload)
                                         }
                                     }
                                     "DIAG" -> LogStore.i(TAG, Pii.err(jsonPayload))
