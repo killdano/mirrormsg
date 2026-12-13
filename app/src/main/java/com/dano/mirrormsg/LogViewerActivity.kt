@@ -26,18 +26,20 @@ class LogViewerActivity : Activity() {
         super.onCreate(savedInstanceState)
         LogStore.init(this)
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            // Top inset = real status-bar height + a small gap, so the log text
-            // never tucks under the status bar (the fixed 48px wasn't enough on
-            // tall-status-bar devices like the Fold).
-            setPadding(24, statusBarHeight() + 24, 24, 24)
-        }
+        val ui = HomeViews(this)
+        val root = ui.column().apply { setBackgroundColor(ui.bg) }
+        ui.insets(root)
+        root.addView(ui.row().apply {
+            addView(ui.action(R.drawable.mm_arrow_left, "Back") { finish() })
+            addView(ui.label("Connection log", 24, ui.text, true))
+        })
 
         // Scrollable log text — takes all available space above the buttons.
         val scroll = ScrollView(this)
         logText = TextView(this).apply {
-            textSize = 10f
+            setTextColor(ui.text)
+            setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(8))
+            textSize = 11f
             setTextIsSelectable(true)
             movementMethod = ScrollingMovementMethod()
             typeface = android.graphics.Typeface.MONOSPACE
@@ -71,6 +73,13 @@ class LogViewerActivity : Activity() {
         // Equal-width buttons across the bottom.
         val bp = LinearLayout.LayoutParams(0,
             LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        listOf(copyBtn, shareBtn, refreshBtn, clearBtn).forEach { button ->
+            button.isAllCaps = false
+            button.textSize = 13f
+            button.setTextColor(ui.accent)
+            button.background = ui.round(ui.card)
+            button.setPadding(0, 0, 0, 0)
+        }
         buttonRow.addView(copyBtn, bp)
         buttonRow.addView(shareBtn, LinearLayout.LayoutParams(bp))
         buttonRow.addView(refreshBtn, LinearLayout.LayoutParams(bp))
@@ -79,13 +88,6 @@ class LogViewerActivity : Activity() {
 
         setContentView(root)
         loadLog()
-    }
-
-    /** Status-bar height in px (so the top view can clear it), with a safe fallback. */
-    private fun statusBarHeight(): Int {
-        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
-        return if (id > 0) resources.getDimensionPixelSize(id)
-               else (24 * resources.displayMetrics.density).toInt()
     }
 
     private fun loadLog() {
