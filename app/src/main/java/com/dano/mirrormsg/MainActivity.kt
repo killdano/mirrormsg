@@ -320,7 +320,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when {
             pairingBack -> onPairingBack()
-            homeShowing && detail.isNotEmpty() -> openPage("")
+            homeShowing && hasDetailBack() -> openPage("")
             else -> super.onBackPressed()
         }
     }
@@ -704,7 +704,10 @@ class MainActivity : Activity() {
         renderHome()
     }
 
+    private fun hasDetailBack() = HomeOptions.hasDetailBack(ui.wide, activeTab == 0, detail)
+
     private fun chooseTab(index: Int) {
+        if (ui.wide && index == 0 && activeTab == 0 && detail != HomeOptions.ADD) return
         activeTab = index
         openPage("")
     }
@@ -752,12 +755,13 @@ class MainActivity : Activity() {
         val linked = services.filterIsInstance<BeeperServiceBase>()
         val online = if (activeTab == 0) linked.count { it.isLoggedIn() } else 0
         val setup = connected.isEmpty() && online == 0
+        val showBack = hasDetailBack()
         val header = ui.row().apply {
-            setPadding(dp(if (detail.isEmpty()) 19 else 6), dp(4), dp(14), dp(8))
+            setPadding(dp(if (showBack) 6 else 19), dp(4), dp(14), dp(8))
             minimumHeight = dp(62)
         }
-        if (detail.isNotEmpty()) header.addView(ui.action(R.drawable.mm_arrow_left, "Back") { openPage("") })
-        updateDetailBack(detail.isNotEmpty())
+        if (showBack) header.addView(ui.action(R.drawable.mm_arrow_left, "Back") { openPage("") })
+        updateDetailBack(showBack)
         header.addView(ui.label(home, if (ui.compact) 24 else 29, p.text, true), ui.space())
         if (activeTab == 0 && !setup && detail != HomeOptions.ADD && (wide || detail.isEmpty())) {
             header.addView(ui.link("Add network", R.drawable.mm_plus) { openPage(HomeOptions.ADD) })

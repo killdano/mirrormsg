@@ -6,6 +6,10 @@ internal object HomeOptions {
     const val ALL = 1
     const val PARTIAL = 2
 
+    // A network selected beside the list is a pane, not a page on the back stack.
+    fun hasDetailBack(wide: Boolean, networks: Boolean, detail: String) =
+        detail.isNotEmpty() && !(wide && networks)
+
     fun next(filter: Int) = (filter + 1) % 3
 
     fun showBeeper(filter: Int, present: Boolean, enabled: Boolean) = when (filter) {
