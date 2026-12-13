@@ -108,7 +108,8 @@ object Calls {
         val note = if (!Mirror.watchCalls) why else "${convoId.hashCode()}|$why"
         if (note != lastOffer) {
             lastOffer = note
-            LogStore.i(TAG, "Call row: $why")
+            val what = why
+            LogStore.i(TAG, "Call row: $what")
         }
         return t != null
     }
