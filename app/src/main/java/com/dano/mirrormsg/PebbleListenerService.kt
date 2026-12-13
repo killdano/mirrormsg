@@ -876,15 +876,17 @@ class PebbleListenerService : BasePebbleListenerService() {
                 (if (it > 144) "off for this watch" else "available"))
             if (it > 0) Mirror.noteWatchWidth(applicationContext, it)
         }
-        (data[Schema.KEY_REQ_ANIM_THUMB] as? PebbleDictionaryItem.Int32)?.value?.let {
-            Mirror.watchAnimThumbs = it == 1
-        }
-        // What the watch's image transport takes, and the room a full picture gets
-        // there. Every thread open and image request carries both: one without them
-        // is an older watch, which gets the plain framing and nothing made ahead.
-        if (data[Schema.KEY_REQ_IMAGE] != null || data[Schema.KEY_REQ_OPEN] != null) {
-            Mirror.watchCaps = (data[Schema.KEY_REQ_CAPS] as? PebbleDictionaryItem.Int32)?.value ?: 0
-            Mirror.watchFullRoom = (data[Schema.KEY_FULL_ROOM] as? PebbleDictionaryItem.Int32)?.value ?: 0
+        // Thread opens and image requests describe this watch. Older builds omit
+        // unsupported fields. Other packets can omit the whole report.
+        val reportsFeatures = data[Schema.KEY_REQ_IMAGE] != null || data[Schema.KEY_REQ_OPEN] != null
+        val animated = (data[Schema.KEY_REQ_ANIM_THUMB] as? PebbleDictionaryItem.Int32)?.value
+        if (reportsFeatures) {
+            Mirror.noteWatchFeatures(this, watch.value,
+                caps = (data[Schema.KEY_REQ_CAPS] as? PebbleDictionaryItem.Int32)?.value ?: 0,
+                fullRoom = (data[Schema.KEY_FULL_ROOM] as? PebbleDictionaryItem.Int32)?.value ?: 0,
+                animated = animated == 1)
+        } else {
+            Mirror.noteWatchFeatures(this, watch.value, animated = animated?.let { it == 1 })
         }
 
         val reqHash = (data[KEY_REQ_HASH] as? PebbleDictionaryItem.Int32)?.value ?: 0
@@ -5160,6 +5162,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             CardHosts.onOpened(watchappUUID)
             return
         }
+        Mirror.noteWatchFeatures(this, watch.value)
         Mirror.watchOpens++
         Mirror.watchAppOpen = true
         lastSpanSig = null   // a fresh watchapp holds no list yet

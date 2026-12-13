@@ -1,6 +1,7 @@
 package com.dano.mirrormsg
 
 import android.content.Context
+import android.content.SharedPreferences
 import fi.mirrormsg.mirrorbridge.Bridge
 import io.rebble.pebblekit2.client.DefaultPebbleSender
 import io.rebble.pebblekit2.client.PebbleSender
@@ -379,16 +380,24 @@ object Mirror {
 
     // How many chat-view thumbnails the watch caches (0-8). Default 4.
     @Volatile var thumbLimit: Int = 4
-    // True once the watchapp has said it can hold animated chat-row previews
-    // (KEY_REQ_ANIM_THUMB on its open handshake / image requests). Older builds
-    // never say so and keep receiving still previews.
-    @Volatile var watchAnimThumbs: Boolean = false
-    // What the watch's image transport takes (Schema.IMGCAP_* bits; 0 = an older
-    // watch, which gets the plain framing) and the room a detail-view picture gets
-    // there (0 = unknown, so nothing is encoded ahead). Both ride every thread open
-    // and image request.
-    @Volatile var watchCaps: Int = 0
-    @Volatile var watchFullRoom: Int = 0
+    // A pushed thread can precede the first request after a phone restart.
+    @Volatile private var watchFeatures = WatchFeatures()
+    val watchAnimThumbs: Boolean get() = watchFeatures.animated
+    val watchCaps: Int get() = watchFeatures.caps
+    val watchFullRoom: Int get() = watchFeatures.fullRoom
+
+    @Synchronized private fun loadWatchFeatures(prefs: SharedPreferences) {
+        watchFeatures = WatchFeatures.load(prefs)
+    }
+
+    @Synchronized internal fun noteWatchFeatures(
+        ctx: Context, watch: String, caps: Int? = null, fullRoom: Int? = null, animated: Boolean? = null
+    ) {
+        val next = watchFeatures.reported(watch, caps, fullRoom, animated)
+        if (next == watchFeatures) return
+        next.save(ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE))
+        watchFeatures = next
+    }
 
     // A video's sound on the watch's speaker. Whether it plays is the watch's to say:
     // its sound switch (step 82, on the watch: beside a video's poster and on the
@@ -559,6 +568,7 @@ object Mirror {
         emojiSubstitution = prefs.getBoolean("emojiSubstitution", false)
         EmojiSub.enabled = emojiSubstitution
         lastWatchW = prefs.getInt("lastWatchW", 0)
+        loadWatchFeatures(prefs)
         EmojiSub.watchDrawsAll = !emojiSubForWatch()
         videoSoundLow = prefs.getBoolean("videoSoundLow", false)
         pushTone = prefs.getInt("pushTone", 1).coerceIn(0, TONE_NAMES.size - 1)
