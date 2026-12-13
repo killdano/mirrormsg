@@ -6,6 +6,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeOptionsTest {
+    @Test fun networkSelectionOnlyNeedsBackWhenItReplacesTheList() {
+        for (detail in listOf("discord", "whatsapp", HomeOptions.BEEPER, HomeOptions.ADD)) {
+            assertFalse(HomeOptions.hasDetailBack(wide = true, networks = true, detail = detail))
+            assertTrue(HomeOptions.hasDetailBack(wide = false, networks = true, detail = detail))
+        }
+        for (wide in listOf(true, false)) {
+            assertFalse(HomeOptions.hasDetailBack(wide, true, ""))
+            assertFalse(HomeOptions.hasDetailBack(wide, false, ""))
+            assertTrue(HomeOptions.hasDetailBack(wide, false, HomeOptions.IMAGES))
+            assertTrue(HomeOptions.hasDetailBack(wide, false, HomeOptions.SOUND))
+        }
+    }
+
     @Test fun eyeUsesTheExistingStoredValues() {
         assertEquals(1, HomeOptions.next(0))
         assertEquals(2, HomeOptions.next(1))
