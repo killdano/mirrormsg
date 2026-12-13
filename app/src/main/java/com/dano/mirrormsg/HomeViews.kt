@@ -10,6 +10,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.inputmethod.InputMethodManager
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
@@ -134,13 +135,51 @@ internal class HomeViews(private val host: Activity) {
         clickable(this, action)
     }
 
-    fun destination(title: String, detail: String, leading: View, action: () -> Unit) = row().apply {
+    private fun entry(leading: View, words: View, arrow: View) = row().apply {
         minimumHeight = dp(62)
         setPadding(dp(2), dp(8), 0, dp(8))
         addView(leading)
-        addView(copy(title, detail), space())
-        addView(icon(R.drawable.mm_chevron_right, muted), box(19))
-        clickable(this, action)
+        addView(words, space())
+        addView(arrow, box(19))
+    }
+
+    fun destination(title: String, detail: String, leading: View, action: () -> Unit) =
+        entry(leading, copy(title, detail), icon(R.drawable.mm_chevron_right, muted))
+            .also { clickable(it, action) }
+
+    /** Keep the header and controls in the same card. Only the header toggles the panel. */
+    inner class SettingRow(parent: LinearLayout, title: String, detail: String, symbol: Int,
+                           expanded: Boolean, private val changed: (Boolean) -> Unit, open: () -> Unit) {
+        val content = column()
+        val summary = label(detail, 13, muted).apply { setPadding(0, dp(2), 0, 0) }
+        private val arrow = icon(R.drawable.mm_chevron_right, muted)
+        private val header = entry(badge(symbol), copy(title, "").apply { addView(summary) }, arrow)
+
+        init {
+            parent.addView(header)
+            if (wide) {
+                parent.addView(content)
+                content.addView(View(host).apply { setBackgroundColor(line) }, LayoutParams(MATCH_PARENT, dp(1)))
+                show(expanded)
+                clickable(header) { expand(content.visibility != View.VISIBLE) }
+            } else clickable(header, open)
+        }
+
+        private fun show(expanded: Boolean) {
+            content.visibility = if (expanded) View.VISIBLE else View.GONE
+            arrow.rotation = if (expanded) -90f else 90f
+            arrow.setColorFilter(if (expanded) accent else muted)
+            ViewCompat.setStateDescription(header, if (expanded) "Expanded" else "Collapsed")
+        }
+
+        fun expand(expanded: Boolean) {
+            if (!expanded && content.hasFocus()) {
+                host.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(content.windowToken, 0)
+                content.clearFocus()
+            }
+            show(expanded)
+            changed(expanded)
+        }
     }
 
     fun toggle(title: String, on: Boolean, change: (Boolean) -> Unit) = Switch(host).apply {

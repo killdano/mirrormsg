@@ -6,17 +6,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeOptionsTest {
-    @Test fun networkSelectionOnlyNeedsBackWhenItReplacesTheList() {
-        for (detail in listOf("discord", "whatsapp", HomeOptions.BEEPER, HomeOptions.ADD)) {
-            assertFalse(HomeOptions.hasDetailBack(wide = true, networks = true, detail = detail))
-            assertTrue(HomeOptions.hasDetailBack(wide = false, networks = true, detail = detail))
+    @Test fun detailsOnlyNeedBackWhenTheyReplaceTheList() {
+        for (detail in listOf("discord", "whatsapp", HomeOptions.BEEPER, HomeOptions.ADD,
+                HomeOptions.IMAGES, HomeOptions.SOUND)) {
+            assertFalse(HomeOptions.hasDetailBack(wide = true, detail = detail))
+            assertTrue(HomeOptions.hasDetailBack(wide = false, detail = detail))
         }
-        for (wide in listOf(true, false)) {
-            assertFalse(HomeOptions.hasDetailBack(wide, true, ""))
-            assertFalse(HomeOptions.hasDetailBack(wide, false, ""))
-            assertTrue(HomeOptions.hasDetailBack(wide, false, HomeOptions.IMAGES))
-            assertTrue(HomeOptions.hasDetailBack(wide, false, HomeOptions.SOUND))
-        }
+        for (wide in listOf(true, false)) assertFalse(HomeOptions.hasDetailBack(wide, ""))
     }
 
     @Test fun eyeUsesTheExistingStoredValues() {

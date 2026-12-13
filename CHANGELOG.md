@@ -4,6 +4,7 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+- On larger screens, quick replies, notification sound and picture quality expand right in Settings.
 - Look for the pinned note on your home screen. Discord and WhatsApp logos are visible again, and tablet network selection stays beside the list.
 - MirrorMsg no longer checks Google Messages again and again when the Messages app updates a notification without a new text, which saves battery overnight.
 - Open networks, status and settings from the bottom bar, manage accounts in their own screens and see details side by side on larger displays.
