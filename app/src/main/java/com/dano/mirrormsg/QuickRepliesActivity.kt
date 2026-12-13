@@ -1,7 +1,6 @@
 package com.dano.mirrormsg
 
 import android.app.Activity
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -26,36 +25,22 @@ class QuickRepliesActivity : Activity() {
     private lateinit var rowsContainer: LinearLayout
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-    private val accent = Color.parseColor("#7C4DFF")
-    private fun night() = (resources.configuration.uiMode and
-        Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-
+    private val accent = Color.parseColor("#7851E6")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Mirror.loadQuickReplies(this)
 
-        val bg = if (night()) Color.parseColor("#0E0E10") else Color.parseColor("#F5F4F8")
-        val card = if (night()) Color.parseColor("#1C1C1F") else Color.WHITE
-        val border = if (night()) Color.parseColor("#2A2A2E") else Color.parseColor("#E2E0E8")
-        val text = if (night()) Color.parseColor("#F2F2F5") else Color.parseColor("#1A1A1E")
-        val sub = if (night()) Color.parseColor("#9A9AA2") else Color.parseColor("#6B6B73")
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
-        }
-
-        // Header band.
-        val sb = resources.getIdentifier("status_bar_height", "dimen", "android")
-            .let { if (it > 0) resources.getDimensionPixelSize(it) else dp(28) }
-        root.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(accent)
-            setPadding(dp(20), sb + dp(12), dp(20), dp(16))
-            addView(TextView(this@QuickRepliesActivity).apply {
-                this.text = "Quick replies"; textSize = 22f; setTextColor(Color.WHITE)
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-            })
+        val ui = HomeViews(this)
+        val card = ui.card
+        val border = ui.line
+        val text = ui.text
+        val sub = ui.muted
+        val root = ui.column().apply { setBackgroundColor(ui.bg) }
+        ui.insets(root)
+        root.addView(ui.row().apply {
+            setPadding(dp(5), dp(6), dp(16), 0)
+            addView(ui.action(R.drawable.mm_arrow_left, "Back") { finish() })
+            addView(ui.label("Quick replies", 24, text, true))
         })
 
         val scroller = ScrollView(this).apply {
@@ -79,7 +64,6 @@ class QuickRepliesActivity : Activity() {
         // Add reply button.
         content.addView(Button(this).apply {
             this.text = "+ Add reply"; isAllCaps = false
-            setTextColor(Color.WHITE); setTextColor(accent)
             background = roundedDrawable(card, border, dp(10))
             setTextColor(text)
             setPadding(dp(16), dp(12), dp(16), dp(12))
@@ -141,6 +125,7 @@ class QuickRepliesActivity : Activity() {
 
         val del = Button(this).apply {
             text = "\u2715"; isAllCaps = false
+            contentDescription = "Delete reply"
             setTextColor(textColor)
             background = null
             setOnClickListener {
