@@ -90,13 +90,6 @@ class LogViewerActivity : Activity() {
         loadLog()
     }
 
-    /** Status-bar height in px (so the top view can clear it), with a safe fallback. */
-    private fun statusBarHeight(): Int {
-        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
-        return if (id > 0) resources.getDimensionPixelSize(id)
-               else (24 * resources.displayMetrics.density).toInt()
-    }
-
     private fun loadLog() {
         val dump = LogStore.dump()
         logText.text = if (dump.isEmpty()) "(no logs yet)" else dump

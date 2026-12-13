@@ -1,7 +1,6 @@
 package com.dano.mirrormsg
 
 import android.app.Activity
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -27,9 +26,6 @@ class QuickRepliesActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private val accent = Color.parseColor("#7851E6")
-    private fun night() = (resources.configuration.uiMode and
-        Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Mirror.loadQuickReplies(this)
@@ -68,7 +64,6 @@ class QuickRepliesActivity : Activity() {
         // Add reply button.
         content.addView(Button(this).apply {
             this.text = "+ Add reply"; isAllCaps = false
-            setTextColor(Color.WHITE); setTextColor(accent)
             background = roundedDrawable(card, border, dp(10))
             setTextColor(text)
             setPadding(dp(16), dp(12), dp(16), dp(12))
@@ -130,6 +125,7 @@ class QuickRepliesActivity : Activity() {
 
         val del = Button(this).apply {
             text = "\u2715"; isAllCaps = false
+            contentDescription = "Delete reply"
             setTextColor(textColor)
             background = null
             setOnClickListener {

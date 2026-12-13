@@ -941,7 +941,6 @@ class MainActivity : Activity() {
         }
         Mirror.onSoundChanged = { runOnUiThread { showTone(Mirror.lastTone - 1); showLevel(Mirror.toneLevel()) } }
         c.addView(setCard)
-
     }
 
     private fun buildImages(c: LinearLayout, p: Palette) {
@@ -1115,6 +1114,16 @@ class MainActivity : Activity() {
                                  connected: List<MessagingService>, online: Int, setup: Boolean,
                                  selected: String) {
         if (setup) sectionLabel(c, p, "Connect a network", first = true)
+        if (!setup) {
+            val missing = phonePermissions().filter { it.relevant && !it.granted }
+            if (missing.isNotEmpty()) {
+                val alert = ui.destination("Check permissions",
+                    if (missing.size == 1) missing.first().title else "${missing.size} settings to review",
+                    ui.badge(R.drawable.mm_circle_alert)) { chooseTab(2) }
+                c.addView(card(p).apply { addView(alert) },
+                    LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+            }
+        }
         val list = if (setup) direct else connected
         if (list.isNotEmpty()) {
             val accounts = card(p).apply { setPadding(dp(1), dp(1), dp(1), dp(1)) }
@@ -1145,7 +1154,7 @@ class MainActivity : Activity() {
         val summary = when {
             !installed -> "Not installed"
             !enabled -> "Use accounts linked in Beeper"
-            !hasBeeperAccess() -> "Allow Beeper access"
+            !BeeperState.hasPermissions(this) -> "Allow Beeper access"
             online == 1 -> "1 account connected"
             else -> "$online accounts connected"
         }
@@ -1243,7 +1252,7 @@ class MainActivity : Activity() {
         })
         val installed = BeeperState.isInstalled(this)
         val master = installed && BeeperState.masterEnabled(this)
-        val access = installed && hasBeeperAccess()
+        val access = installed && BeeperState.hasPermissions(this)
         val controls = card(p)
         if (installed) {
             addToggleRow(controls, p, "Use Beeper",
@@ -1459,7 +1468,8 @@ class MainActivity : Activity() {
         val options = ui.row()
         if (inline) main.addView(options)
         else {
-            options.setPadding(if (ui.compact) 0 else dp(50), 0, 0, dp(8))
+            val indent = if (ui.compact || ui.wide || resources.configuration.fontScale > 1.15f) 0 else dp(50)
+            options.setPadding(indent, 0, 0, dp(8))
             parent.addView(options)
         }
         val changed: (Boolean) -> Unit = { muted ->
@@ -1469,8 +1479,9 @@ class MainActivity : Activity() {
             options.addView(muteButton(subId, item.name, withText = true, changed = changed))
         } else {
             val levels = ui.column()
-            options.addView(levels, LinearLayout.LayoutParams(dp(160), -2))
-            if (!inline) options.addView(View(this), ui.space())
+            val tight = ui.compact || resources.configuration.fontScale > 1.15f
+            options.addView(levels, if (tight) ui.space() else LinearLayout.LayoutParams(dp(160), -2))
+            if (!inline && !tight) options.addView(View(this), ui.space())
             discordNotifications(levels, id)
             options.addView(muteButton(subId, item.name, withText = true, changed = changed,
                 isMutedProvider = { DiscordService.serverMutedInDiscord(id) },
@@ -1568,6 +1579,7 @@ class MainActivity : Activity() {
                 muted = previous
                 paint()
             }
+            LogStore.i(TAG, "Account $serviceId muted=$muted")
             if (ui.wide && !withText && activeTab == 0 &&
                 (detail == serviceId || detail.isEmpty())) renderHome()
         }
@@ -1618,17 +1630,44 @@ class MainActivity : Activity() {
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 9010)
     }
 
-    /** True when the Beeper app is installed (visible via the manifest <queries>). */
-    private fun isBeeperInstalled(): Boolean =
-        try { packageManager.getPackageInfo("com.beeper.android", 0); true }
-        catch (e: Exception) { false }
+    /** Keep optional access available in Status even when its feature is off. */
+    private data class PhonePermission(val title: String, val granted: Boolean,
+                                       val detail: String, val relevant: Boolean = true,
+                                       val request: () -> Unit)
 
-    /** Both Beeper content-provider permissions (read + send) granted. */
-    private fun hasBeeperAccess(): Boolean =
-        checkSelfPermission("com.beeper.android.permission.READ_PERMISSION") ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED &&
-        checkSelfPermission("com.beeper.android.permission.SEND_PERMISSION") ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
+    private fun phonePermissions(): List<PhonePermission> {
+        val rows = mutableListOf(
+            PhonePermission("Notifications", hasNotificationPermission(),
+                "Show new message alerts on Pebble.", request = ::openNotificationSettings),
+            PhonePermission("Unrestricted battery", isBatteryUnrestricted(),
+                "Keep MirrorMsg running so messages arrive reliably.", request = ::requestBatteryUnrestricted)
+        )
+        val installed = BeeperState.isInstalled(this)
+        val linked = installed && BeeperState.masterEnabled(this)
+        if (Mirror.watchCalls) {
+            rows += PhonePermission("Phone calls and contacts", hasCallPermissions(),
+                "Start calls on this phone from Pebble.", request = ::requestCallPermissions)
+            rows += PhonePermission("Display over other apps", Settings.canDrawOverlays(this),
+                "Start WhatsApp, Signal and Telegram calls in one tap.") {
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:$packageName")))
+                } catch (e: Exception) { LogStore.e(TAG, "Overlay settings didn't open", e) }
+            }
+        }
+        if (installed || Mirror.watchCalls) {
+            val description = when {
+                installed && Mirror.watchCalls -> "Get images from Beeper notifications and hang up calls from Pebble."
+                installed -> "Get images from Beeper notifications."
+                else -> "Hang up calls from Pebble."
+            }
+            rows += PhonePermission("Notification access", hasNotificationListenerAccess(), description,
+                linked || Mirror.watchCalls, ::openNotificationListenerSettings)
+        }
+        if (installed) rows += PhonePermission("Beeper access", BeeperState.hasPermissions(this),
+            "Read and send messages through Beeper.", linked, ::requestBeeperAccess)
+        return rows.sortedBy { if (!it.relevant) 2 else if (it.granted) 1 else 0 }
+    }
 
     private fun addCheckRow(parent: LinearLayout, p: Palette, title: String,
                             granted: Boolean, sub: String, onTap: () -> Unit) {
@@ -1648,73 +1687,21 @@ class MainActivity : Activity() {
         parent.addView(row)
     }
 
-    private fun buildPermissionsSection(c: LinearLayout, p: Palette) {
+    private fun buildPermissionsSection(c: LinearLayout, p: Palette, checks: List<PhonePermission>) {
         sectionLabel(c, p, "Phone permissions", first = ui.wide)
-        val permCard = card(p)
-        // General permissions first (always relevant, Beeper or not).
-        addCheckRow(permCard, p, "Notification posting",
-            hasNotificationPermission(),
-            "Lets MirrorMsg alert your Pebble on new messages") {
-            openNotificationSettings()
+        val permissions = card(p)
+        checks.forEachIndexed { index, check ->
+            if (index > 0) addDivider(permissions, p)
+            addCheckRow(permissions, p, check.title, check.granted, check.detail, check.request)
         }
-        addDivider(permCard, p)
-        addCheckRow(permCard, p, "Unrestricted battery",
-            isBatteryUnrestricted(),
-            "Keeps MirrorMsg running so messages arrive reliably") {
-            requestBatteryUnrestricted()
-        }
-        // Calls from the watch, while it's on: the permissions it asks for, "Display over
-        // other apps" (a WhatsApp, Signal or Telegram call starts in one press; without it
-        // the watch shows a Call button to press), and notification access (Hang up from
-        // the watch; shown below with Beeper's when Beeper is installed).
-        if (Mirror.watchCalls) {
-            addDivider(permCard, p)
-            addCheckRow(permCard, p, "Phone calls and contacts", hasCallPermissions(),
-                "Lets the watch start calls on this phone") {
-                requestCallPermissions()
-            }
-            addDivider(permCard, p)
-            addCheckRow(permCard, p, "Display over other apps", Settings.canDrawOverlays(this),
-                "Starts WhatsApp, Signal and Telegram calls from the watch in one press") {
-                try {
-                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        android.net.Uri.parse("package:$packageName")))
-                } catch (e: Exception) { LogStore.e(TAG, "Overlay settings didn't open", e) }
-            }
-            if (!isBeeperInstalled()) {
-                addDivider(permCard, p)
-                addCheckRow(permCard, p, "Notification access",
-                    hasNotificationListenerAccess(),
-                    "Lets you hang up from the watch") {
-                    openNotificationListenerSettings()
-                }
-            }
-        }
-        // Beeper-specific permissions grouped together at the BOTTOM, and shown ONLY
-        // when the Beeper app is installed. Both are only meaningful with Beeper:
-        // "Notification access" reads Beeper notifications for message images, and
-        // "Beeper access" is the content-provider grant. Without Beeper they're noise,
-        // so hide both (previously only "Beeper access" was gated).
-        if (isBeeperInstalled()) {
-            addDivider(permCard, p)
-            addCheckRow(permCard, p, "Notification access",
-                hasNotificationListenerAccess(),
-                "Reads Beeper notifications so MirrorMsg can capture message images") {
-                openNotificationListenerSettings()
-            }
-            addDivider(permCard, p)
-            addCheckRow(permCard, p, "Beeper access",
-                hasBeeperAccess(),
-                "Lets MirrorMsg read and send messages through the Beeper app") {
-                requestBeeperAccess()
-            }
-        }
-        c.addView(permCard)
+        c.addView(permissions)
     }
 
     // ---- Status tab -------------------------------------------------------
 
     private fun buildStatusTab(c: LinearLayout, other: LinearLayout, p: Palette) {
+        val checks = phonePermissions()
+        val needsReview = checks.any { it.relevant && !it.granted }
         val accounts = ServiceRegistry.loggedIn(this)
         val muted = accounts.count { MuteState.isMuted(this, it.id) }
         val connected = accounts.size
@@ -1728,9 +1715,17 @@ class MainActivity : Activity() {
         val copy = ui.column()
         val title = ui.row()
         title.addView(View(this).apply {
-            background = rounded(if (connected > 0) Color.parseColor("#71EFBE") else Color.WHITE, 6)
+            background = rounded(when {
+                connected == 0 -> Color.WHITE
+                needsReview -> Color.parseColor("#FFC990")
+                else -> Color.parseColor("#71EFBE")
+            }, 6)
         }, ui.box(9).apply { marginEnd = dp(7) })
-        title.addView(ui.label(if (connected > 0) "Mirroring active" else "Ready to set up", 14, Color.WHITE, true))
+        title.addView(ui.label(when {
+            connected == 0 -> "Ready to set up"
+            needsReview -> "Needs attention"
+            else -> "Mirroring active"
+        }, 14, Color.WHITE, true))
         copy.addView(title)
         copy.addView(ui.label("Pebble", 25, Color.WHITE, true).apply { setPadding(0, dp(6), 0, dp(3)) })
         copy.addView(ui.label(if (connected > 0)
@@ -1746,6 +1741,8 @@ class MainActivity : Activity() {
             visibility = if (isHeadlineRedundant(statusMsg)) View.GONE else View.VISIBLE
         }.also { statusView = it })
 
+        val permissionsFirst = needsReview && !ui.wide
+        if (permissionsFirst) buildPermissionsSection(other, p, checks)
         sectionLabel(c, p, "When a message arrives")
         val options = card(p)
         val modes = listOf(Mirror.MODE_NOTIFY, Mirror.MODE_FORCE, Mirror.MODE_HYBRID)
@@ -1770,7 +1767,7 @@ class MainActivity : Activity() {
             }
         }
         c.addView(options)
-        buildPermissionsSection(other, p)
+        if (!permissionsFirst) buildPermissionsSection(other, p, checks)
         sectionLabel(other, p, "Diagnostics")
         other.addView(card(p).apply {
             addView(ui.destination("View logs", "Connection and watch activity",
@@ -1926,13 +1923,7 @@ class MainActivity : Activity() {
     }
 
     private fun addDivider(parent: LinearLayout, p: Palette) {
-        parent.addView(android.view.View(this).apply {
-            setBackgroundColor(p.cardBorder)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
-                topMargin = 0; bottomMargin = 0
-            }
-        })
+        parent.addView(View(this).apply { setBackgroundColor(p.cardBorder) }, LinearLayout.LayoutParams(-1, dp(1)))
     }
 
     // ---- Notification permission helpers ----------------------------------

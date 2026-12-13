@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -140,6 +139,7 @@ private fun FeedbackScreen(activity: FeedbackActivity, tabs: List<String>, onTab
                 modifier = Modifier.padding(start = 19.dp, top = 9.dp, bottom = 8.dp))
         }
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val settingsHeight = maxHeight * 0.35f
             if (maxWidth >= 660.dp) {
                 Row(Modifier.fillMaxSize()) {
                     Column(Modifier.weight(0.4f).verticalScroll(rememberScrollState())) { settings() }
@@ -148,7 +148,7 @@ private fun FeedbackScreen(activity: FeedbackActivity, tabs: List<String>, onTab
             } else {
                 Column(Modifier.fillMaxSize()) {
                     if (!typing) {
-                        Column(Modifier.heightIn(max = maxHeight * 0.35f).verticalScroll(rememberScrollState())) {
+                        Column(Modifier.heightIn(max = settingsHeight).verticalScroll(rememberScrollState())) {
                             settings()
                         }
                     }
