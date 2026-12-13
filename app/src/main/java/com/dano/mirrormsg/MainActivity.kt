@@ -217,6 +217,8 @@ class MainActivity : Activity() {
             ?: intent?.getIntExtra(EXTRA_HOME_TAB, 0) ?: 0
         activeTab = if (homeTabs.any { it.second == keptTab }) keptTab else 0
         detail = savedInstanceState?.getString("home_detail").orEmpty()
+        savedInstanceState?.getStringArrayList("expanded_settings")?.let { expandedSettings.addAll(it) }
+        replyDraft = savedInstanceState?.getStringArrayList(QuickRepliesEditor.DRAFT)
         savedInstanceState?.getBundle("home_scrolls")?.let { saved ->
             saved.keySet().forEach { positions[it] = saved.getInt(it) }
         }
@@ -289,6 +291,8 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(outState)
         outState.putInt(STATE_TAB, activeTab)
         outState.putString("home_detail", detail)
+        outState.putStringArrayList("expanded_settings", ArrayList(expandedSettings))
+        outState.putStringArrayList(QuickRepliesEditor.DRAFT, currentDraft())
         rememberScrolls()
         outState.putBundle("home_scrolls", Bundle().apply {
             positions.forEach { (key, value) -> putInt(key, value) }
@@ -693,6 +697,12 @@ class MainActivity : Activity() {
 
     private var statusMsg = ""
     private var detail = ""
+    private val expandedSettings = mutableSetOf<String>()
+    private var replyEditor: QuickRepliesEditor? = null
+    private var replyDraft: ArrayList<String>? = null
+
+    private fun currentDraft() = (replyEditor?.values() ?: replyDraft)?.takeUnless { it == Mirror.quickReplies }
+
     private var pendingLogin: String? = null
     private lateinit var ui: HomeViews
     private val scrolls = mutableMapOf<String, ScrollView>()
@@ -704,7 +714,7 @@ class MainActivity : Activity() {
         renderHome()
     }
 
-    private fun hasDetailBack() = HomeOptions.hasDetailBack(ui.wide, activeTab == 0, detail)
+    private fun hasDetailBack() = HomeOptions.hasDetailBack(ui.wide, detail)
 
     private fun chooseTab(index: Int) {
         if (ui.wide && index == 0 && activeTab == 0 && detail != HomeOptions.ADD) return
@@ -737,6 +747,8 @@ class MainActivity : Activity() {
         endPairingUi()
         rememberScrolls()
         scrolls.clear()
+        replyDraft = currentDraft()
+        replyEditor = null
         statusView = null
         Mirror.onSoundChanged = null
         ui = HomeViews(this)
@@ -744,6 +756,11 @@ class MainActivity : Activity() {
         val root = ui.column().apply { setBackgroundColor(ui.bg) }
         ui.insets(root)
         val wide = ui.wide
+        // Unfolding a phone while a settings page is open moves it into its column.
+        if (wide && activeTab == 1 && detail.isNotEmpty()) {
+            expandedSettings.add(detail)
+            detail = ""
+        }
         val home = homeTabs.first { it.second == activeTab }.first
         val services = if (activeTab == 0) ServiceRegistry.available(this) else emptyList()
         val direct = services.filterNot { it is BeeperServiceBase }
@@ -854,14 +871,42 @@ class MainActivity : Activity() {
         setPadding(dp(13), dp(4), dp(13), dp(4))
     }
 
+    private fun setting(parent: LinearLayout, key: String, title: String, summary: String,
+                        icon: Int, open: () -> Unit = { openPage(key) }) =
+        ui.SettingRow(parent, title, summary, icon, key in expandedSettings, { expanded ->
+            if (expanded) expandedSettings.add(key) else expandedSettings.remove(key)
+        }, open)
+
     private fun buildSettingsTab(c: LinearLayout, media: LinearLayout, p: Palette) {
         sectionLabel(c, p, "Messages", first = true)
         val messages = card(p)
-        messages.addView(ui.destination("Quick replies",
-            Mirror.quickReplies.joinToString(" · ").let { if (it.length > 40) it.take(40) + "…" else it },
-            ui.badge(R.drawable.mm_message_square_text)) {
-            startActivity(Intent(this, QuickRepliesActivity::class.java))
-        })
+        fun replySummary() = Mirror.quickReplies.joinToString(" · ").let { if (it.length > 40) it.take(40) + "…" else it }
+        val replies = setting(messages, HomeOptions.REPLIES, "Quick replies", replySummary(),
+            R.drawable.mm_message_square_text) {
+            startActivity(Intent(this, QuickRepliesActivity::class.java)
+                .putStringArrayListExtra(QuickRepliesEditor.DRAFT, replyDraft))
+            replyDraft = null
+        }
+        if (ui.wide) {
+            val editor = QuickRepliesEditor(this, ui, replyDraft ?: Mirror.quickReplies)
+            replyEditor = editor
+            replies.content.addView(editor.content)
+            fun closeEditor() {
+                replies.expand(false)
+                editor.reset()
+                replies.summary.text = replySummary()
+            }
+            val actions = ui.row().apply { setPadding(0, dp(8), 0, dp(10)) }
+            actions.addView(Button(this).apply {
+                text = "Cancel"
+                isAllCaps = false
+                setTextColor(ui.accent)
+                background = ui.round(ui.surface)
+                setOnClickListener { closeEditor() }
+            }, ui.space().apply { marginEnd = dp(8) })
+            actions.addView(editor.saveButton { closeEditor() }, ui.space())
+            replies.content.addView(actions)
+        }
         if (Mirror.emojiSubForWatch()) {
             addDivider(messages, p)
             addToggleRow(messages, p, "Replace unsupported emoji",
@@ -894,15 +939,13 @@ class MainActivity : Activity() {
         val sound = card(p)
         fun summary() = if (Mirror.pushTone == 0) "Off"
             else "${Mirror.TONE_NAMES[Mirror.lastTone]} · ${Mirror.TONE_LEVEL_NAMES[Mirror.toneLevel()]}"
-        fun soundRow() = ui.destination("Notification sound", summary(), ui.badge(R.drawable.mm_volume_2)) {
-            openPage(HomeOptions.SOUND)
-        }
-        sound.addView(soundRow())
+        val tone = setting(sound, HomeOptions.SOUND, "Notification sound", summary(), R.drawable.mm_volume_2)
+        val refreshSound = if (ui.wide) soundControls(tone.content, p) else null
         Mirror.onSoundChanged = {
             runOnUiThread {
                 if (sound.isAttachedToWindow) {
-                    sound.removeViewAt(0)
-                    sound.addView(soundRow(), 0)
+                    tone.summary.text = summary()
+                    refreshSound?.invoke()
                 }
             }
         }
@@ -916,20 +959,25 @@ class MainActivity : Activity() {
         }
         media.addView(sound)
         sectionLabel(media, p, "Images")
-        media.addView(card(p).apply {
-            addView(ui.destination("Picture quality", "Colors, dithering and compression",
-                ui.badge(R.drawable.mm_image)) { openPage(HomeOptions.IMAGES) })
-        })
+        val images = card(p)
+        val quality = setting(images, HomeOptions.IMAGES, "Picture quality",
+            "Colors, dithering and compression", R.drawable.mm_image)
+        if (ui.wide) imageControls(quality.content, p)
+        media.addView(images)
         buildTestSettings(media, p)
     }
 
     private fun buildSound(c: LinearLayout, p: Palette) {
         c.addView(ui.label("Notification sound", 24, p.text, true))
-        note(c, "Choosing a tone turns sound on and plays it on Pebble. Quiet Time and the watch’s mute setting still apply.")
         val setCard = card(p)
+        val refresh = soundControls(setCard, p)
+        Mirror.onSoundChanged = { runOnUiThread { refresh() } }
+        c.addView(setCard)
+    }
 
-        val showTone = addChoiceRow(setCard, p, "Notification sound",
-            "The Pebble Time 2 plays this when a message pops up, and its video plays with sound unless videos are muted on the watch",
+    private fun soundControls(setCard: LinearLayout, p: Palette): () -> Unit {
+        val showTone = addChoiceRow(setCard, p, "Tone",
+            "Choosing a tone turns sound on and plays it on Pebble. Videos also play with sound unless muted on the watch. Quiet Time still applies.",
             Mirror.TONE_NAMES.drop(1), Mirror.lastTone - 1) { pick ->
             Mirror.setPushTone(this, pick + 1)
             PebbleListenerService.instance?.sendSound(play = true)
@@ -938,13 +986,12 @@ class MainActivity : Activity() {
         // How loud, or off (step 111): one setting with the watch's sound row at the top of
         // its account switcher, which steps through the same four; this row follows it.
         val showLevel = addChoiceRow(setCard, p, "Notification sound volume",
-            "How loud, within the watch's own speaker volume. The top of the watch's account switcher changes it too",
+            "Limited by Pebble’s speaker volume. You can also change this at the top of the watch’s account switcher.",
             Mirror.TONE_LEVEL_NAMES, Mirror.toneLevel()) { pick ->
             Mirror.setToneLevel(this, pick)
             PebbleListenerService.instance?.sendSound(play = Mirror.pushTone > 0)
         }
-        Mirror.onSoundChanged = { runOnUiThread { showTone(Mirror.lastTone - 1); showLevel(Mirror.toneLevel()) } }
-        c.addView(setCard)
+        return { showTone(Mirror.lastTone - 1); showLevel(Mirror.toneLevel()) }
     }
 
     private fun buildImages(c: LinearLayout, p: Palette) {
@@ -957,6 +1004,11 @@ class MainActivity : Activity() {
         // No intro paragraph: each row's line says what its current value does.
         sectionLabel(c, p, "Image quality")
         val iqCard = card(p)
+        imageControls(iqCard, p)
+        c.addView(iqCard)
+    }
+
+    private fun imageControls(iqCard: LinearLayout, p: Palette) {
         val colorsCaption = "fewer colors  \u2190          \u2192  more colors"
         addSliderRow(iqCard, p, "Thumbnail colors", 10, Mirror.imgThumbCoverage, colorsCaption,
             { v -> "$v%" }, { v -> colorsLine(v, "thumbnail") }) { v ->
@@ -979,8 +1031,6 @@ class MainActivity : Activity() {
             Mirror.setImgSolidFlat(this, on)
             solidLine?.text = solidFlatLine(on)
         }
-        c.addView(iqCard)
-
     }
 
     private fun buildTestSettings(c: LinearLayout, p: Palette) {
@@ -1073,18 +1123,12 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titles.addView(TextView(this).apply {
-            text = title; textSize = 16f; setTextColor(p.text)
-        })
-        val line = TextView(this).apply {
-            text = lineText(start); textSize = 13f; setTextColor(p.subtext)
-        }
+        titles.addView(ui.label(title, 15, p.text, true))
+        val line = ui.label(lineText(start), 13, p.subtext).apply { setPadding(0, dp(3), 0, 0) }
         titles.addView(line)
         header.addView(titles, LinearLayout.LayoutParams(0,
             ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val valueLabel = TextView(this).apply {
-            text = valueText(start); textSize = 14f; setTextColor(p.subtext)
-        }
+        val valueLabel = ui.label(valueText(start), 14, ui.accent, true).apply { setPadding(dp(8), 0, 0, 0) }
         header.addView(valueLabel)
         col.addView(header)
         var shown = start
