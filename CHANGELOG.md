@@ -4,6 +4,7 @@
 
 <!-- One line per user-visible change, in plain words. -->
 - While the watch app is open, busy group chats (muted ones too) no longer make the phone send the chat list to the watch again and again; it is sent when it has really changed, at most every few seconds.
+- A reply sent from the watch shows up in the chat once, without the chat being sent to the watch again two more times right after.
 
 ## 1.3.0 (2026-12-11)
 
