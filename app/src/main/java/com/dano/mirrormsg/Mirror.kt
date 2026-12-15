@@ -403,13 +403,15 @@ object Mirror {
     @Volatile var clipGen: Int = 0
     @Volatile var videoSoundLow: Boolean = false
     // The notification sound (step 89, Settings > Watch settings > Notification sound):
-    // which of the watch's sounds (step 91: TONE_NAMES, 1..6), 0 = none. Saucer at first.
+    // which of the watch's sounds, 0 = none. Saucer at first.
     // With one, the message's video also follows the watch's video sound switch; with
     // none, it starts silent. The watch's switcher has an on/off row for it (KEY_SOUND):
     // off is 0, on brings back lastTone, the one chosen last.
-    @Volatile var pushTone: Int = 1
-    @Volatile var lastTone: Int = 1
-    val TONE_NAMES = listOf("Off", "Saucer", "Chirp", "Zap", "Theremin", "Neon", "Beacon")
+    @Volatile internal var tones = NotificationTones()
+        private set
+    val pushTone get() = tones.active
+    val lastTone get() = tones.last
+    val TONE_NAMES = NotificationTones.names
     // How loud it plays (step 111, Settings > Watch settings > Notification sound volume,
     // and the watch's sound row, which steps Low, Med, High, Off): TONE_VOL_NAMES, sent as
     // 1..3 (KEY_TONE_VOL). High at first: as loud as before.
@@ -561,9 +563,12 @@ object Mirror {
         lastWatchW = prefs.getInt("lastWatchW", 0)
         EmojiSub.watchDrawsAll = !emojiSubForWatch()
         videoSoundLow = prefs.getBoolean("videoSoundLow", false)
-        pushTone = prefs.getInt("pushTone", 1).coerceIn(0, TONE_NAMES.size - 1)
-        lastTone = prefs.getInt("lastTone", if (pushTone > 0) pushTone else 1)
-            .coerceIn(1, TONE_NAMES.size - 1)
+        val savedTone = prefs.getInt("pushTone", 1)
+        tones = NotificationTones(
+            last = prefs.getInt("lastTone", if (savedTone > 0) savedTone else 1),
+            regular = prefs.getInt("regularTone", 1),
+            enabled = savedTone != 0
+        ).installed(prefs.getInt("toneMask", NotificationTones.ORIGINAL))
         toneVol = prefs.getInt("toneVol", 2).coerceIn(0, TONE_VOL_NAMES.size - 1)
         notifyMode = prefs.getInt("notifyMode", MODE_NOTIFY)
         notifyIanWhenOpen = prefs.getBoolean("notifyIanWhenOpen", false)
@@ -715,11 +720,16 @@ object Mirror {
             .edit().putBoolean("videoSoundLow", low).apply()
     }
 
-    fun setPushTone(ctx: Context, tone: Int) {
-        pushTone = tone.coerceIn(0, TONE_NAMES.size - 1)
-        if (pushTone > 0) lastTone = pushTone
+    @Synchronized fun setPushTone(ctx: Context, tone: Int) = saveTones(ctx, tones.select(tone))
+
+    @Synchronized fun noteTonePack(ctx: Context, mask: Int) = saveTones(ctx, tones.installed(mask))
+
+    private fun saveTones(ctx: Context, next: NotificationTones) {
+        if (next == tones) return
+        tones = next
         ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-            .edit().putInt("pushTone", pushTone).putInt("lastTone", lastTone).apply()
+            .edit().putInt("pushTone", next.active).putInt("lastTone", next.last)
+            .putInt("regularTone", next.regular).putInt("toneMask", next.mask).apply()
         onSoundChanged?.invoke()
     }
 
@@ -1206,6 +1216,9 @@ object Schema {
                                         // at that level (step 111)
     val KEY_TONE_VOL: UInt        = 147u // phone->watch, with KEY_SOUND (step 111): how loud,
                                         // 1 low, 2 medium, 3 high (Mirror.toneVol + 1)
+    val KEY_TONE_PACK: UInt       = 163u // phone->watch: low byte = preferred tone ID or 0.
+                                        // With the roster, upper bits = last known tone mask.
+                                        // watch->phone: bit i set for tone i.
     // Contact photos (step 90): a chat-list row whose record carries a photo key (the
     // sixth field, 8 hex digits: Avatars.rowKey) shows the photo in its avatar's circle.
     val KEY_AV_REQ: UInt          = 135u // watch->phone, bytes: [u8 dd][u32 key]... the photos
