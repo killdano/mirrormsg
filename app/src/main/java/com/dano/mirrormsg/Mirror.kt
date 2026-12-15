@@ -409,6 +409,8 @@ object Mirror {
     // off is 0, on brings back lastTone, the one chosen last.
     @Volatile internal var tones = NotificationTones()
         private set
+    @Volatile internal var favoriteTones = FavoriteTones()
+        private set
     val pushTone get() = tones.active
     val lastTone get() = tones.last
     val TONE_NAMES = NotificationTones.names
@@ -563,12 +565,15 @@ object Mirror {
         lastWatchW = prefs.getInt("lastWatchW", 0)
         EmojiSub.watchDrawsAll = !emojiSubForWatch()
         videoSoundLow = prefs.getBoolean("videoSoundLow", false)
-        val savedTone = prefs.getInt("pushTone", 1)
-        tones = NotificationTones(
-            last = prefs.getInt("lastTone", if (savedTone > 0) savedTone else 1),
-            regular = prefs.getInt("regularTone", 1),
-            enabled = savedTone != 0
-        ).installed(prefs.getInt("toneMask", NotificationTones.ORIGINAL))
+        synchronized(this) {
+            val savedTone = prefs.getInt("pushTone", 1)
+            tones = NotificationTones(
+                last = prefs.getInt("lastTone", if (savedTone > 0) savedTone else 1),
+                regular = prefs.getInt("regularTone", 1),
+                enabled = savedTone != 0
+            ).installed(prefs.getInt("toneMask", NotificationTones.ORIGINAL))
+            favoriteTones = FavoriteTonePrefs.decode(prefs.getString(FavoriteTonePrefs.KEY, null), tones)
+        }
         toneVol = prefs.getInt("toneVol", 2).coerceIn(0, TONE_VOL_NAMES.size - 1)
         notifyMode = prefs.getInt("notifyMode", MODE_NOTIFY)
         notifyIanWhenOpen = prefs.getBoolean("notifyIanWhenOpen", false)
@@ -724,11 +729,27 @@ object Mirror {
 
     @Synchronized fun noteTonePack(ctx: Context, mask: Int) = saveTones(ctx, tones.installed(mask))
 
+    @Synchronized internal fun forgetFavoriteChats(ctx: Context, serviceId: String) {
+        val next = favoriteTones.withoutService(serviceId)
+        if (next != favoriteTones) saveFavorites(ctx, next)
+    }
+
+    @Synchronized internal fun saveFavorites(ctx: Context, next: FavoriteTones) {
+        favoriteTones = next.installed(tones)
+        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
+            .edit().putString(FavoriteTonePrefs.KEY, FavoriteTonePrefs.encode(favoriteTones)).apply()
+        onSoundChanged?.invoke()
+    }
+
     private fun saveTones(ctx: Context, next: NotificationTones) {
         if (next == tones) return
+        val prefs = ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE).edit()
+        if (tones.mask != next.mask && favoriteTones.people.isNotEmpty()) {
+            favoriteTones = favoriteTones.installed(next)
+            prefs.putString(FavoriteTonePrefs.KEY, FavoriteTonePrefs.encode(favoriteTones))
+        }
         tones = next
-        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-            .edit().putInt("pushTone", next.active).putInt("lastTone", next.last)
+        prefs.putInt("pushTone", next.active).putInt("lastTone", next.last)
             .putInt("regularTone", next.regular).putInt("toneMask", next.mask).apply()
         onSoundChanged?.invoke()
     }
@@ -1203,7 +1224,7 @@ object Schema {
     // The notification sound (step 89): the Time 2 plays it with its buzz when a message
     // pops up there (never while the watch is muted or in Quiet Time). With one, the
     // message's video follows the watch's sound switch; with none, it starts silent.
-    // Mirror.pushTone.
+    // The default tone or the linked chat's choice.
     val KEY_PUSH_TONE: UInt       = 133u // phone->watch (a force-open's thread push): the sound,
                                         // 0 = none (an older phone sends none: the watch's first)
     val KEY_TONE_TEST: UInt       = 134u // phone->watch, alone (or with KEY_SOUND): play this

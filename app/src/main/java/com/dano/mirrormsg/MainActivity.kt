@@ -976,6 +976,9 @@ class MainActivity : Activity() {
     }
 
     private fun soundControls(setCard: LinearLayout, p: Palette): () -> Unit {
+        val favorites = FavoriteTonePicker(this, ui)
+        setCard.addView(favorites.content)
+        addDivider(setCard, p)
         val picker = ui.column()
         setCard.addView(picker)
         fun group(title: String, hint: String, ids: List<Int>): (Int) -> Unit {
@@ -995,7 +998,7 @@ class MainActivity : Activity() {
                 shownMask = tones.mask
                 picker.removeAllViews()
                 groups.clear()
-                groups += group("Tone",
+                groups += group("Default tone",
                     "Choose a tone to turn sound on and hear it on Pebble. Quiet Time still applies. Videos follow the watch’s sound switch.",
                     tones.regularIds)
                 if (tones.christmasIds.isNotEmpty()) {
@@ -1017,7 +1020,7 @@ class MainActivity : Activity() {
             Mirror.setToneLevel(this, pick)
             PebbleListenerService.instance?.sendSound(play = Mirror.pushTone > 0)
         }
-        return { refreshPicker(); showLevel(Mirror.toneLevel()) }
+        return { refreshPicker(); showLevel(Mirror.toneLevel()); favorites.refresh() }
     }
 
     private fun buildImages(c: LinearLayout, p: Palette) {
@@ -1979,6 +1982,8 @@ class MainActivity : Activity() {
         // 1. Let the service clear its own session/state (Google clears its
         //    session + cached number; Facebook clears its fb_session, etc.).
         service.logout(this)
+        // A different account may sign in under this same service ID.
+        Mirror.forgetFavoriteChats(this, service.id)
         // Its cached conversation lists go too, and an open watchapp is told now:
         // it gets the next logged-in account's list, or the empty roster (the
         // watch then drops its saved list and asks to log in on the phone).

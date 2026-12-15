@@ -546,7 +546,7 @@ class PebbleListenerService : BasePebbleListenerService() {
     }
 
     suspend fun pushThreadUpdate(convoId: String, openView: Int = Schema.VIEW_CHAT, pnRow: Int = -1, reactionOnly: Boolean = false,
-                                 openMsgId: String? = null) {
+                                 openMsgId: String? = null, ownerServiceId: String = Mirror.activeServiceId) {
         try {
             // Taken before the load: a message stored in between makes the next
             // comparison see a change and send again, never miss one.
@@ -557,7 +557,8 @@ class PebbleListenerService : BasePebbleListenerService() {
             // reactionOnly rides along (the watch keeps its scroll position and just
             // repaints reaction badges for resident rows). No page concept anymore —
             // streamMessages defaults spanStart=-1 to the newest window.
-            val sent = streamMessages(convoId, json, openView, pnRow, reactionOnly, openMsgId = openMsgId)
+            val sent = streamMessages(convoId, json, openView, pnRow, reactionOnly,
+                openMsgId = openMsgId, ownerServiceId = ownerServiceId)
             threadSent[convoId] = ver
             LogStore.i(TAG, "Live thread update pushed for convo $convoId (view=$openView${if (reactionOnly) " reactOnly" else ""})")
             // Sizes (trip-review SPEC): storedBytes is the chat's stored file, read and
@@ -638,7 +639,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             }
             Mirror.currentMsgPage = 0
             Mirror.currentOpenConvoId = convoId
-            pushThreadUpdate(convoId, openView, abs, openMsgId = openMsgId)
+            pushThreadUpdate(convoId, openView, abs, openMsgId = openMsgId, ownerServiceId = ownerServiceId)
             LogStore.i(TAG, "Force-open again: newest span only for convo $convoId abs=$abs view=$openView")
         } catch (e: Exception) {
             LogStore.e(TAG, "pushForceOpenAgain failed", e)
@@ -680,7 +681,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 val cur = Mirror.activeService()
                 val row = Mirror.convoOrder.indexOf(convoId)
                 if (cur != null && row >= 0 && Mirror.navStack.toList() == cur.forceOpenNavContext(convoId)) {
-                    pushThreadUpdate(convoId, openView, row, openMsgId = openMsgId)
+                    pushThreadUpdate(convoId, openView, row, openMsgId = openMsgId, ownerServiceId = ownerServiceId)
                     pushDraft(convoId)
                     LogStore.i(TAG, "pushForceOpen: thread first for convo $convoId (open in it, abs=$row view=$openView); list follows as a live refresh")
                     requestLiveListRefresh()
@@ -771,7 +772,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 return
             }
             // 4) Push the enhanced frame with the resolved row index.
-            pushThreadUpdate(convoId, openView, pnRow, openMsgId = openMsgId)
+            pushThreadUpdate(convoId, openView, pnRow, openMsgId = openMsgId, ownerServiceId = ownerServiceId)
             pushDraft(convoId)   // the chat's draft, if it has one, in its bar
             LogStore.i(TAG, "pushForceOpen: convo $convoId owner=$ownerServiceId abs=$abs pnRow=$pnRow view=$openView")
         } catch (e: Exception) {
@@ -1387,15 +1388,18 @@ class PebbleListenerService : BasePebbleListenerService() {
      * answers whether it could). Only reaches the watch while MirrorMsg is open there;
      * otherwise it hears the setting with the account list next time.
      */
-    fun sendSound(play: Boolean) {
-        val tones = Mirror.tones
+    fun sendSound(play: Boolean, previewId: Int? = null) {
+        val global = Mirror.tones
+        if (previewId != null && !global.enabled) return
+        val tones = if (previewId == null || previewId == 0) global else global.select(previewId)
         val tone = tones.active
         scope.launch {
             try {
                 val frame = HashMap<UInt, PebbleDictionaryItem>()
-                putTone(frame, Schema.KEY_SOUND, tones)
+                // Only KEY_SOUND changes the saved default on the watch.
+                if (previewId == null) putTone(frame, Schema.KEY_SOUND, tones)
                 frame[Schema.KEY_TONE_VOL] = PebbleDictionaryItem.Int32(Mirror.toneVol + 1)
-                if (play && tone > 0) frame[Schema.KEY_TONE_TEST] = PebbleDictionaryItem.Int32(tones.fallback)
+                if (play && tone > 0) putTone(frame, Schema.KEY_TONE_TEST, tones)
                 Mirror.sender(this@PebbleListenerService).sendDataToPebble(Schema.WATCH_UUID,
                     frame, watches = null)
                 LogStore.i(TAG, "Notification sound: ${Mirror.TONE_NAMES.getOrElse(tone) { "?" }}, " +
@@ -3675,7 +3679,8 @@ class PebbleListenerService : BasePebbleListenerService() {
                                        spanStart: Int = -1, spanCount: Int = 0,
                                        grew: Boolean = false,
                                        landAbs: Int = -1, roomNav: Boolean = false,
-                                       openMsgId: String? = null): ThreadSize.Sent? {
+                                       openMsgId: String? = null,
+                                       ownerServiceId: String = Mirror.activeServiceId): ThreadSize.Sent? {
         if (!watchSendAllowed()) return null
         try {
             // Google embeds the reaction set on each message but only the live path
@@ -3896,7 +3901,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             // switch (0 = none: no sound, the video starts silent). Sent as 0 too: the watch's
             // own default is on.
             if (view == Schema.VIEW_ENHANCED)
-                putTone(frame, Schema.KEY_PUSH_TONE, Mirror.tones)
+                putTone(frame, Schema.KEY_PUSH_TONE, Mirror.favoriteTones.resolve(Mirror.tones, ownerServiceId, convoId))
             // On a force-open (PN), tell the watch the convo's row index in the
             // just-pushed list so it sets s_open_row to match — needed for reply
             // routing fallback AND thread-cache key correctness (cache_save_current

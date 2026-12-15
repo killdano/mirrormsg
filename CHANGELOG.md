@@ -4,6 +4,7 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+- Give up to five people their own watch notification sounds and link their chats across apps in Settings.
 - Choose from three new UFO sounds and two seasonal Christmas tones after updating MirrorMsg on your watch. Chirp and Theremin switch to Saucer.
 - On larger screens, quick replies, notification sound and picture quality expand right in Settings.
 - Look for the pinned note on your home screen. Discord and WhatsApp logos are visible again, and tablet network selection stays beside the list.
