@@ -18,16 +18,25 @@ import kotlin.concurrent.thread
  *    with how long the bridge had been silent before it. (The diagnostic
  *    logs' `conn` events for the same changes come from ConnDiag.)
  * 2. The phone's own Messages app is the alarm: when it posts a message
- *    notification and the bridge hasn't delivered a message within
- *    [GRACE_MS], the session is woken ([fi.mirrormsg.mirrorbridge.Bridge.wake])
- *    and the newest chats are fetched, so a message the session missed still
- *    reaches the watch. Only a notification that brings a new message counts
+ *    notification and the bridge hasn't delivered that message within the
+ *    grace ([graceMs]: [GRACE_MS], or [FAST_MS] while Google throttles its
+ *    pushes or just after a check found missed texts), the newest chats are
+ *    fetched, so a message the session missed still reaches the watch. The
+ *    session is woken ([fi.mirrormsg.mirrorbridge.Bridge.wake]) first only
+ *    when it is really quiet: the long-poll is down, or nothing came from it
+ *    for [QUIET_MS]. Only a notification that brings a new message counts
  *    ([NotifJudge]): category `msg`, and a new key or a newer or extra message
  *    in it, not a re-post of one already seen. Only its timing, message count,
  *    channel id, category and flags are read, never what it says or who from.
- * 3. A wake that finds nothing makes the next one wait longer ([wakeGapMs]),
- *    and a chat already fetched at its current last-message time isn't
- *    fetched again ([fetchNewest]).
+ * 3. "Delivered" means the bridge brought an incoming message at least as new
+ *    as the notification's newest one ([delivered]), never just any message
+ *    shortly before it.
+ * 4. A counted notification is never dropped: one that comes while a check is
+ *    waiting or running is folded into the next check, and one inside the
+ *    back-off gap is checked when the gap ends. Only checks that found nothing
+ *    keep a gap from the last one ([gapMs]); one that found messages keeps none.
+ *    A chat already fetched at its current last-message time isn't fetched
+ *    again ([fetchNewest]).
  *
  * Every call is safe from any thread and never throws.
  */
@@ -37,15 +46,23 @@ object GoogleLiveness {
 
     /** How long after the phone's notification the bridge has to deliver. */
     private const val GRACE_MS = 10_000L
-    /** A message from the bridge this long before the notification still counts. */
-    private const val EARLY_MS = 30_000L
-    /** At most one wake this often (a notification is re-posted on every update). */
+    /** The same while Google throttles its pushes, or just after a check found missed texts. */
+    internal const val FAST_MS = 2_000L
+    /** How long after a check that found missed texts the grace stays short. */
+    private const val HOT_MS = 5 * 60_000L
+    /** A throttle with no `PUSH_THROTTLE_ENDED` is taken as over after this long. */
+    private const val THROTTLE_MAX_MS = 15 * 60_000L
+    /** A bridge message this much older than the notification's newest still matches it (clocks). */
+    internal const val MATCH_MS = 2_000L
+    /** The session is woken before the fetch only when it was silent this long (or is down). */
+    private const val QUIET_MS = 60_000L
+    /** The gap after the first check in a row that found nothing (it doubles after each). */
     private const val WAKE_GAP_MS = 60_000L
-    /** The longest the gap grows to after wakes in a row that found nothing. */
+    /** The longest the gap grows to after checks in a row that found nothing. */
     private const val MAX_WAKE_GAP_MS = 60 * 60_000L
-    /** After a wake, how long the bridge gets before the newest chats are fetched. */
-    private const val AFTER_WAKE_MS = 4_000L
-    /** How many of the newest chats are checked after a wake. */
+    /** A fetched message older than this isn't alerted (LiveRouter's recency gate). */
+    private const val FOUND_LATE_MS = 2 * 60 * 60_000L
+    /** How many of the newest chats are checked. */
     private const val FETCH_CHATS = 3
     private const val FETCH_MESSAGES = 5L
 
@@ -53,18 +70,31 @@ object GoogleLiveness {
     val WORDS: List<String> = listOf("gwake", "reconnect", "active", "failed", "waitedMs",
         "silentMs", "wakeMs", "delivered", "fetched", "added", "skipped", "unstored", "gapMs",
         "empty", "gnotif", "why", "channel", "category", "flags", "update", "msgs", "ageS",
-        "none")
+        "none", "throttled", "had", "lagMs", "foundLate", "glate", "ageMs", "texts")
 
     @Volatile private var lastEventAt = 0L     // elapsedRealtime of the bridge's last event
-    @Volatile private var lastMessageAt = 0L   // ... of its last MESSAGE
-    @Volatile private var lastWakeAt = 0L
-    @Volatile private var checkPending = false
+    /** Wall-clock ms of the newest incoming message the bridge delivered. */
+    @Volatile private var newestInAt = 0L
+    @Volatile private var lastWakeAt = 0L      // ... of the last check that fetched
     @Volatile private var waking = false
-    /** Wakes in a row that found nothing (no bridge message, nothing fetched). */
+    /** Checks in a row that found nothing (no bridge message, nothing fetched). */
     @Volatile private var emptyWakes = 0
+    /** elapsedRealtime until which Google is taken as throttling its pushes. */
+    @Volatile private var throttledUntil = 0L
+    /** elapsedRealtime until which the grace stays short after a check found missed texts. */
+    @Volatile private var hotUntil = 0L
+    /** Did the long-poll last say it was down? */
+    @Volatile private var listenDown = false
+
+    // Counted notifications not checked yet (guarded by `this`).
+    private var checkPending = false
+    private var pendingPostedAt = 0L   // elapsedRealtime of the first one
+    private var pendingNewestAt = 0L   // wall-clock ms of the newest message in any of them
+    private var pendingCount = 0
+    private var pendingFacts: NotifFacts? = null
 
     private val judge = NotifJudge()
-    /** Per chat, the list's last-message time already fetched by a wake. */
+    /** Per chat, the list's last-message time already fetched by a check. */
     private val fetchedAt = ConcurrentHashMap<String, Long>()
 
     private val handler by lazy { Handler(Looper.getMainLooper()) }
@@ -74,6 +104,8 @@ object GoogleLiveness {
         "ClientReady", "AuthTokenRefreshed", "ListenFatalError", "ListenTemporaryError",
         "ListenRecovered", "PhoneNotResponding", "PhoneRespondingAgain", "PingFailed",
         "NoDataReceived", "HackySetActiveMayFail")
+    private val DOWN = setOf("ListenFatalError", "ListenTemporaryError", "LoggedOut")
+    private val UP = setOf("ClientReady", "ListenRecovered")
 
     /** Every event the Google bridge's sink gets (headless or MainActivity's). */
     fun onBridgeEvent(eventType: String, jsonPayload: String) {
@@ -81,11 +113,28 @@ object GoogleLiveness {
             val now = SystemClock.elapsedRealtime()
             val silentMs = if (lastEventAt == 0L) -1L else now - lastEventAt
             lastEventAt = now
-            if (eventType == "MESSAGE") lastMessageAt = now
+            if (eventType == "MESSAGE") {
+                noteMessage(jsonPayload)
+                return
+            }
             val state = stateOf(eventType, jsonPayload) ?: return
+            when (state) {
+                "Alert_PUSH_THROTTLE_STARTED" -> throttledUntil = now + THROTTLE_MAX_MS
+                "Alert_PUSH_THROTTLE_ENDED" -> throttledUntil = 0L
+                in DOWN -> listenDown = true
+                in UP -> listenDown = false
+            }
             LogStore.i(TAG, "Google state $state (bridge silent ${silentMs / 1000} s before)")
         } catch (_: Throwable) {
         }
+    }
+
+    /** An incoming message from the bridge: note its time (wall-clock ms). Outgoing ones don't count. */
+    private fun noteMessage(jsonPayload: String) {
+        val m = JSONObject(jsonPayload)
+        if (isMine(m)) return
+        val at = toMs(m.optString("timestamp").toLongOrNull() ?: 0L)
+        if (at > newestInAt) newestInAt = at
     }
 
     private fun stateOf(eventType: String, jsonPayload: String): String? = when (eventType) {
@@ -113,7 +162,8 @@ object GoogleLiveness {
             if (n.flags and Notification.FLAG_ONGOING_EVENT != 0) return
             if (Mirror.bridge == null) return          // no Google session here
             val f = factsOf(sbn, n)
-            val what = judge.verdict(f, System.currentTimeMillis())
+            val nowWall = System.currentTimeMillis()
+            val what = judge.verdict(f, nowWall)
             if (what != null) {
                 // Not a new text: said once per notification, so the next review names it.
                 val channelId = f.channelId
@@ -124,10 +174,19 @@ object GoogleLiveness {
                 Diag.event("gnotif", "why" to what, *f.fields())
                 return
             }
-            if (checkPending || waking) return
-            val postedAt = SystemClock.elapsedRealtime()
-            checkPending = true
-            handler.postDelayed({ check(postedAt, f) }, GRACE_MS)
+            val now = SystemClock.elapsedRealtime()
+            val newestAt = if (f.newestAt > 0L) f.newestAt else nowWall
+            synchronized(this) {
+                if (pendingCount == 0) pendingPostedAt = now
+                pendingCount++
+                if (newestAt > pendingNewestAt) pendingNewestAt = newestAt
+                pendingFacts = f
+                // A check already waiting covers this one too; a check running
+                // now schedules the next one when it ends.
+                if (checkPending || waking) return
+                checkPending = true
+            }
+            handler.postDelayed({ check() }, graceMs(throttled(now), now < hotUntil))
         } catch (_: Throwable) {
         }
     }
@@ -155,87 +214,168 @@ object GoogleLiveness {
         )
     }
 
+    private fun throttled(now: Long) = now < throttledUntil
+
+    /** How long the bridge gets after a notification before the check. */
+    internal fun graceMs(throttled: Boolean, hot: Boolean): Long =
+        if (throttled || hot) FAST_MS else GRACE_MS
+
     /** The gap a wake keeps from the last one: doubles with each wake in a row that found nothing. */
     internal fun wakeGapMs(empty: Int): Long =
         minOf(WAKE_GAP_MS shl minOf(empty, 10), MAX_WAKE_GAP_MS)
 
-    private fun check(postedAt: Long, f: NotifFacts) {
-        checkPending = false
+    /** The gap a check keeps from the last fetch: none after one that found something. */
+    internal fun gapMs(empty: Int): Long = if (empty <= 0) 0L else wakeGapMs(empty)
+
+    /**
+     * Did the bridge deliver the notification's text? Only if an incoming
+     * message at least as new as the notification's newest one came (within
+     * [MATCH_MS], for clocks). Both wall-clock ms.
+     */
+    internal fun delivered(newestIn: Long, notifNewestAt: Long): Boolean =
+        newestIn > 0L && newestIn >= notifNewestAt - MATCH_MS
+
+    /** libgm's microseconds (or ms) to ms. */
+    internal fun toMs(ts: Long): Long = if (ts > 1_000_000_000_000_000L) ts / 1000 else ts
+
+    private fun check() {
         val now = SystemClock.elapsedRealtime()
-        val msgAt = lastMessageAt
+        val p = synchronized(this) {
+            checkPending = false
+            val pf = pendingFacts
+            if (pendingCount == 0 || pf == null) null
+            else Pending(pendingPostedAt, pendingNewestAt, pendingCount, pf)
+        } ?: return
+        val postedAt = p.postedAt
+        val newestAt = p.newestAt
+        val count = p.count
+        val f = p.facts
         val waitedMs = now - postedAt
-        if (msgAt != 0L && msgAt >= postedAt - EARLY_MS) {
+        val newestIn = newestInAt
+        val lagMs = newestAt - newestIn
+        if (delivered(newestIn, newestAt)) {
             // The bridge delivered: nothing to do, and the alarm was a real text.
             // Logged so a review can see the check ran.
+            clearPending()
             emptyWakes = 0
-            LogStore.i(TAG, "Messages notification: bridge delivered (checked after ${waitedMs / 1000} s)")
+            LogStore.i(TAG, "Messages notification: bridge delivered (checked after ${waitedMs / 1000} s, " +
+                "notifications $count)")
             return
+        }
+        val gapMs = gapMs(emptyWakes)
+        val sinceWake = now - lastWakeAt
+        if (lastWakeAt != 0L && sinceWake < gapMs) {
+            // Never dropped: checked again when the gap ends.
+            val left = gapMs - sinceWake
+            synchronized(this) {
+                if (checkPending) return
+                checkPending = true
+            }
+            LogStore.i(TAG, "Messages notification with no bridge message; checked ${sinceWake / 1000} s ago, " +
+                "checking again in ${(left + 999) / 1000} s")
+            handler.postDelayed({ check() }, left)
+            return
+        }
+        val b = Mirror.bridge ?: run { clearPending(); return }
+        synchronized(this) {
+            clearPending()
+            waking = true
         }
         val silentMs = if (lastEventAt == 0L) -1L else now - lastEventAt
-        val gapMs = wakeGapMs(emptyWakes)
-        if (lastWakeAt != 0L && now - lastWakeAt < gapMs) {
-            LogStore.i(TAG, "Messages notification with no bridge message; woke ${(now - lastWakeAt) / 1000} s ago, " +
-                "not again before ${gapMs / 1000} s")
-            return
-        }
-        val b = Mirror.bridge ?: return
         lastWakeAt = now
-        waking = true
         thread(name = "google-wake") {
             try {
-                wake(b, postedAt, waitedMs, silentMs, gapMs, f)
+                wake(b, waitedMs, silentMs, gapMs, newestAt, lagMs, count, f)
             } catch (e: Throwable) {
                 LogStore.e(TAG, "Google wake failed", e)
             } finally {
-                waking = false
+                synchronized(this) { waking = false }
+                afterWake()
             }
         }
     }
 
+    /** The counted notifications one check covers. */
+    private class Pending(val postedAt: Long, val newestAt: Long, val count: Int, val facts: NotifFacts)
+
+    private fun clearPending() = synchronized(this) {
+        pendingCount = 0
+        pendingNewestAt = 0L
+        pendingFacts = null
+    }
+
+    /** A notification that came while the check ran gets its own check now. */
+    private fun afterWake() {
+        val now = SystemClock.elapsedRealtime()
+        val waited = synchronized(this) {
+            if (pendingCount == 0 || checkPending) null
+            else {
+                checkPending = true
+                now - pendingPostedAt
+            }
+        } ?: return
+        val grace = graceMs(throttled(now), now < hotUntil)
+        handler.postDelayed({ check() }, maxOf(0L, grace - waited))
+    }
+
     private fun wake(
-        b: fi.mirrormsg.mirrorbridge.Bridge, postedAt: Long, waitedMs: Long, silentMs: Long,
-        gapMs: Long, f: NotifFacts,
+        b: fi.mirrormsg.mirrorbridge.Bridge, waitedMs: Long, silentMs: Long, gapMs: Long,
+        newestAt: Long, lagMs: Long, count: Int, f: NotifFacts,
     ) {
         val channelId = f.channelId
         val kind = f.category ?: "none"
+        val isThrottled = throttled(SystemClock.elapsedRealtime())
+        val connected = try { b.isConnected() } catch (_: Throwable) { true }
+        // Woken first only when the session is really quiet; a fetch is what
+        // brings the messages either way.
+        val quiet = !connected || listenDown || silentMs < 0 || silentMs >= QUIET_MS
+        val what = if (quiet) "waking the session and fetching" else "fetching"
         LogStore.w(TAG, "Messages notification but no Google message in ${waitedMs / 1000} s " +
-            "(bridge silent ${silentMs / 1000} s): waking the session (channel $channelId, category $kind, " +
+            "(bridge silent ${silentMs / 1000} s, throttled=$isThrottled, newest bridge text " +
+            "${lagMs / 1000} s older): $what " +
+            "(notifications $count, channel $channelId, category $kind, " +
             "flags 0x${Integer.toHexString(f.flags)}, update=${f.isUpdate}, messages ${f.msgCount}, " +
             "newest ${f.ageMs / 1000} s old)")
         val t0 = SystemClock.elapsedRealtime()
-        val how = try {
+        val how = if (!quiet) "none" else try {
             b.wake()
         } catch (e: Exception) {
             LogStore.w(TAG, "Google wake: ${Pii.err(e.message)}")
             "failed"
         }
         val wakeMs = SystemClock.elapsedRealtime() - t0
-        try { Thread.sleep(AFTER_WAKE_MS) } catch (_: InterruptedException) {}
-        val wasDelivered = lastMessageAt >= postedAt - EARLY_MS && lastMessageAt != 0L
         var r = Fetch()
-        if (!wasDelivered) r = fetchNewest(b)
+        val deliveredFirst = delivered(newestInAt, newestAt)
+        if (!deliveredFirst) r = fetchNewest(b, newestAt)
+        // Delivered while the fetch ran also counts as found.
+        val wasDelivered = deliveredFirst || delivered(newestInAt, newestAt)
         val fetchedCount = r.fetched
         val added = r.added
-        val skippedCount = r.skipped
-        val unstoredCount = r.unstored
-        emptyWakes = if (wasDelivered || added > 0) 0 else emptyWakes + 1
+        val found = wasDelivered || r.wasStored || added > 0
+        emptyWakes = if (found) 0 else emptyWakes + 1
+        if (added > 0) hotUntil = SystemClock.elapsedRealtime() + HOT_MS
         val emptyCount = emptyWakes
-        LogStore.i(TAG, "Google wake: $how in $wakeMs ms; delivered after wake=$wasDelivered, " +
-            "chats fetched=$fetchedCount, messages new=$added, chats already fetched=$skippedCount, " +
-            "last item not kept=$unstoredCount; empty wakes in a row=$emptyCount, " +
-            "next gap ${wakeGapMs(emptyCount) / 1000} s")
+        LogStore.i(TAG, "Google wake: $how in $wakeMs ms; delivered meanwhile=$wasDelivered, " +
+            "chats fetched=$fetchedCount, messages new=$added, already had it=${r.wasStored}, " +
+            "chats already fetched=${r.skippedCount}, last item not kept=${r.unstoredCount}, " +
+            "found late=${r.lateCount}; empty checks in a row=$emptyCount, " +
+            "next gap ${gapMs(emptyCount) / 1000} s")
         Diag.event("gwake", "how" to how, "waitedMs" to waitedMs, "silentMs" to silentMs,
             "wakeMs" to wakeMs, "delivered" to wasDelivered, "fetched" to fetchedCount,
-            "added" to added, "skipped" to r.skipped, "unstored" to r.unstored,
-            "gapMs" to gapMs, "empty" to emptyCount, *f.fields(), worthy = true)
+            "added" to added, "skipped" to r.skippedCount, "unstored" to r.unstoredCount,
+            "gapMs" to gapMs, "empty" to emptyCount, "throttled" to isThrottled, "had" to r.wasStored,
+            "lagMs" to lagMs, "texts" to count, "foundLate" to r.lateCount, *f.fields(),
+            worthy = true)
     }
 
-    /** What a wake's fetch did. */
+    /** What a check's fetch did. */
     private class Fetch(
         val fetched: Int = 0,     // chats whose newest messages were fetched
         val added: Int = 0,       // messages newer than the stored newest
-        val skipped: Int = 0,     // chats skipped: already fetched at this last-message time
-        val unstored: Int = 0,    // chats whose last item the store still doesn't have after the fetch
+        val skippedCount: Int = 0,   // chats skipped: already fetched at this last-message time
+        val unstoredCount: Int = 0,  // chats whose last item the store still doesn't have after the fetch
+        val wasStored: Boolean = false, // the newest chat was already stored up to the notification's text
+        val lateCount: Int = 0,      // incoming messages new to the store but too old to alert
     )
 
     /**
@@ -248,8 +388,12 @@ object GoogleLiveness {
      * a re-sync the live path skips), so its stored newest can stay older than
      * the list's last-message time for good: a chat already fetched at that same
      * time is skipped until the time changes, and counted as `unstored` once.
+     *
+     * A fetched incoming message new to the store but older than LiveRouter's
+     * recency gate (a text the session missed for hours) doesn't alert; it is
+     * logged as found late, with its own `glate` event, so a review counts it.
      */
-    private fun fetchNewest(b: fi.mirrormsg.mirrorbridge.Bridge): Fetch {
+    private fun fetchNewest(b: fi.mirrormsg.mirrorbridge.Bridge, notifNewestAt: Long): Fetch {
         val ctx: Context = Mirror.appContext ?: return Fetch()
         val convos = try {
             JSONObject(b.listConversations(FETCH_CHATS.toLong())).optJSONArray("conversations")
@@ -261,13 +405,19 @@ object GoogleLiveness {
         var added = 0
         var skipped = 0
         var unstored = 0
+        var had = false
+        var foundLate = 0
         for (i in 0 until minOf(convos.length(), FETCH_CHATS)) {
             val c = convos.optJSONObject(i) ?: continue
             val id = c.optString("conversationID")
             if (id.isEmpty()) continue
             val last = c.optString("lastMessageTimestamp").toLongOrNull() ?: 0L
             val stored = MessageStore.newestTimestamp(ctx, id)
-            if (last != 0L && last <= stored) continue
+            if (last != 0L && last <= stored) {
+                // The newest chat already holds the notification's text: the app had it.
+                if (i == 0 && delivered(toMs(last), notifNewestAt)) had = true
+                continue
+            }
             if (last != 0L && fetchedAt[id] == last) {
                 skipped++
                 continue
@@ -281,8 +431,19 @@ object GoogleLiveness {
             fetched++
             val list = (0 until msgs.length()).mapNotNull { msgs.optJSONObject(it) }
                 .sortedBy { it.optString("timestamp").toLongOrNull() ?: 0L }
+            val nowWall = System.currentTimeMillis()
             for (m in list) {
-                if ((m.optString("timestamp").toLongOrNull() ?: 0L) > stored) added++
+                val ts = m.optString("timestamp").toLongOrNull() ?: 0L
+                if (ts > stored) {
+                    added++
+                    val ageMs = nowWall - toMs(ts)
+                    if (ageMs > FOUND_LATE_MS && !isMine(m)) {
+                        foundLate++
+                        LogStore.w(TAG, "Google wake: missed, found late: a text ${ageMs / 60_000} min " +
+                            "old that the session never delivered (too old to alert)")
+                        Diag.event("glate", "ageMs" to ageMs, worthy = true)
+                    }
+                }
                 LiveRouter.ingestLiveMessage("google", m.toString())
             }
             if (last != 0L) {
@@ -291,7 +452,15 @@ object GoogleLiveness {
             }
         }
         if (fetchedAt.size > 64) fetchedAt.clear()   // only the newest few chats matter
-        return Fetch(fetched, added, skipped, unstored)
+        return Fetch(fetched, added, skipped, unstored, had, foundLate)
+    }
+
+    /** LiveRouter's tolerant read of a message's direction. */
+    private fun isMine(m: JSONObject): Boolean {
+        val sp = m.optJSONObject("senderParticipant")
+        val status = m.optJSONObject("messageStatus")?.optString("status") ?: ""
+        return (sp?.optBoolean("isMe", false) ?: false) || m.optBoolean("isMe", false) ||
+            m.optBoolean("fromMe", false) || status.startsWith("OUTGOING")
     }
 }
 
