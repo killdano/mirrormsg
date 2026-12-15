@@ -1162,6 +1162,11 @@ class PebbleListenerService : BasePebbleListenerService() {
             return ReceiveResult.Ack
         }
 
+        (data[Schema.KEY_TONE_PACK] as? PebbleDictionaryItem.Int32)?.let {
+            Mirror.noteTonePack(this, it.value)
+            return ReceiveResult.Ack
+        }
+
         // The watch's sound row (step 91): off, or back on with the sound chosen last; from
         // step 111 on at a level (0x100 | 1..3: Low, Medium, High). The answer tells the
         // watch the setting without playing it (step 111b, Dan: a chime on every press was
@@ -1366,6 +1371,16 @@ class PebbleListenerService : BasePebbleListenerService() {
     // WhatsApp ingested a reaction with no new message). Patch the reacted badges in
     // place — never re-stream a span, which would blank the reader's view when
     // scrolled up. All-reacted patch set; the watch applies its resident rows.
+
+    // The same pair of IDs for the roster, a preview and a real notification.
+    // Ask for the installed pack with the roster even when sound is off.
+    private fun putTone(frame: MutableMap<UInt, PebbleDictionaryItem>, key: UInt,
+                        tones: NotificationTones, roster: Boolean = false) {
+        frame[key] = PebbleDictionaryItem.Int32(tones.fallback)
+        if (roster || tones.active != tones.fallback)
+            frame[Schema.KEY_TONE_PACK] = PebbleDictionaryItem.Int32(tones.packValue)
+    }
+
     /**
      * The notification sound changed (the setting, or the watch's sound row): tell the
      * watch, whose sound row shows it, and with [play] have it play the sound now (it
@@ -1373,13 +1388,14 @@ class PebbleListenerService : BasePebbleListenerService() {
      * otherwise it hears the setting with the account list next time.
      */
     fun sendSound(play: Boolean) {
-        val tone = Mirror.pushTone
+        val tones = Mirror.tones
+        val tone = tones.active
         scope.launch {
             try {
                 val frame = HashMap<UInt, PebbleDictionaryItem>()
-                frame[Schema.KEY_SOUND] = PebbleDictionaryItem.Int32(tone)
+                putTone(frame, Schema.KEY_SOUND, tones)
                 frame[Schema.KEY_TONE_VOL] = PebbleDictionaryItem.Int32(Mirror.toneVol + 1)
-                if (play && tone > 0) frame[Schema.KEY_TONE_TEST] = PebbleDictionaryItem.Int32(tone)
+                if (play && tone > 0) frame[Schema.KEY_TONE_TEST] = PebbleDictionaryItem.Int32(tones.fallback)
                 Mirror.sender(this@PebbleListenerService).sendDataToPebble(Schema.WATCH_UUID,
                     frame, watches = null)
                 LogStore.i(TAG, "Notification sound: ${Mirror.TONE_NAMES.getOrElse(tone) { "?" }}, " +
@@ -3880,7 +3896,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             // switch (0 = none: no sound, the video starts silent). Sent as 0 too: the watch's
             // own default is on.
             if (view == Schema.VIEW_ENHANCED)
-                frame[Schema.KEY_PUSH_TONE] = PebbleDictionaryItem.Int32(Mirror.pushTone)
+                putTone(frame, Schema.KEY_PUSH_TONE, Mirror.tones)
             // On a force-open (PN), tell the watch the convo's row index in the
             // just-pushed list so it sets s_open_row to match — needed for reply
             // routing fallback AND thread-cache key correctness (cache_save_current
@@ -5410,7 +5426,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             frame[Schema.KEY_ACTIVE_CAN_REACT] = PebbleDictionaryItem.Int32(
                 if (ServiceRegistry.byId(this, activeSvcId)?.supportsReactionSend == true) 1 else 0)
             // The notification sound (step 91), for the switcher's sound row on a Time 2.
-            frame[Schema.KEY_SOUND] = PebbleDictionaryItem.Int32(Mirror.pushTone)
+            putTone(frame, Schema.KEY_SOUND, Mirror.tones, roster = true)
             frame[Schema.KEY_TONE_VOL] = PebbleDictionaryItem.Int32(Mirror.toneVol + 1)
             sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
             LogStore.i(TAG, "Reported services to watch: [${Pii.name(labels)}] active=$activeIdx flags=${Pii.num(serviceFlags)}")

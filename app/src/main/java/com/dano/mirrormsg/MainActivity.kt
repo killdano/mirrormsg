@@ -976,12 +976,38 @@ class MainActivity : Activity() {
     }
 
     private fun soundControls(setCard: LinearLayout, p: Palette): () -> Unit {
-        val showTone = addChoiceRow(setCard, p, "Tone",
-            "Choosing a tone turns sound on and plays it on Pebble. Videos also play with sound unless muted on the watch. Quiet Time still applies.",
-            Mirror.TONE_NAMES.drop(1), Mirror.lastTone - 1) { pick ->
-            Mirror.setPushTone(this, pick + 1)
-            PebbleListenerService.instance?.sendSound(play = true)
+        val picker = ui.column()
+        setCard.addView(picker)
+        fun group(title: String, hint: String, ids: List<Int>): (Int) -> Unit {
+            val show = addChoiceRow(picker, p, title, hint, ids.map { Mirror.TONE_NAMES[it] },
+                ids.indexOf(Mirror.lastTone), stacked = true) { pick ->
+                Mirror.setPushTone(this, ids[pick])
+                PebbleListenerService.instance?.sendSound(play = true)
+            }
+            return { id -> show(ids.indexOf(id)) }
         }
+        // The watch can answer while either the full page or inline picker is open.
+        var shownMask = 0
+        val groups = mutableListOf<(Int) -> Unit>()
+        fun refreshPicker() {
+            val tones = Mirror.tones
+            if (shownMask != tones.mask) {
+                shownMask = tones.mask
+                picker.removeAllViews()
+                groups.clear()
+                groups += group("Tone",
+                    "Choose a tone to turn sound on and hear it on Pebble. Quiet Time still applies. Videos follow the watch’s sound switch.",
+                    tones.regularIds)
+                if (tones.christmasIds.isNotEmpty()) {
+                    addDivider(picker, p)
+                    groups += group("Christmas",
+                        "When these tones leave in a watch update, your previous year-round tone returns.",
+                        tones.christmasIds)
+                }
+            }
+            groups.forEach { it(tones.last) }
+        }
+        refreshPicker()
         addDivider(setCard, p)
         // How loud, or off (step 111): one setting with the watch's sound row at the top of
         // its account switcher, which steps through the same four; this row follows it.
@@ -991,7 +1017,7 @@ class MainActivity : Activity() {
             Mirror.setToneLevel(this, pick)
             PebbleListenerService.instance?.sendSound(play = Mirror.pushTone > 0)
         }
-        return { showTone(Mirror.lastTone - 1); showLevel(Mirror.toneLevel()) }
+        return { refreshPicker(); showLevel(Mirror.toneLevel()) }
     }
 
     private fun buildImages(c: LinearLayout, p: Palette) {
@@ -1441,11 +1467,12 @@ class MainActivity : Activity() {
     }
 
     private fun addChoiceRow(parent: LinearLayout, p: Palette, title: String, subtitle: String,
-                             labels: List<String>, current: Int, onPick: (Int) -> Unit): (Int) -> Unit {
+                             labels: List<String>, current: Int, stacked: Boolean = false,
+                             onPick: (Int) -> Unit): (Int) -> Unit {
         val block = ui.column().apply { setPadding(0, dp(10), 0, dp(10)) }
         block.addView(ui.copy(title, subtitle, p.text).apply { setPadding(0, 0, 0, dp(10)) })
         parent.addView(block)
-        if (labels.size <= 4) return ui.choices(block, labels, current, pick = onPick)
+        if (!stacked && labels.size <= 4) return ui.choices(block, labels, current, pick = onPick)
         val options = labels.mapIndexed { index, name ->
             val row = ui.row().apply {
                 minimumHeight = dp(48)
