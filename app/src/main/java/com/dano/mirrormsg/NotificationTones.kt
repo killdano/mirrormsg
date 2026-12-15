@@ -8,9 +8,10 @@ internal data class NotificationTones(
     val enabled: Boolean = true
 ) {
     companion object {
-        val names = listOf("Off", "Saucer", "Chirp", "Zap", "Theremin", "Neon", "Beacon",
+        // Leave the retired positions empty. Existing installations store these IDs.
+        val names = listOf("Off", "Saucer", "", "Zap", "", "Neon", "Beacon",
             "Orbit", "First Contact", "Flyby", "Carol of the Bells", "Santa’s UFO")
-        const val ORIGINAL = 0x7e // bits 1..6, before the watch reported its tones
+        const val ORIGINAL = 0x6a // Saucer, Zap, Neon and Beacon
         private val yearRound = 1..9
         private val christmas = 10..11
     }
@@ -27,7 +28,8 @@ internal data class NotificationTones(
     val regularIds get() = yearRound.filter(::available)
     val christmasIds get() = christmas.filter(::available)
 
-    private fun available(id: Int) = id in 1..names.lastIndex && mask and (1 shl id) != 0
+    private fun available(id: Int) = id in 1..names.lastIndex && names[id].isNotEmpty() &&
+        mask and (1 shl id) != 0
 
     fun select(id: Int) = when {
         id == 0 -> copy(enabled = false)

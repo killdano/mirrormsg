@@ -4,25 +4,36 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class NotificationTonesTest {
-    private val regular = 0x3fe // IDs 1..9
-    private val christmas = 0xffe // IDs 1..11
+    private val regular = 0x3ea // IDs 1, 3, 5..9
+    private val christmas = 0xfea // plus 10 and 11
 
     @Test fun originalChoicesKeepTheirIdsUntilTheWatchAnswers() {
         val tones = NotificationTones()
-        assertEquals((1..6).toList(), tones.regularIds)
+        assertEquals(listOf(1, 3, 5, 6), tones.regularIds)
         assertEquals(emptyList<Int>(), tones.christmasIds)
         assertEquals(1, tones.active)
         assertEquals(tones, tones.select(7))
-        for (id in 1..6) {
+        for (id in tones.regularIds) {
             val chosen = tones.select(id).installed(christmas)
             assertEquals(id, chosen.active)
             assertEquals(id, chosen.fallback)
         }
     }
 
+    @Test fun retiredChoicesFallBackToSaucerWithoutTurningSoundOn() {
+        for (id in listOf(2, 4)) {
+            val old = NotificationTones(last = id, regular = id)
+            assertEquals(1, old.installed(christmas).active)
+            val off = old.copy(enabled = false).installed(0x7e)
+            assertEquals(1, off.last)
+            assertEquals(0, off.active)
+            assertEquals(listOf(1, 3, 5, 6), off.regularIds)
+        }
+    }
+
     @Test fun extendedTonesAlwaysHaveAnAudibleLegacyFallback() {
         val tones = NotificationTones().installed(christmas)
-        assertEquals((1..9).toList(), tones.regularIds)
+        assertEquals(listOf(1, 3, 5, 6, 7, 8, 9), tones.regularIds)
         assertEquals(listOf(10, 11), tones.christmasIds)
         for (id in 7..11) {
             val chosen = tones.select(id)
@@ -30,7 +41,7 @@ class NotificationTonesTest {
             assertEquals(1, chosen.fallback)
             assertEquals(0, chosen.select(0).fallback)
         }
-        assertEquals(4, tones.select(4).select(11).fallback)
+        assertEquals(5, tones.select(5).select(11).fallback)
     }
 
     @Test fun switchingChristmasTonesDoesNotForgetTheYearRoundChoice() {
