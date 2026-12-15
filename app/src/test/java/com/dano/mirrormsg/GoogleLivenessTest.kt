@@ -83,6 +83,38 @@ class GoogleLivenessTest {
     }
 
     @Test
+    fun aCheckThatFoundSomethingKeepsNoGap() {
+        assertEquals(0L, GoogleLiveness.gapMs(0))
+        assertEquals(GoogleLiveness.wakeGapMs(1), GoogleLiveness.gapMs(1))
+        assertEquals(3_600_000L, GoogleLiveness.gapMs(100))
+    }
+
+    @Test
+    fun theGraceIsShortWhileGoogleThrottles() {
+        assertEquals(10_000L, GoogleLiveness.graceMs(throttled = false, hot = false))
+        assertEquals(GoogleLiveness.FAST_MS, GoogleLiveness.graceMs(throttled = true, hot = false))
+        assertEquals(GoogleLiveness.FAST_MS, GoogleLiveness.graceMs(throttled = false, hot = true))
+    }
+
+    @Test
+    fun onlyAMessageAsNewAsTheNotificationsCountsAsDelivered() {
+        // A live text 19 s before the next one doesn't vouch for it.
+        assertFalse(GoogleLiveness.delivered(now - 19_000L, now))
+        assertTrue(GoogleLiveness.delivered(now, now))
+        assertTrue(GoogleLiveness.delivered(now + 500L, now))
+        assertTrue(GoogleLiveness.delivered(now - GoogleLiveness.MATCH_MS, now))
+        assertFalse(GoogleLiveness.delivered(now - GoogleLiveness.MATCH_MS - 1, now))
+        assertFalse(GoogleLiveness.delivered(0L, 0L))   // nothing delivered yet
+    }
+
+    @Test
+    fun libgmMicrosecondsBecomeMilliseconds() {
+        assertEquals(now, GoogleLiveness.toMs(now * 1000))
+        assertEquals(now, GoogleLiveness.toMs(now))
+        assertEquals(0L, GoogleLiveness.toMs(0L))
+    }
+
+    @Test
     fun channelIdsKeepNoDigits() {
         assertEquals("conversation_##_x", NotifFacts.maskDigits("conversation_42_x"))
         assertEquals(48, NotifFacts.maskDigits("a".repeat(100)).length)
