@@ -3561,6 +3561,36 @@ func (b *Bridge) ListConversations(count int) (string, error) {
 // (oldest LOADED message), falling back to the bridge's own oldest-seen if the
 // caller supplied none.
 func (b *Bridge) FetchMessages(threadKey string, count int64, cursorJSON string) (string, error) {
+	return b.fetchMessages(threadKey, count, cursorJSON, 0, "")
+}
+
+// HasCookiePicture reports whether a cookie attachment already has its download URL.
+func (b *Bridge) HasCookiePicture(mediaID string) bool {
+	b.imgMu.Lock()
+	defer b.imgMu.Unlock()
+	return b.imgURLs[mediaID].URL != ""
+}
+
+// FetchPicturePage refreshes one attachment page, including cookie messages in a
+// thread that has since switched to encryption. The caller already has its history.
+func (b *Bridge) FetchPicturePage(threadKey, mediaID, anchorID string, anchorMs int64, forward bool) (string, error) {
+	direction := int64(0)
+	if forward {
+		direction = 1
+	}
+	cursor, err := json.Marshal(fbPictureCursor{anchorID, anchorMs})
+	if err != nil {
+		return "", err
+	}
+	return b.fetchMessages(threadKey, 1, string(cursor), direction, mediaID)
+}
+
+type fbPictureCursor struct {
+	ID        string `json:"referenceMessageId"`
+	Timestamp int64  `json:"referenceTimestampMs"`
+}
+
+func (b *Bridge) fetchMessages(threadKey string, count int64, cursorJSON string, direction int64, mediaID string) (string, error) {
 	if b.client == nil {
 		return `{"messages":[]}`, nil
 	}
@@ -3573,7 +3603,7 @@ func (b *Bridge) FetchMessages(threadKey string, count int64, cursorJSON string)
 	// Lightspeed table, so a cookie FetchMessagesTask can never return it. Report
 	// exhaustion immediately rather than blocking the watch for the timeout. (This
 	// is the analog of upstream's ENCRYPTED_OVER_WA short-circuit.)
-	if _, isE2EE := b.e2eeJIDFor(tk); isE2EE {
+	if _, isE2EE := b.e2eeJIDFor(tk); isE2EE && mediaID == "" {
 		return fmt.Sprintf(`{"messages":[],"exhausted":true,"_dbg":"e2ee-thread tk=%d"}`, tk), nil
 	}
 
@@ -3631,15 +3661,27 @@ func (b *Bridge) FetchMessages(threadKey string, count int64, cursorJSON string)
 		b.bfMu.Unlock()
 	}()
 
+	requestCtx := b.ctx
+	if mediaID != "" {
+		var cancel context.CancelFunc
+		requestCtx, cancel = context.WithTimeout(b.ctx, 8*time.Second)
+		defer cancel()
+	}
 	fire := func(anchorId string, anchorTs int64) error {
-		_, e := b.client.ExecuteTasks(b.ctx, &socket.FetchMessagesTask{
+		resp, e := b.client.ExecuteTasks(requestCtx, &socket.FetchMessagesTask{
 			ThreadKey:            tk,
-			Direction:            0, // older than the reference point
+			Direction:            direction,
 			ReferenceTimestampMs: anchorTs,
 			ReferenceMessageId:   anchorId,
 			SyncGroup:            1,
 			Cursor:               pageCursor,
 		})
+		if e == nil && mediaID != "" && resp != nil {
+			// Some responses carry the attachments directly. The usual async
+			// delta goes through emitTableDeltas and the existing collector.
+			parts, _ := b.collectAttachments(resp)
+			b.collectStickers(resp, parts)
+		}
 		return e
 	}
 
@@ -3656,8 +3698,14 @@ func (b *Bridge) FetchMessages(threadKey string, count int64, cursorJSON string)
 
 Loop:
 	for {
+		if mediaID != "" && b.HasCookiePicture(mediaID) {
+			break
+		}
 		select {
 		case <-bf.pageCh:
+			if mediaID != "" {
+				break Loop
+			}
 			n, minId, minTs, hasMore, _ := bf.snapshot()
 			if !hasMore {
 				break Loop // reached the top of the thread
@@ -3675,7 +3723,7 @@ Loop:
 		case <-time.After(pageTimeout):
 			// No page within the window. Re-request once from the original anchor,
 			// then give up and return what we have (the phone retries on next scroll).
-			if reReq == 0 {
+			if reReq == 0 && mediaID == "" {
 				reReq++
 				_ = fire(refMsgId, refTs)
 				continue
@@ -3683,8 +3731,11 @@ Loop:
 			break Loop
 		case <-deadline:
 			break Loop
-		case <-b.ctx.Done():
-			return "", b.ctx.Err()
+		case <-requestCtx.Done():
+			if mediaID != "" {
+				break Loop
+			}
+			return "", requestCtx.Err()
 		}
 	}
 
@@ -3703,7 +3754,7 @@ Loop:
 	n, minId, minTs, hasMore, gotRange := bf.snapshot()
 	// Advance the fallback anchor so a later fetch arriving without a Kotlin cursor
 	// still pages from the new floor.
-	if minId != "" && minTs > 0 {
+	if mediaID == "" && minId != "" && minTs > 0 {
 		b.oldestMu.Lock()
 		b.oldestSeen[tk] = fbAnchor{MsgId: minId, TsMs: minTs}
 		b.oldestMu.Unlock()
