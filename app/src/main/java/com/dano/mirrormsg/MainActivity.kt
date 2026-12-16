@@ -2234,7 +2234,7 @@ class MainActivity : Activity() {
                 Schema.KEY_ACTIVE_SERVICE to PebbleDictionaryItem.Int32(activeIdx),
                 Schema.KEY_SERVICE_FLAGS  to PebbleDictionaryItem.Int32(serviceFlags),
                 Schema.KEY_NEWCHAT_MASK   to PebbleDictionaryItem.Int32(Mirror.newChatMask(this, entries)),
-                Schema.KEY_PHONE_VER      to PebbleDictionaryItem.Text(BuildConfig.VERSION_NAME.take(31))
+                Schema.KEY_PHONE_VER      to PebbleDictionaryItem.Text(BuildConfig.VERSION_NAME.take(23))
             )
             sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
             LogStore.i(TAG, "Pushed service list to watch: [${Pii.name(labels)}] active=$activeIdx flags=${Pii.num(serviceFlags)}")
