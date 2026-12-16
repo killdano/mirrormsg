@@ -1024,14 +1024,7 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
                     }
                 },
                 fetch = { anchor, forward ->
-                    val page = bridge.fetchPicturePage(conversationId, mediaId, anchor.id, anchor.ms, forward)
-                    // The backfill collector can receive a new message during the fetch.
-                    val rows = org.json.JSONObject(page).optJSONArray("messages")
-                    if (fbBridge === bridge && rows != null && rows.length() > 0) {
-                        val mapped = org.json.JSONArray()
-                        for (i in 0 until rows.length()) mapped.put(mapFlatMessage(rows.getJSONObject(i)))
-                        MessageStore.merge(ctx, conversationId, mapped)
-                    }
+                    bridge.fetchPicturePage(conversationId, mediaId, anchor.id, anchor.ms, forward)
                 })
         } catch (e: Exception) {
             LogStore.w(logTag, "Could not refresh a picture page: ${Pii.err(e.message)}")

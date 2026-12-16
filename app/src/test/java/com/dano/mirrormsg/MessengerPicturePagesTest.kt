@@ -12,9 +12,10 @@ class MessengerPicturePagesTest {
     private var reads = 0
 
     private fun request(id: String, stored: List<MessengerPicturePages.Row> = rows,
-                        owner: Any = session, cached: Boolean = false) {
+                        owner: Any = session, cached: Boolean = false, started: Boolean = true) {
         pages.refresh(owner, "thread", id, { time }, { cached }, { reads++; stored }) { row, forward ->
             fetches.add(row to forward)
+            started
         }
     }
 
@@ -25,6 +26,15 @@ class MessengerPicturePagesTest {
         request("mid.6")
         assertEquals(listOf(rows[14] to false), fetches)
         assertEquals(1, reads)
+    }
+
+    @Test fun aBusyHistoryCollectorAllowsTheNextPreviewToRetry() {
+        request("mid.3#2", started = false)
+        request("mid.3#1")
+        assertEquals(1, fetches.size)
+        time += 20_000
+        request("mid.3#1")
+        assertEquals(2, fetches.size)
     }
 
     @Test fun newestPictureUsesAnOlderAnchorAndForwardPage() {

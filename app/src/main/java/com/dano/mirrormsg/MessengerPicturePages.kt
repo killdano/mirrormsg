@@ -10,7 +10,7 @@ internal class MessengerPicturePages {
     @Synchronized
     fun refresh(session: Any, chat: String, mediaId: String, now: () -> Long,
                 hasPicture: () -> Boolean, messages: () -> List<Row>,
-                fetch: (Row, Boolean) -> Unit) {
+                fetch: (Row, Boolean) -> Boolean) {
         if (hasPicture()) return
         val id = mediaId.substringBefore('#')
         if (lastSession !== session || lastChat != chat) {
@@ -36,6 +36,9 @@ internal class MessengerPicturePages {
         }
         retryAfter.entries.removeAll { it.value <= time }
         for (row in rows.subList(start, end)) retryAfter[row.id] = time + 600_000
-        fetch(anchor, forward)
+        if (!fetch(anchor, forward)) {
+            // A normal history fetch may already own this chat. Try after it finishes.
+            for (row in rows.subList(start, end)) retryAfter[row.id] = time + 2_000
+        }
     }
 }
