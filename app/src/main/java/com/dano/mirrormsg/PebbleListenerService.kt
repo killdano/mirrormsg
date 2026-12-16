@@ -5433,6 +5433,8 @@ class PebbleListenerService : BasePebbleListenerService() {
             // The notification sound (step 91), for the switcher's sound row on a Time 2.
             putTone(frame, Schema.KEY_SOUND, Mirror.tones, roster = true)
             frame[Schema.KEY_TONE_VOL] = PebbleDictionaryItem.Int32(Mirror.toneVol + 1)
+            // This app's version, shown at the foot of the watch's account switcher.
+            frame[Schema.KEY_PHONE_VER] = PebbleDictionaryItem.Text(BuildConfig.VERSION_NAME.take(31))
             sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
             LogStore.i(TAG, "Reported services to watch: [${Pii.name(labels)}] active=$activeIdx flags=${Pii.num(serviceFlags)}")
         } catch (e: Exception) {

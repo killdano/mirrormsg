@@ -7,6 +7,7 @@
 - Google Messages texts reach the watch within seconds, not up to minutes, when Google slows its delivery.
 - Give up to five people their own watch notification sounds and link their chats across apps in Settings.
 - Choose from three new UFO sounds and two seasonal Christmas tones after updating MirrorMsg on your watch. Chirp and Theremin switch to Saucer.
+- Your watch can show which version of this app is connected, at the bottom of its account list.
 - On larger screens, quick replies, notification sound and picture quality expand right in Settings.
 - Look for the pinned note on your home screen. Discord and WhatsApp logos are visible again, and tablet network selection stays beside the list.
 - MirrorMsg no longer checks Google Messages again and again when the Messages app updates a notification without a new text, which saves battery overnight.

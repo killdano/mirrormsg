@@ -1240,6 +1240,9 @@ object Schema {
     val KEY_TONE_PACK: UInt       = 163u // phone->watch: low byte = preferred tone ID or 0.
                                         // With the roster, upper bits = last known tone mask.
                                         // watch->phone: bit i set for tone i.
+    val KEY_PHONE_VER: UInt       = 164u // phone->watch (with KEY_SERVICES): this app's versionName,
+                                        // which the watch shows beside its own version at the foot
+                                        // of the account switcher. Absent: the watch says unknown.
     // Contact photos (step 90): a chat-list row whose record carries a photo key (the
     // sixth field, 8 hex digits: Avatars.rowKey) shows the photo in its avatar's circle.
     val KEY_AV_REQ: UInt          = 135u // watch->phone, bytes: [u8 dd][u32 key]... the photos
