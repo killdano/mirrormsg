@@ -4,6 +4,7 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+- Choose Message cards in Settings to read new messages without losing your place on Time 2 and control music from Accounts.
 - Google Messages texts reach the watch within seconds, not up to minutes, when Google slows its delivery.
 - Give up to five people their own watch notification sounds and link their chats across apps in Settings.
 - Choose from three new UFO sounds and two seasonal Christmas tones after updating MirrorMsg on your watch. Chirp and Theremin switch to Saucer.

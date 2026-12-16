@@ -475,6 +475,13 @@ object LiveRouter {
         //   and onAppClosed (cleared), so a user browsing the convo list still
         //   gets real Pebble notifications.
         val watchOpen = Mirror.watchAppOpen
+        // A card leaves the active account, navigation stack and live chat alone.
+        // Losing the watch during delivery must not launch the app behind the user.
+        if (WatchCards.offer(ctx, ownerServiceId, convoId, sender, body.ifBlank {
+                if (hasImage) "Photo" else "New message"
+            }) {
+                postNotification(ctx, convoId, sender, body, groupName, hasImage, ownerServiceId, msgId, mediaRef)
+            }) return
         val sameChatOpen = watchOpen && convoId == Mirror.currentOpenConvoId
         val ian = when (mode) {
             Mirror.MODE_FORCE  -> true
