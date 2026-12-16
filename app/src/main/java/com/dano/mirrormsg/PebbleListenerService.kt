@@ -986,6 +986,11 @@ class PebbleListenerService : BasePebbleListenerService() {
         val diag = (data[Schema.KEY_DIAG] as? PebbleDictionaryItem.Text)?.value
         if (diag != null) {
             LogStore.i(TAG, "WATCH-DIAG: ${Pii.err(diag)}")
+            // The launch line, as numbers in a conn event: it outlives an idle window.
+            WatchOpens.launch(diag)?.let {
+                Diag.event("conn", "what" to "watch_launch", "reason" to it.reason,
+                    "ovl" to if (it.ovlOk) "ok" else "FAIL", "ms" to it.ms)
+            }
             return ReceiveResult.Ack
         }
 
@@ -5186,6 +5191,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         lastSpanSig = null   // a fresh watchapp holds no list yet
         LogStore.init(applicationContext)
         LogStore.i(TAG, "Watchapp opened — pushing conversations")
+        WatchOpens.opened()
         Diag.event("conn", "what" to "app_open")
         scope.launch { pushConversations() }
     }
@@ -5819,7 +5825,8 @@ class PebbleListenerService : BasePebbleListenerService() {
             // A chat opened from a map app's message card no longer brings it back.
             MapCard.onWatchAppClosed()
             LogStore.i(TAG, "Watchapp closed")
-            Diag.event("conn", "what" to "app_closed")
+            val open = WatchOpens.closed()
+            Diag.event("conn", "what" to "app_closed", "openMs" to open.openMs, "forced" to open.forced)
         } else {
             CardHosts.onClosed(watchappUUID)
         }

@@ -357,6 +357,7 @@ class MainActivity : Activity() {
                 // Set the open-convo target so the watch lands on this thread.
                 Mirror.currentOpenConvoId = convoId
                 val closes = Mirror.watchCloses
+                WatchOpens.phoneAsked()
                 val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
                 LogStore.i(TAG, "startAppOnTheWatch -> $launched")
                 // Give the watchapp a moment to boot, then push this thread: on its own
@@ -2141,6 +2142,7 @@ class MainActivity : Activity() {
                 val count = minOf(arr.length(), MAX_CONVOS)
 
                 val sender = Mirror.sender(this@MainActivity)
+                WatchOpens.phoneAsked()
                 val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
                 if (launched == null) { setStatus("Pebble app unreachable"); return@launch }
                 if (launched.isEmpty()) { setStatus("No watch connected"); return@launch }
