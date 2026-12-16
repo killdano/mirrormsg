@@ -882,6 +882,7 @@ object LiveRouter {
         val sameChat = Mirror.watchAppOpen && Mirror.currentOpenConvoId == convoId
         Mirror.currentOpenConvoId = convoId
         val wasOpen = Mirror.watchAppOpen
+        WatchOpens.phoneAsked()
         val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
         LogStore.i(TAG, "forceOpenWatch startAppOnTheWatch -> $launched (view=$openView, owner=$ownerServiceId, wasOpen=$wasOpen)")
         // An empty answer means no connected watch took the launch (out of range,

@@ -48,6 +48,7 @@ class OpenWatchReceiver : BroadcastReceiver() {
                 val sender = Mirror.sender(appCtx)
                 Mirror.currentOpenConvoId = convoId
                 val closes = Mirror.watchCloses
+                WatchOpens.phoneAsked()
                 val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
                 LogStore.i("MirrorMsgSpike", "Receiver startAppOnTheWatch -> $launched")
                 delay(1200)
