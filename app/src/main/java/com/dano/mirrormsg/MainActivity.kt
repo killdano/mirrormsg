@@ -1844,10 +1844,11 @@ class MainActivity : Activity() {
         if (Mirror.messageCards) {
             addDivider(options, p)
             options.addView(ui.copy("Message cards", "While MirrorMsg is open on Time 2. Change this in Settings."))
-        } else if (Mirror.notifyMode == Mirror.MODE_NOTIFY || Mirror.notifyMode == Mirror.MODE_HYBRID) {
+        }
+        if (Mirror.notifyMode == Mirror.MODE_NOTIFY || Mirror.notifyMode == Mirror.MODE_HYBRID) {
             addDivider(options, p)
             val hybrid = Mirror.notifyMode == Mirror.MODE_HYBRID
-            addToggleRow(options, p, "While MirrorMsg is open",
+            addToggleRow(options, p, if (Mirror.messageCards) "On watches without cards" else "While MirrorMsg is open",
                 "Show an in-app notification while the watch app is open.",
                 if (hybrid) Mirror.hybridIanWhenOpen else Mirror.notifyIanWhenOpen) { on ->
                 if (hybrid) Mirror.setHybridIanWhenOpen(this, on)
