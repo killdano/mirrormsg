@@ -4040,6 +4040,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 maxW, maxH, gifMax, q,
                 gifFps, gifBytes, startRung, clipEdge)
         else if (mediaID.isNotEmpty()) {
+            svc.prepareWatchPicture(convoId, mediaID)
             val env = svc.downloadMediaForWatch(mediaID, decryptionKeyB64,
                 maxW, maxH, gifMax, q,
                 gifFps, 0, gifBytes, startRung)
@@ -4116,6 +4117,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             d?.toString() ?: ""
         } else if (mediaID.isNotEmpty()) {
             LogStore.i(TAG, "Downloading image for msg $msgIdx, mediaID=$mediaID (full=$full w=${Pii.num(maxW)} cur=$curBudget max=$maxBudget)")
+            svc.prepareWatchPicture(convoId, mediaID)
             val r = svc.downloadImage(
                 mediaID, decryptionKeyB64, maxW, maxH, maxBytes, q)
             // Discord holds its picture links in memory only (see DiscordService.

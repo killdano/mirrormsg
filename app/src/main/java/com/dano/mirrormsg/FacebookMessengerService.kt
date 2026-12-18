@@ -1026,6 +1026,30 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
 
     override fun replyTokenFor(conversationId: String): String = ""  // FB has no routing
 
+    private val picturePages = MessengerPicturePages()
+
+    override fun prepareWatchPicture(conversationId: String, mediaId: String) {
+        if (!mediaId.startsWith("mid.")) return
+        val bridge = fbBridge ?: return
+        if (bridge.hasCookiePicture(mediaId)) return
+        try {
+            picturePages.refresh(bridge, conversationId, mediaId, android.os.SystemClock::elapsedRealtime,
+                hasPicture = { bridge.hasCookiePicture(mediaId) },
+                messages = {
+                    val stored = MessageStore.load(ctx, conversationId)
+                    (0 until stored.length()).mapNotNull { i ->
+                        val row = stored.optJSONObject(i) ?: return@mapNotNull null
+                        MessengerPicturePages.Row(row.optString("messageID"), row.optLong("timestamp"))
+                    }
+                },
+                fetch = { anchor, forward ->
+                    bridge.fetchPicturePage(conversationId, mediaId, anchor.id, anchor.ms, forward)
+                })
+        } catch (e: Exception) {
+            LogStore.w(logTag, "Could not refresh a picture page: ${Pii.err(e.message)}")
+        }
+    }
+
     override fun downloadImage(
         mediaId: String, decryptionKeyB64: String,
         maxW: Int, maxH: Int, maxBytes: Int, quality: Int

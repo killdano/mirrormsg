@@ -4,6 +4,7 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+- Messenger can reload pictures and albums on the watch after the phone app restarts.
 - Google Messages texts reach the watch within seconds, not up to minutes, when Google slows its delivery.
 - Give up to five people their own watch notification sounds and link their chats across apps in Settings.
 - Choose from three new UFO sounds and two seasonal Christmas tones after updating MirrorMsg on your watch. Chirp and Theremin switch to Saucer.

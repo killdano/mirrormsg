@@ -310,6 +310,9 @@ interface MessagingService {
      */
     fun detailText(conversationId: String, messageId: String, fullText: String): String = fullText
 
+    /** Restore transient attachment metadata for this chat before a watch picture download. */
+    fun prepareWatchPicture(conversationId: String, mediaId: String) {}
+
     /** Download+scale a media image for the watch. Returns the bridge's JSON. */
     fun downloadImage(
         mediaId: String, decryptionKeyB64: String,
