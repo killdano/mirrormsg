@@ -374,6 +374,23 @@ class PebbleListenerService : BasePebbleListenerService() {
         }
     }
 
+    // Only touch watches running a compatible version ask. A request can arrive
+    // before onAppOpened. Serialize replies with live changes, reading the latest
+    // value inside the lock so an old retry cannot undo a newer toggle.
+    @Volatile private var smartLockRequested = false
+    private val smartLockMutex = Mutex()
+
+    fun sendSmartLock() {
+        if (!smartLockRequested) return
+        scope.launch {
+            smartLockMutex.withLock {
+                if (!smartLockRequested) return@withLock
+                val value = PebbleDictionaryItem.Int32(if (Mirror.smartLock) 1 else 0)
+                sendImgFrame(Mirror.sender(this@PebbleListenerService), mapOf(Schema.KEY_SMART_LOCK to value))
+            }
+        }
+    }
+
     override fun onDestroy() {
         if (instance === this) instance = null
         super.onDestroy()
@@ -864,6 +881,12 @@ class PebbleListenerService : BasePebbleListenerService() {
                 return ReceiveResult.Ack
             }
             return ReceiveResult.Nack
+        }
+
+        if ((data[Schema.KEY_SMART_LOCK] as? PebbleDictionaryItem.Int32)?.value == -1) {
+            smartLockRequested = true
+            sendSmartLock()
+            return ReceiveResult.Ack
         }
 
         // Watch-reported display width (144 Basalt / 200 Emery), stamped on the
@@ -5813,6 +5836,7 @@ class PebbleListenerService : BasePebbleListenerService() {
 
     override fun onAppClosed(watchappUUID: UUID, watch: WatchIdentifier) {
         if (watchappUUID == Schema.WATCH_UUID) {
+            smartLockRequested = false
             Mirror.watchCloses++
             Mirror.watchAppOpen = false
             lastSpanSig = null
