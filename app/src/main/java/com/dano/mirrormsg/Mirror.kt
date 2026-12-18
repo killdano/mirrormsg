@@ -560,6 +560,7 @@ object Mirror {
             prefs.getInt("nightModeSetting", NIGHT_OFF).coerceIn(NIGHT_OFF, NIGHT_AUTO)
             else if (prefs.getBoolean("nightMode", false)) NIGHT_ON else NIGHT_OFF
         watchCalls = prefs.getBoolean("watchCalls", false)
+        smartLock = prefs.getBoolean("smartLock", false)
         emojiSubstitution = prefs.getBoolean("emojiSubstitution", false)
         EmojiSub.enabled = emojiSubstitution
         lastWatchW = prefs.getInt("lastWatchW", 0)
@@ -717,6 +718,15 @@ object Mirror {
         EmojiSub.enabled = enabled
         ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
             .edit().putBoolean("emojiSubstitution", enabled).apply()
+    }
+
+    @Volatile var smartLock: Boolean = false
+        private set
+
+    fun setSmartLock(ctx: Context, on: Boolean) {
+        smartLock = on
+        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
+            .edit().putBoolean("smartLock", on).apply()
     }
 
     fun setVideoSoundLow(ctx: Context, low: Boolean) {
@@ -1240,6 +1250,7 @@ object Schema {
     val KEY_TONE_PACK: UInt       = 163u // phone->watch: low byte = preferred tone ID or 0.
                                         // With the roster, upper bits = last known tone mask.
                                         // watch->phone: bit i set for tone i.
+    val KEY_SMART_LOCK: UInt      = 165u // Watch requests with -1 at launch. Phone replies 0 off / 1 on.
     val KEY_PHONE_VER: UInt       = 164u // phone->watch (with KEY_SERVICES): this app's versionName,
                                         // which the watch shows beside its own version at the foot
                                         // of the account switcher. Absent: the watch says unknown.

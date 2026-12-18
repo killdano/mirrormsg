@@ -934,6 +934,14 @@ class MainActivity : Activity() {
             Mirror.setNightSetting(this, night[pick])
             PebbleListenerService.instance?.sendNightMode("setting")
         }
+        addDivider(display, p)
+        addToggleRow(display, p, "Smart lock",
+            "On Time 2 and Round 2, lock touch when a notification opens MirrorMsg or after " +
+                "60 seconds without a touch or button press. Press any button to unlock.",
+            Mirror.smartLock) { on ->
+            Mirror.setSmartLock(this, on)
+            PebbleListenerService.instance?.sendSmartLock()
+        }
         c.addView(display)
 
         sectionLabel(media, p, "Sound", first = media !== c)
