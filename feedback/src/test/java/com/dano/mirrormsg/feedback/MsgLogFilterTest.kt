@@ -128,6 +128,103 @@ class MsgLogFilterTest {
         assertEquals("reply.sent 1.5", full("reply.sent 1.5"))
     }
 
+    /** The app's own words in the lines below, as the build's word list would hold them. */
+    private val measureWords = words + LogWords.WATCH + setOf(
+        "watch", "diag", "streamed", "blob", "rows", "contact", "photos", "asked", "at", "chunk", "seq",
+        "gzip", "compress", "msg", "banded", "recording", "on", "owner", "upload", "every", "patch", "crop",
+        "lv", "video", "rung",
+    )
+
+    @Test
+    fun aNumberKeepsItsUnitOrLabel() {
+        for (line in listOf(
+            "Streamed convo blob 3/4 20 rows, 1512B",
+            "Contact photos: 4 asked at 96px",
+            "chunk seq=10 sent, 1423B (702B gzip)",
+            "COMPRESS msg 0 (banded x3)",
+            "recording on (owner), upload every 300s",
+            "PATCH 7: crop 120x90 of 800x600 lv2 d6 in 1.5s",
+            "VIDEO 1280x720 4200ms rung 2 96x54 12fps 64c",
+            "sent 12KB of 3MB 2x",
+        )) {
+            assertEquals(line, MsgLogFilter.line(line, full = true, words = measureWords))
+            assertEquals(line, MsgLogFilter.line(line, full = false, words = measureWords))
+        }
+    }
+
+    @Test
+    fun theWatchTouchAndLaunchLinesArriveWhole() {
+        for (diag in listOf(
+            "BAR scroll 0 -109 412ms y18 n3 g250 j0 i0",
+            "BAR tap -2 -2 96ms y-4 n1 g-1 j0 i2",
+            "BAR go 40 1 380ms y52 n9 g1200 j1 i0",
+            "BAR back 12 0 150ms y9 n2 g64 j0 i0",
+            "BAR none 0 0 20ms y0 n0 g-1 j0 i0",
+            "LAUNCH reason=2 ovl=ok 48ms",
+            "LAUNCH reason=1 ovl=FAIL 0ms",
+        )) {
+            // The watch's text is tagged as error text (Pii.err).
+            val line = "WATCH-DIAG: " + tag('E', diag)
+            assertEquals("WATCH-DIAG: $diag", MsgLogFilter.line(line, full = true, words = measureWords))
+            assertEquals(
+                "WATCH-DIAG: [error len=${diag.length}]",
+                MsgLogFilter.line(line, full = false, words = measureWords),
+            )
+        }
+    }
+
+    /** Every diagnostic line the watch sends, with made-up numbers. */
+    @Test
+    fun theWatchWordListCoversItsLines() {
+        val w = LogWords.WATCH.toSet()
+        for (diag in listOf(
+            "IMG watchdog cleared stuck transfer",
+            "VID end forced",
+            "GIFFAIL table",
+            "MP media left 2 after detail",
+            "GIFFAIL frame 3 len=900 used=4000 of 5000",
+            "HEAP free=30112 low=20000 thumbs=3 pool=2 med=1 cache=4 ev=0 ovl=1 ovf=0",
+            "HEAP free=9000 low=8000 used=40000 thumbs=2 ovl=1 ovr=0 ovf=0",
+            "LAUNCH reason=2 ovl=ok 48ms",
+            "BAR scroll 0 -109 412ms y18 n3 g250 j0 i0",
+            "BAR go 40 1 380ms y-52 n9 g-1 j1 i0",
+            "BAR back 12 0 150ms y9 n2 g64 j0 i0",
+            "BAR tap -2 -2 96ms y-4 n1 g-1 j0 i2",
+            "BAR none 0 0 20ms y0 n0 g-1 j0 i0",
+            "START 3/7 stale (want 4/7)",
+            "START 3 IGNORED busy=2",
+            "START 3 REJECT have=1 in=2",
+            "IMG SKIP 200x228 need=45600 free=30112",
+            "COMP FAIL enc=1200 free=900",
+            "IMGSTR 200x150 d=6 gbpr=100 tight=1 use=2 phone=1",
+            "ALLOC FAIL 200x150 free=900",
+            "GIFFAIL 96x96 d=4 n=12 ar=30000 room=20000",
+            "GIFOK 96x96 d=4 n=12 ar=30000 bm=9000 fr=4",
+            "built FULL 3 (detail_idx=3 full=1)",
+            "IMG idx=3 200x150 stride=100 recv=15000 total=15000 built=1",
+            "AUD busy 1 st 2",
+            "AUD full left 3",
+            "FT free heap=30112",
+            "FT n=4096 heap=30112",
+            "VOICE pool kept 2048",
+            "VOICE pool 2048 of 8192",
+            "VOICE no session (heap 30112)",
+        )) {
+            assertEquals(diag, MsgLogFilter.line(diag, full = true, words = w))
+        }
+    }
+
+    @Test
+    fun aNumberInsideAWordIsStillShaped() {
+        // Only the fixed units and labels stay: nothing a message is written in.
+        assertEquals("xxx x9 xx9 9xxx 9xx x9 9xx", full("see b4 gr8 2day 4pm w8 2nd"))
+        assertEquals("x9 9x 9xxxxx 9x9x", full("u2 4u 5items 4x4x"))
+        // A long number stays a shape with a unit or a label on it too.
+        assertEquals("convo 9999999xx x9999999 9999999x999", full("convo 5550001ms y5550001 5550001x228"))
+        assertEquals("convo 99999999999X", full("convo 15550001234B"))
+        assertEquals("convo [id] [id]", redacted("convo 2day 5550001ms"))
+    }
+
     @Test
     fun nothingPrivateSurvivesInAnyMode() {
         val secret = "Dinner at Placeholder Bistro tonight"
