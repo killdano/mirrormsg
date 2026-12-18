@@ -116,13 +116,32 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
     @Volatile private var renameRefresh: Job? = null
     private val MSG_CACHE_PER_THREAD = 60
 
+    // The bridge's table-update events, counted for one summary line in place of
+    // a line each (FbEventLog). The line is written when a message or a chat
+    // update follows, or a minute after the first one counted.
+    private val syncTimer by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    private val eventLog = FbEventLog(::armSyncTimer)
+
+    private fun armSyncTimer() {
+        syncTimer.postDelayed({ logSync(eventLog.timerFired()) }, FbEventLog.SUMMARY_MS)
+    }
+
+    private fun logSync(s: FbEventLog.Summary?) {
+        if (s != null) LogStore.i(logTag, "FB sync: ${s.eventCount} events, ${s.tableCount} table updates")
+    }
+
     // The event sink that forwards Facebook bridge events into the same handling
     // path the app uses. For now it logs + stores; wiring it into the live
     // notification/watch path is done where the core consumes service events.
     private val sink = object : FbEventSink {
         override fun onEvent(eventType: String, jsonPayload: String) {
             ConnDiag.bridgeEvent(id, eventType, jsonPayload)   // diagnostic logs: connection
-            LogStore.i(logTag, "FB EVENT $eventType ${Pii.err(logSafe(jsonPayload))}")
+            // The two table-update events are only counted (one "FB sync" line
+            // for a run of them, see FbEventLog); every other event keeps its line.
+            if (!eventLog.count(eventType)) {
+                if (FbEventLog.endsBurst(eventType)) logSync(eventLog.take())
+                LogStore.i(logTag, "FB EVENT ${FbEventLog.word(eventType)} ${Pii.err(logSafe(jsonPayload))}")
+            }
             when (eventType) {
                 "READY" -> {
                     try {

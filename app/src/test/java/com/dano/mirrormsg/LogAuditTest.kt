@@ -130,6 +130,8 @@ internal object LogAudit {
         // Tagged where it's made (MapCardRules.logWord: a code word or "unknown").
         Regex("""^Pii\."""),
         Regex("""^MapCardRules\.logWord\("""),
+        // A bridge event type: one of the bridge's fixed names, else tagged (FbEventLog.word).
+        Regex("""^FbEventLog\.word\("""),
         // Counts, lengths, sizes, times and arithmetic (only numbers have - * / %).
         Regex("""(?:\.size|\.length|\.lastIndex|\.size\(\)|\.length\(\)|\.count\(\)|\.count \{.*\})$"""),
         Regex("""\S\s[-*/%]\s\S"""),
