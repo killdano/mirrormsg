@@ -888,6 +888,18 @@ class PebbleListenerService : BasePebbleListenerService() {
             Mirror.watchFullRoom = (data[Schema.KEY_FULL_ROOM] as? PebbleDictionaryItem.Int32)?.value ?: 0
         }
 
+        (data[Schema.KEY_REQ_CAPS] as? PebbleDictionaryItem.Int32)?.let {
+            WatchCards.capabilities(applicationContext, it.value, data.size == 1)
+            if (data.size == 1) return ReceiveResult.Ack
+        }
+        (data[Schema.KEY_CARD_EVENT] as? PebbleDictionaryItem.Int32)?.let {
+            WatchCards.event(applicationContext, it.value)
+            return ReceiveResult.Ack
+        }
+        (data[Schema.KEY_MUSIC_ACTION] as? PebbleDictionaryItem.Int32)?.let {
+            WatchCards.volume(applicationContext, it.value)
+            return ReceiveResult.Ack
+        }
         val reqHash = (data[KEY_REQ_HASH] as? PebbleDictionaryItem.Int32)?.value ?: 0
         if (Media.engine.onWatchMessage(this, data, reqHash)) return ReceiveResult.Ack
 
@@ -5187,6 +5199,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             return
         }
         Mirror.watchOpens++
+        WatchCards.reset()
         Mirror.watchAppOpen = true
         lastSpanSig = null   // a fresh watchapp holds no list yet
         LogStore.init(applicationContext)
@@ -5815,6 +5828,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         if (watchappUUID == Schema.WATCH_UUID) {
             Mirror.watchCloses++
             Mirror.watchAppOpen = false
+            WatchCards.reset()
             lastSpanSig = null
             // No convo can be open on a closed watchapp. Clearing stops the
             // debounced live repaint from streaming fresh spans at a dead app

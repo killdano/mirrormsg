@@ -926,6 +926,13 @@ class MainActivity : Activity() {
             if (on) requestCallPermissions()
         }
         c.addView(messages)
+        sectionLabel(c, p, "While MirrorMsg is open")
+        val cards = card(p)
+        addChoiceRow(cards, p, "New messages",
+            "Message cards keep your place on Time 2 and add music controls. In-app notification opens the message when your notification settings call for it.",
+            listOf("In-app notification", "Message cards"), if (Mirror.messageCards) 1 else 0,
+            stacked = true) { index -> Mirror.setMessageCards(this, index == 1) }
+        c.addView(cards)
         sectionLabel(c, p, "Watch display")
         val display = card(p)
         val night = listOf(Mirror.NIGHT_AUTO, Mirror.NIGHT_ON, Mirror.NIGHT_OFF)
@@ -1835,10 +1842,14 @@ class MainActivity : Activity() {
             Mirror.setNotifyMode(this, modes[index])
             renderHome()
         }
+        if (Mirror.messageCards) {
+            addDivider(options, p)
+            options.addView(ui.copy("Message cards", "While MirrorMsg is open on Time 2. Change this in Settings."))
+        }
         if (Mirror.notifyMode == Mirror.MODE_NOTIFY || Mirror.notifyMode == Mirror.MODE_HYBRID) {
             addDivider(options, p)
             val hybrid = Mirror.notifyMode == Mirror.MODE_HYBRID
-            addToggleRow(options, p, "While MirrorMsg is open",
+            addToggleRow(options, p, if (Mirror.messageCards) "On watches without cards" else "While MirrorMsg is open",
                 "Show an in-app notification while the watch app is open.",
                 if (hybrid) Mirror.hybridIanWhenOpen else Mirror.notifyIanWhenOpen) { on ->
                 if (hybrid) Mirror.setHybridIanWhenOpen(this, on)

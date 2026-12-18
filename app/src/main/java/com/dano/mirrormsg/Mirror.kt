@@ -368,6 +368,8 @@ object Mirror {
     const val MODE_FORCE  = 2   // UI label: "In-app notification"
     const val MODE_HYBRID = 3
     @Volatile var notifyMode: Int = MODE_NOTIFY
+    @Volatile var messageCards = false
+        private set
 
     // Sub-option of Notification mode: when the watchapp is OPEN, deliver
     // notify-worthy messages as IANs instead of Pebble notifications (closed ->
@@ -576,6 +578,7 @@ object Mirror {
         }
         toneVol = prefs.getInt("toneVol", 2).coerceIn(0, TONE_VOL_NAMES.size - 1)
         notifyMode = prefs.getInt("notifyMode", MODE_NOTIFY)
+        messageCards = prefs.getBoolean("messageCards", false)
         notifyIanWhenOpen = prefs.getBoolean("notifyIanWhenOpen", false)
         hybridIanWhenOpen = prefs.getBoolean("hybridIanWhenOpen", false)
         thumbLimit = prefs.getInt("thumbLimit", 4).coerceIn(0, 8)
@@ -656,6 +659,13 @@ object Mirror {
         heapGuard = bytes.coerceIn(0, 6000)
         ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
             .edit().putInt("heapGuard", heapGuard).apply()
+    }
+
+    fun setMessageCards(ctx: Context, enabled: Boolean) {
+        messageCards = enabled
+        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
+            .edit().putBoolean("messageCards", enabled).apply()
+        WatchCards.configure(ctx)
     }
 
     fun setNotifyMode(ctx: Context, mode: Int) {
@@ -944,6 +954,7 @@ object Schema {
     const val IMGCAP_CALL = 16       //   calls: a Call row in its reply menu (KEY_THREAD_CALL)
     const val IMGCAP_REACT = 32      //   reactions come only as KEY_REQ_REACT: an emoji in
                                      //   a reply (KEY_REPLY_TEXT) is text, never a reaction
+    const val IMGCAP_CARD = 64       //   can receive message cards inside this watch app
     const val IMGCAP_CARD_OPEN = 128 //   a card tapped on a map app opens that message's
                                      //   enhanced view (KEY_OPEN_MSG)
     const val IMGCAP_VOICE_MSG = 256 //   voice messages: a Voice message row in its reply
@@ -1091,6 +1102,10 @@ object Schema {
     val KEY_ACTIVE_SERVICE: UInt = 56u    // phone->watch: index of the active service
     val KEY_HEAP_GUARD: UInt = 57u        // phone->watch (convo frame): low-heap byte floor (0=off)
     val KEY_REQ_SERVICE: UInt   = 57u     // watch->phone: switch to service index N
+    val KEY_MUSIC_STATE: UInt = 154u   // PKJS -> watch, state or artwork
+    val KEY_MUSIC_ACTION: UInt = 155u  // watch -> PKJS, Android handles volume
+    val KEY_CARD_FRAME: UInt = 156u    // phone -> watch, bytes (CardRing)
+    val KEY_CARD_EVENT: UInt = 157u    // watch -> phone, token << 8 | action
     val KEY_OPEN_MSG: UInt = 158u         // phone->watch (OP_MSG force-open, VIEW_ENHANCED; only to a
                                           // watch that says IMGCAP_CARD_OPEN): FNV-1a of the stable
                                           // id (thread field 10) of the message a map app's card was
