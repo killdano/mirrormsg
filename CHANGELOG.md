@@ -7,7 +7,7 @@
 - Google Messages texts reach the watch within seconds, not up to minutes, when Google slows its delivery.
 - Give up to five people their own watch notification sounds and link their chats across apps in Settings.
 - Choose from three new UFO sounds and two seasonal Christmas tones after updating MirrorMsg on your watch. Chirp and Theremin switch to Saucer.
-- Turn on Smart lock in Watch display to prevent accidental touches on Time 2 and Round 2. Press any button to unlock.
+- Smart lock is on by default on Time 2 and Round 2 to prevent accidental touches. Press any button to unlock, or turn it off under Watch display.
 - Your watch can show which version of this app is connected, at the bottom of its account list.
 - On larger screens, quick replies, notification sound and picture quality expand right in Settings.
 - Look for the pinned note on your home screen. Discord and WhatsApp logos are visible again, and tablet network selection stays beside the list.

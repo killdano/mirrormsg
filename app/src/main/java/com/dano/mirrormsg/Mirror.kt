@@ -560,7 +560,7 @@ object Mirror {
             prefs.getInt("nightModeSetting", NIGHT_OFF).coerceIn(NIGHT_OFF, NIGHT_AUTO)
             else if (prefs.getBoolean("nightMode", false)) NIGHT_ON else NIGHT_OFF
         watchCalls = prefs.getBoolean("watchCalls", false)
-        smartLock = prefs.getBoolean("smartLock", false)
+        smartLock = prefs.getBoolean("smartLock", DEFAULT_SMART_LOCK)
         emojiSubstitution = prefs.getBoolean("emojiSubstitution", false)
         EmojiSub.enabled = emojiSubstitution
         lastWatchW = prefs.getInt("lastWatchW", 0)
@@ -720,7 +720,8 @@ object Mirror {
             .edit().putBoolean("emojiSubstitution", enabled).apply()
     }
 
-    @Volatile var smartLock: Boolean = false
+    private const val DEFAULT_SMART_LOCK = true
+    @Volatile var smartLock: Boolean = DEFAULT_SMART_LOCK
         private set
 
     fun setSmartLock(ctx: Context, on: Boolean) {
