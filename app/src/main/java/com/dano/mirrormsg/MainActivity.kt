@@ -937,7 +937,8 @@ class MainActivity : Activity() {
         addDivider(display, p)
         addToggleRow(display, p, "Smart lock",
             "On Time 2 and Round 2, lock touch when a notification opens MirrorMsg or after " +
-                "60 seconds without a touch or button press. Press any button to unlock.",
+                "60 seconds without a touch or button press. Any button unlocks touch and works " +
+                "as usual. While the padlock is visible, the first press only unlocks.",
             Mirror.smartLock) { on ->
             Mirror.setSmartLock(this, on)
             PebbleListenerService.instance?.sendSmartLock()
