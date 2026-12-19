@@ -4,6 +4,9 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+- Google Messages texts that arrive while the phone has been idle for a long time no longer reach the watch late, when MirrorMsg has notification access.
+- Google Messages texts reach the watch within seconds, not up to minutes, when Google slows its delivery.
+
 ## 1.4.0 (2026-12-17)
 
 - While the watch app is open, busy group chats (muted ones too) no longer make the phone send the chat list to the watch again and again; it is sent when it has really changed, at most every few seconds.
