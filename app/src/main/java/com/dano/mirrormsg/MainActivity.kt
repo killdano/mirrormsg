@@ -100,6 +100,7 @@ class MainActivity : Activity() {
 
     private val sink = object : EventSink {
         override fun onEvent(eventType: String, jsonPayload: String) {
+            GoogleLiveness.onBridgeEvent(eventType, jsonPayload)
             when (eventType) {
                 "PAIR_EMOJI" -> {
                     LogStore.w(TAG, ">>> Confirm THIS emoji on your phone: $jsonPayload")
