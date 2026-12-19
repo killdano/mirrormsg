@@ -388,6 +388,7 @@ object MirrorConnections {
      */
     private fun headlessSink(ctx: Context) = object : EventSink {
         override fun onEvent(eventType: String, jsonPayload: String) {
+            GoogleLiveness.onBridgeEvent(eventType, jsonPayload)
             when (eventType) {
                 "MESSAGE" -> {
                     LogStore.i(TAG, "MESSAGE $jsonPayload")
