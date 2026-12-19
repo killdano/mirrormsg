@@ -4,6 +4,7 @@
 
 <!-- One line per user-visible change, in plain words. -->
 - After you sign back in to Google Messages, the watch shows your Google chats instead of an empty list, and opening the watch app brings its chat list up to date.
+- Google Messages pairing no longer stops with "Pairing didn't finish" right after the emoji appears.
 
 - Google Messages texts that arrive while the phone has been idle for a long time no longer reach the watch late, when MirrorMsg has notification access.
 - Google Messages texts reach the watch within seconds, not up to minutes, when Google slows its delivery.
