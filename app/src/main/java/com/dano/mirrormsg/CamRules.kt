@@ -9,7 +9,7 @@ import java.security.MessageDigest
  *
  * The caller never supplies text or a recipient: only a link token, the link kind, a
  * sport, a first name and an activity id, each checked against an exact pattern. The
- * message is one of three fixed templates below, sent to the chats the user picked in
+ * message is one of four fixed templates below, sent to the chats the user picked in
  * MirrorMsg's own picker.
  */
 object CamRules {
@@ -49,8 +49,13 @@ object CamRules {
     const val KIND_PERSON = "person"
     const val KIND_PUBLIC = "public"
     const val KIND_HELP = "help"
+    /** "Posted a photo", to one picked person (Dash asks only when they haven't opened the page). */
+    const val KIND_PHOTO = "photo"
     const val LINK_CAM = "cam"
     const val LINK_LIVE = "live"
+    /** [Request.hourly]'s two rules; also their line tags in [CamLedger.encode]. */
+    const val HOURLY_LINK = 'C'
+    const val HOURLY_PHOTO = 'P'
 
     /** Distinct activities that may send in any 24 hours. */
     const val MAX_ACTIVITIES_PER_DAY = 5
@@ -84,10 +89,19 @@ object CamRules {
         val actId: String,
         val delivery: String? = null,
     ) {
-        /** Sent at most once per this key. */
-        val key: String get() = if (delivery == null || delivery == AUTO) "$actId|$kind|$slot"
+        /** Sent at most once per this key. A photo text is once per activity and person, whatever [delivery] says. */
+        val key: String get() = if (delivery == null || delivery == AUTO || kind == KIND_PHOTO) "$actId|$kind|$slot"
                                 else "$actId|$kind|$slot|$delivery"
-        val automatic: Boolean get() = delivery == AUTO && kind != KIND_HELP
+        /**
+         * The once-an-hour-per-chat rule it falls under: [HOURLY_LINK] for an automatic
+         * link, [HOURLY_PHOTO] for a photo text (counted apart, so it can follow the
+         * activity's own link), null for a send the user asked for and for help.
+         */
+        val hourly: Char? get() = when {
+            kind == KIND_PHOTO -> HOURLY_PHOTO
+            kind != KIND_HELP && delivery == AUTO -> HOURLY_LINK
+            else -> null
+        }
         /** The picked chats it goes to: the slot's, or the standing list (null). */
         val listSlot: String? get() = if (kind == KIND_PUBLIC) null else slot
 
@@ -97,13 +111,13 @@ object CamRules {
 
     /**
      * The request whose string fields [get] returns by key, or null when any field is
-     * missing or doesn't match its pattern. A person's and a help message's link is
-     * always a /cam/ link, the public one always /live/.
+     * missing or doesn't match its pattern. A person's, a help message's and a photo
+     * text's link is always a /cam/ link, the public one always /live/.
      */
     fun parse(get: (String) -> String?): Request? {
         val kind = get(KEY_KIND)
         val wantLink = when (kind) {
-            KIND_PERSON, KIND_HELP -> LINK_CAM
+            KIND_PERSON, KIND_HELP, KIND_PHOTO -> LINK_CAM
             KIND_PUBLIC -> LINK_LIVE
             else -> return null
         }
@@ -118,8 +132,10 @@ object CamRules {
         return Request(kind, slot, linkKind, token, sport, firstName, actId, delivery)
     }
 
-    /** The message for [r]: one of the three fixed templates, nothing else. */
+    /** The message for [r]: one of the four fixed templates, nothing else. */
     fun text(r: Request): String = when (r.kind) {
+        KIND_PHOTO ->
+            "${r.firstName} posted a photo from ${outing(r.sport)}. See it on my Dash Cam: https://mirrormap.app/cam/${r.token}"
         KIND_HELP ->
             "${r.firstName} pressed Need help on Dash Cam. See where: https://mirrormap.app/cam/${r.token}"
         KIND_PUBLIC ->
@@ -157,7 +173,14 @@ class CamLedger {
     private val activities = LinkedHashMap<String, Long>()      // actId -> first send
     private val sent = LinkedHashMap<String, Sent>()            // Request.key -> chats sent
 
-    private val lastAutomatic = mutableMapOf<String, Long>()
+    private val lastAutomatic = mutableMapOf<String, Long>()    // chat -> last automatic link
+    private val lastPhoto = mutableMapOf<String, Long>()        // chat -> last photo text
+
+    private fun hourlyOf(r: CamRules.Request): MutableMap<String, Long>? = when (r.hourly) {
+        CamRules.HOURLY_LINK -> lastAutomatic
+        CamRules.HOURLY_PHOTO -> lastPhoto
+        else -> null
+    }
 
     private class Sent(val atMs: Long, val chats: LinkedHashSet<String>)
 
@@ -172,7 +195,8 @@ class CamLedger {
         if (chosen.isEmpty()) return Decision.Refuse(CamRules.ERR_NOT_SET_UP)
         prune(now)
         val done = sent[r.key]?.chats ?: emptySet<String>()
-        val todo = chosen.distinct().filter { it !in done && (!r.automatic || it !in lastAutomatic) }
+        val held = hourlyOf(r)
+        val todo = chosen.distinct().filter { it !in done && (held == null || it !in held) }
         if (todo.isEmpty()) return Decision.Send(emptyList())
         if (r.actId !in activities && activities.size >= CamRules.MAX_ACTIVITIES_PER_DAY) {
             return Decision.Refuse(CamRules.ERR_LIMIT)
@@ -182,7 +206,7 @@ class CamLedger {
 
     /** [r] reached chat [chatKey] at [now]. */
     fun record(r: CamRules.Request, chatKey: String, now: Long) {
-        if (r.automatic) lastAutomatic[chatKey] = now
+        hourlyOf(r)?.put(chatKey, now)
         if (r.actId !in activities) activities[r.actId] = now
         sent.getOrPut(r.key) { Sent(now, LinkedHashSet()) }.chats.add(chatKey)
     }
@@ -195,15 +219,18 @@ class CamLedger {
     fun activitiesToday(now: Long): Int { prune(now); return activities.size }
 
     private fun prune(now: Long) {
-        lastAutomatic.entries.removeAll { now - it.value >= CamRules.HOUR_MS || it.value > now + CamRules.HOUR_MS }
+        for (m in listOf(lastAutomatic, lastPhoto)) {
+            m.entries.removeAll { now - it.value >= CamRules.HOUR_MS || it.value > now + CamRules.HOUR_MS }
+        }
         activities.entries.removeAll { now - it.value >= CamRules.DAY_MS || it.value > now + CamRules.DAY_MS }
         sent.entries.removeAll { now - it.value.atMs >= CamRules.KEEP_SENT_MS || it.value.atMs > now + CamRules.DAY_MS }
         while (sent.size > MAX_SENT) sent.remove(sent.keys.first())
     }
 
-    /** One line per entry: "A<tab>actId<tab>ms", "S<tab>key<tab>ms<tab>chat,chat". */
+    /** One line per entry: "C" or "P<tab>chat<tab>ms", "A<tab>actId<tab>ms", "S<tab>key<tab>ms<tab>chat,chat". */
     fun encode(): String = buildString {
         for ((chat, t) in lastAutomatic) append("C\t").append(chat).append('\t').append(t).append('\n')
+        for ((chat, t) in lastPhoto) append("P\t").append(chat).append('\t').append(t).append('\n')
         for ((a, t) in activities) append("A\t").append(a).append('\t').append(t).append('\n')
         for ((k, s) in sent) {
             append("S\t").append(k).append('\t').append(s.atMs).append('\t')
@@ -222,6 +249,7 @@ class CamLedger {
                 val f = line.split('\t')
                 when {
                     f.size == 3 && f[0] == "C" -> f[2].toLongOrNull()?.let { l.lastAutomatic[f[1]] = it }
+                    f.size == 3 && f[0] == "P" -> f[2].toLongOrNull()?.let { l.lastPhoto[f[1]] = it }
                     f.size == 3 && f[0] == "A" -> f[2].toLongOrNull()?.let { l.activities[f[1]] = it }
                     f.size == 4 && f[0] == "S" -> f[2].toLongOrNull()?.let { t ->
                         val chats = f[3].split(',').filter { it.isNotEmpty() }
