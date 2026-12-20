@@ -15,7 +15,8 @@ import kotlin.concurrent.thread
  *
  * 1. Every change of the Google connection's state (the libgm events that say
  *    the long-poll or the phone stopped or came back) is logged at info level,
- *    with how long the bridge had been silent before it.
+ *    with how long the bridge had been silent before it. (The diagnostic
+ *    logs' `conn` events for the same changes come from ConnDiag.)
  * 2. The phone's own Messages app is the alarm: when it posts a message
  *    notification and the bridge hasn't delivered that message within the
  *    grace ([graceMs]: [GRACE_MS], or [FAST_MS] while Google throttles its
@@ -64,6 +65,12 @@ object GoogleLiveness {
     /** How many of the newest chats are checked. */
     private const val FETCH_CHATS = 3
     private const val FETCH_MESSAGES = 5L
+
+    /** Code words the `gwake` event carries, for the diagnostic logs' word list. */
+    val WORDS: List<String> = listOf("gwake", "reconnect", "active", "failed", "waitedMs",
+        "silentMs", "wakeMs", "delivered", "fetched", "added", "skipped", "unstored", "gapMs",
+        "empty", "gnotif", "why", "channel", "category", "flags", "update", "msgs", "ageS",
+        "none", "throttled", "had", "lagMs", "foundLate", "glate", "ageMs", "texts")
 
     @Volatile private var lastEventAt = 0L     // elapsedRealtime of the bridge's last event
     /** Wall-clock ms of the newest incoming message the bridge delivered. */
@@ -164,6 +171,7 @@ object GoogleLiveness {
                 LogStore.i(TAG, "Messages notification not counted ($what): channel $channelId, " +
                     "category $kind, flags 0x${Integer.toHexString(f.flags)}, update=${f.isUpdate}, " +
                     "messages ${f.msgCount}, newest ${f.ageMs / 1000} s old")
+                Diag.event("gnotif", "why" to what, *f.fields())
                 return
             }
             val now = SystemClock.elapsedRealtime()
@@ -277,7 +285,7 @@ object GoogleLiveness {
         lastWakeAt = now
         thread(name = "google-wake") {
             try {
-                wake(b, waitedMs, silentMs, newestAt, lagMs, count, f)
+                wake(b, waitedMs, silentMs, gapMs, newestAt, lagMs, count, f)
             } catch (e: Throwable) {
                 LogStore.e(TAG, "Google wake failed", e)
             } finally {
@@ -311,7 +319,7 @@ object GoogleLiveness {
     }
 
     private fun wake(
-        b: fi.mirrormsg.mirrorbridge.Bridge, waitedMs: Long, silentMs: Long,
+        b: fi.mirrormsg.mirrorbridge.Bridge, waitedMs: Long, silentMs: Long, gapMs: Long,
         newestAt: Long, lagMs: Long, count: Int, f: NotifFacts,
     ) {
         val channelId = f.channelId
@@ -332,7 +340,7 @@ object GoogleLiveness {
         val how = if (!quiet) "none" else try {
             b.wake()
         } catch (e: Exception) {
-            LogStore.w(TAG, "Google wake: ${e.message}")
+            LogStore.w(TAG, "Google wake: ${Pii.err(e.message)}")
             "failed"
         }
         val wakeMs = SystemClock.elapsedRealtime() - t0
@@ -352,6 +360,12 @@ object GoogleLiveness {
             "chats already fetched=${r.skippedCount}, last item not kept=${r.unstoredCount}, " +
             "found late=${r.lateCount}; empty checks in a row=$emptyCount, " +
             "next gap ${gapMs(emptyCount) / 1000} s")
+        Diag.event("gwake", "how" to how, "waitedMs" to waitedMs, "silentMs" to silentMs,
+            "wakeMs" to wakeMs, "delivered" to wasDelivered, "fetched" to fetchedCount,
+            "added" to added, "skipped" to r.skippedCount, "unstored" to r.unstoredCount,
+            "gapMs" to gapMs, "empty" to emptyCount, "throttled" to isThrottled, "had" to r.wasStored,
+            "lagMs" to lagMs, "texts" to count, "foundLate" to r.lateCount, *f.fields(),
+            worthy = true)
     }
 
     /** What a check's fetch did. */
@@ -377,14 +391,14 @@ object GoogleLiveness {
      *
      * A fetched incoming message new to the store but older than LiveRouter's
      * recency gate (a text the session missed for hours) doesn't alert; it is
-     * logged as found late.
+     * logged as found late, with its own `glate` event, so a review counts it.
      */
     private fun fetchNewest(b: fi.mirrormsg.mirrorbridge.Bridge, notifNewestAt: Long): Fetch {
         val ctx: Context = Mirror.appContext ?: return Fetch()
         val convos = try {
             JSONObject(b.listConversations(FETCH_CHATS.toLong())).optJSONArray("conversations")
         } catch (e: Exception) {
-            LogStore.w(TAG, "Google wake: list failed: ${e.message}")
+            LogStore.w(TAG, "Google wake: list failed: ${Pii.err(e.message)}")
             null
         } ?: return Fetch()
         var fetched = 0
@@ -411,7 +425,7 @@ object GoogleLiveness {
             val msgs = try {
                 JSONObject(b.fetchMessages(id, FETCH_MESSAGES, "")).optJSONArray("messages")
             } catch (e: Exception) {
-                LogStore.w(TAG, "Google wake: fetch failed: ${e.message}")
+                LogStore.w(TAG, "Google wake: fetch failed: ${Pii.err(e.message)}")
                 null
             } ?: continue
             fetched++
@@ -427,6 +441,7 @@ object GoogleLiveness {
                         foundLate++
                         LogStore.w(TAG, "Google wake: missed, found late: a text ${ageMs / 60_000} min " +
                             "old that the session never delivered (too old to alert)")
+                        Diag.event("glate", "ageMs" to ageMs, worthy = true)
                     }
                 }
                 LiveRouter.ingestLiveMessage("google", m.toString())
@@ -465,6 +480,10 @@ internal class NotifFacts(
     var isUpdate = false
     /** Set by [NotifJudge]: how old its newest message was when posted, ms (-1 unknown). */
     var ageMs = -1L
+
+    fun fields(): Array<Pair<String, Any?>> = arrayOf(
+        "channel" to channelId, "category" to (category ?: "none"), "flags" to flags,
+        "update" to isUpdate, "msgs" to msgCount, "ageS" to if (ageMs < 0) -1L else ageMs / 1000)
 
     companion object {
         fun maskDigits(s: String): String =

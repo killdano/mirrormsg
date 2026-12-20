@@ -50,14 +50,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mirrorapps.kit.KitColors
 import com.mirrorapps.kit.feedback.FeedbackPane
+import com.mirrorapps.kit.sessions.SessionSharingSection
 
 /**
  * The Feedback screen, the last tab of the app's home screen: MirrorMsg's
  * header and the home tabs (Feedback selected), the owner code card while no
- * code is set (Settings > Test builds changes or clears a saved one), then
- * the kit's Feedback chat, which shows "Logs in bug reports" at its top (the
- * same chat as the other apps). A tap on another tab closes it, and the home
- * screen shows that tab. Test builds only.
+ * code is set (Settings > Test builds changes or clears a saved one), the
+ * "Diagnostic logs" switch once one is ([MsgDiagnostics]), then the kit's
+ * Feedback chat, which shows "Logs in bug reports" at its top (the same chat
+ * as the other apps). A tap on another tab closes it, and the home screen
+ * shows that tab. Test builds only.
  *
  * It's also "Feedback" in Android's share sheet (the ShareToFeedback alias,
  * under MirrorMsg's name): the shared pictures go into the chat's draft
@@ -130,7 +132,7 @@ private fun FeedbackScreen(activity: FeedbackActivity, tabs: List<String>, onTab
     val code by MsgFeedback.ownerCode.collectAsState()
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val settings: @Composable () -> Unit = {
-        if (code == null) OwnerCodeCard(c)
+        if (code == null) OwnerCodeCard(c) else DiagnosticLogsRow()
     }
     Column(modifier = Modifier.fillMaxSize().background(c.bg).safeDrawingPadding().imePadding()) {
         if (!typing) {
@@ -161,6 +163,20 @@ private fun FeedbackScreen(activity: FeedbackActivity, tabs: List<String>, onTab
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
+}
+
+/**
+ * "Diagnostic logs": the kit's "Share my ..." row with MirrorMsg's words
+ * ([MsgDiagnostics.wording]), lined up with the chat's "Logs in bug reports"
+ * row under it. Off by default, consent dialog to turn it on, "Delete my
+ * logs" under it; on and locked for the owner's code. The kit draws it only
+ * while a code is set, and the caller draws this only then.
+ */
+@Composable
+private fun DiagnosticLogsRow() {
+    Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp)) {
+        SessionSharingSection(recorder = MsgDiagnostics.recorder, wording = MsgDiagnostics.wording)
     }
 }
 

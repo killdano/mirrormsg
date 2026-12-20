@@ -4,6 +4,22 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+- Map cards now identify Google Chat, LinkedIn, LINE, Slack and iMessage on Pebble Time 2 and Round 2.
+- Dash Cam can text a person you picked when you post a photo, if they haven't opened your Dash Cam page on that trip.
+- Give up to five people their own watch notification sounds and link their chats across apps in Settings.
+- Choose from three new UFO sounds and two seasonal Christmas tones after updating MirrorMsg on your watch. Chirp and Theremin switch to Saucer.
+- Smart lock is on by default on Time 2 and Round 2 to prevent accidental touches. Press any button to unlock, or turn it off under Watch display.
+- On larger screens, quick replies, notification sound and picture quality expand right in Settings.
+- MirrorMsg no longer checks Google Messages again and again when the Messages app updates a notification without a new text, which saves battery overnight.
+- A new Google Messages message in the chat you have open on the watch shows up in about a second, without waiting for the chat list. A slow chat list no longer holds up a message that opens the watch app.
+- Automatic Dash Cam links reach a chat at most once an hour across trips and workouts. You can still send a link yourself.
+- Dash Cam links from MirrorMap trips can be sent to a picked chat.
+- In the Dash Cam chat picker, tap a messaging app to see and search its chats. You can pick chats from several apps before tapping Done.
+- Starting a new chat from the watch with someone you already text opens your conversation with its messages, instead of an empty chat first.
+- When a new message opens the watch app, the phone sends the chat list once instead of several times, so the message and its pictures arrive sooner. Two quick messages in one chat open the watch once, and nothing more is sent after you close the watch app.
+- Voice messages from the watch: record one on a Pebble Time 2 or Round 2 and it goes as a voice note, in chats that take them. The watch shows whether it went.
+- Tapping a message card in a map app on a Pebble Time 2 opens that message on the watch, not just its chat.
+
 ## 1.5.0 (2026-12-20)
 
 - Look for the purple pinned note on your home screen. Switch between Networks, Status and Settings from the bottom bar, manage accounts on their own screens and edit quick replies, notification sounds and picture quality side by side on larger screens.

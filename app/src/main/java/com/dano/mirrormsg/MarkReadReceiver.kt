@@ -49,7 +49,7 @@ class MarkReadReceiver : BroadcastReceiver() {
                         "MarkReadReceiver: no messageId for convo $convoId; notification cleared only")
                 } else {
                     val res = svc.markRead(convoId, messageId)
-                    LogStore.i("MirrorMsgSpike", "markRead($convoId) -> $res")
+                    LogStore.i("MirrorMsgSpike", "markRead($convoId) -> ${Pii.err(res)}")
                 }
             } catch (e: Exception) {
                 LogStore.e("MirrorMsgSpike", "MarkReadReceiver failed", e)

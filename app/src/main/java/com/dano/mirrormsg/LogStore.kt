@@ -174,7 +174,10 @@ object LogStore {
     }
 
     private fun add(level: String, tag: String, msg: String) {
-        val line = "${fmt.format(Date())} $level/$tag: $msg"
+        val now = System.currentTimeMillis()
+        val line = "${synchronized(fmt) { fmt.format(Date(now)) }} $level/$tag: $msg"
+        // Test builds' diagnostic logs (Diag; nothing without a sink).
+        Diag.log(now, level, tag, msg)
         synchronized(lines) {
             lines.add(line)
             while (lines.size > MAX_LINES) lines.removeAt(0)
@@ -183,11 +186,16 @@ object LogStore {
         try { logFile?.appendText(line + "\n") } catch (_: Exception) {}
     }
 
-    fun i(tag: String, msg: String) { val s = scrub(msg); Log.i(tag, s); add("I", tag, s) }
-    fun w(tag: String, msg: String) { val s = scrub(msg); Log.w(tag, s); add("W", tag, s) }
+    // Lines keep their Pii tags in the ring buffer and the file, so a bug report
+    // or the diagnostic logs can shape the tagged values; logcat, the viewer and
+    // Share show the values without the markers (Pii.strip).
+    fun i(tag: String, msg: String) { val s = scrub(msg); Log.i(tag, Pii.strip(s)); add("I", tag, s) }
+    fun w(tag: String, msg: String) { val s = scrub(msg); Log.w(tag, Pii.strip(s)); add("W", tag, s) }
     fun e(tag: String, msg: String, t: Throwable? = null) {
-        val s = scrub(msg + (t?.let { " :: ${it.message}" } ?: ""))
-        Log.e(tag, s)
+        // The exception's message is error text: it can repeat content (a JSON
+        // parse error repeats its input), so it's tagged.
+        val s = scrub(msg + (t?.let { " :: " + Pii.err(it.message) } ?: ""))
+        Log.e(tag, Pii.strip(s))
         // Stack frames carry no private data; the exception message (already
         // folded into s above) can, so it is left out of the trace line.
         if (t != null) {
@@ -196,10 +204,16 @@ object LogStore {
         }
         add("E", tag, s)
     }
-    fun d(tag: String, msg: String) { val s = scrub(msg); Log.d(tag, s); add("D", tag, s) }
+    fun d(tag: String, msg: String) { val s = scrub(msg); Log.d(tag, Pii.strip(s)); add("D", tag, s) }
 
-    /** Full log as a single string (oldest first). */
-    fun dump(): String = synchronized(lines) { lines.joinToString("\n") }
+    /** Full log as a single string (oldest first), for display on the phone: no tag markers. */
+    fun dump(): String = Pii.strip(dumpTagged())
+
+    /**
+     * Full log with its Pii tags in place, for what leaves the phone (bug reports):
+     * the feedback module shapes the tagged values before sending.
+     */
+    fun dumpTagged(): String = synchronized(lines) { lines.joinToString("\n") }
 
     /** Clear in-memory and file logs. */
     fun clear() {

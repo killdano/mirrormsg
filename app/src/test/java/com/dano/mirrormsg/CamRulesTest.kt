@@ -22,6 +22,14 @@ class CamRulesTest {
 
     // ---- Validation ----------------------------------------------------------
 
+    @Test fun privateTripUsesThePickedPersonAndTheirOwnLink() {
+        val request = requireNotNull(parse(fields("sport" to "trip")))
+        assertEquals("p_1-x", request.slot)
+        assertTrue(CamRules.text(request).contains("a trip"))
+        assertTrue(CamRules.text(request).endsWith("/cam/$token"))
+        assertNull(parse(fields("sport" to "trip", "linkKind" to "live")))
+    }
+
     @Test fun validPersonRequest() {
         val r = parse(fields())
         assertNotNull(r)
@@ -77,6 +85,26 @@ class CamRulesTest {
         assertNull(parse(fields("token" to token.dropLast(1) + "?")))
         assertNull(parse(fields("token" to "$token\n")))
         assertNull(parse(fields("token" to null)))
+    }
+
+    @Test fun wordTokens() {
+        val person = "airplane-sandwich-river-candle"
+        val pub = "airplane-sandwich-river"
+        assertEquals(person, parse(fields("token" to person))!!.token)
+        assertEquals(pub, parse(fields("kind" to "public", "linkKind" to "live", "token" to pub))!!.token)
+        assertEquals(
+            "Ana is out on a ride. Watch my Dash Cam: https://mirrormap.app/cam/$person",
+            CamRules.text(parse(fields("token" to person))!!))
+        assertNull(parse(fields("token" to "airplane-sandwich")))
+        assertNull(parse(fields("token" to "airplane-sandwich-river-candle-otter")))
+        assertNull(parse(fields("token" to "Airplane-Sandwich-River")))
+        assertNull(parse(fields("token" to "airplane_sandwich_river")))
+        assertNull(parse(fields("token" to "airplane sandwich river")))
+        assertNull(parse(fields("token" to "ab-sandwich-river")))
+        assertNull(parse(fields("token" to "airplanes-sandwich-river")))
+        assertNull(parse(fields("token" to "airplane-sandwich-river/")))
+        assertNull(parse(fields("token" to "airplane-sandwich-river\n")))
+        assertFalse(parse(fields("token" to person))!!.toString().contains(person))
     }
 
     @Test fun sportMustBeKnown() {
@@ -143,6 +171,23 @@ class CamRulesTest {
             CamRules.text(parse(fields("kind" to "help"))!!))
     }
 
+    @Test fun photoTemplate() {
+        assertEquals(
+            "Ana posted a photo from a ride. See it on my Dash Cam: https://mirrormap.app/cam/$token",
+            CamRules.text(parse(fields("kind" to "photo"))!!))
+    }
+
+    @Test fun photoIsACamLinkToOnePickedPerson() {
+        val r = requireNotNull(parse(fields("kind" to "photo", "delivery" to "auto")))
+        assertEquals("p_1-x", r.listSlot)
+        assertEquals("act-1|photo|p_1-x", r.key)
+        assertNull(parse(fields("kind" to "photo", "linkKind" to "live")))
+        assertNull(parse(fields("kind" to "photo", "slot" to null)))
+        // Once per activity and person, whatever the delivery says.
+        val manual = "manual-00000000-0000-4000-8000-000000000000"
+        assertEquals(r.key, parse(fields("kind" to "photo", "delivery" to manual))!!.key)
+    }
+
     @Test fun requestNeverPrintsItsToken() {
         val r = parse(fields())!!
         assertFalse(r.toString().contains(token))
@@ -172,6 +217,56 @@ class CamRulesTest {
         assertEquals(listOf("c1"), sendList(l.decide(req("a1", slot = "s2"), listOf("c1"), 2000)))
         assertEquals(listOf("c1"), sendList(l.decide(req("a1", kind = "help"), listOf("c1"), 2000)))
         assertEquals(listOf("c1"), sendList(l.decide(req("a2"), listOf("c1"), 2000)))
+    }
+
+    @Test fun autoLinksShareAnHourPerChatAcrossActivitiesAndSurviveRestart() {
+        val first = req("a").copy(delivery = CamRules.AUTO)
+        val next = req("b", "public").copy(delivery = CamRules.AUTO)
+        val ledger = CamLedger()
+        ledger.record(first, "c1", 10)
+        val back = CamLedger.decode(ledger.encode())
+        assertEquals(listOf("c2"), sendList(back.decide(next, listOf("c1", "c2"), hour + 9)))
+        assertEquals(listOf("c1"), sendList(back.decide(next, listOf("c1"), hour + 10)))
+    }
+
+    @Test fun manualAndHelpCanSendDuringCooldownWithoutExtendingIt() {
+        val first = req("a").copy(delivery = CamRules.AUTO)
+        val ledger = CamLedger()
+        ledger.record(first, "c1", 0)
+        val manual = first.copy(delivery = "manual-00000000-0000-4000-8000-000000000000")
+        assertEquals(listOf("c1"), sendList(ledger.decide(manual, listOf("c1"), 50)))
+        ledger.record(manual, "c1", 50)
+        assertEquals(emptyList<String>(), sendList(ledger.decide(manual, listOf("c1"), 51)))
+        assertEquals(listOf("c1"), sendList(ledger.decide(req("a", "help"), listOf("c1"), 100)))
+        assertEquals(listOf("c1"), sendList(ledger.decide(first.copy(actId = "b"), listOf("c1"), hour)))
+    }
+
+    @Test fun photoTextFollowsTheActivitysOwnLinkOnce() {
+        val link = req("a").copy(delivery = CamRules.AUTO)
+        val photo = req("a", "photo").copy(delivery = CamRules.AUTO)
+        val ledger = CamLedger()
+        ledger.record(link, "c1", 0)
+        // Minutes after the link, inside its hour: the photo text still goes, once.
+        assertEquals(listOf("c1"), sendList(ledger.decide(photo, listOf("c1"), 5 * 60_000L)))
+        ledger.record(photo, "c1", 5 * 60_000L)
+        assertEquals(emptyList<String>(), sendList(ledger.decide(photo, listOf("c1"), 6 * 60_000L)))
+        // It didn't restart the link's hour.
+        assertEquals(listOf("c1"), sendList(ledger.decide(link.copy(actId = "b"), listOf("c1"), hour)))
+        assertEquals(1, ledger.sentCount("a", "photo"))
+        assertEquals(1, ledger.activitiesToday(hour))
+    }
+
+    @Test fun photoTextsShareAnHourPerChatAndSurviveRestart() {
+        val first = req("a", "photo").copy(delivery = CamRules.AUTO)
+        val next = req("b", "photo").copy(delivery = CamRules.AUTO)
+        val ledger = CamLedger()
+        ledger.record(first, "c1", 10)
+        val back = CamLedger.decode(ledger.encode())
+        assertEquals(ledger.encode(), back.encode())
+        assertEquals(listOf("c2"), sendList(back.decide(next, listOf("c1", "c2"), hour + 9)))
+        assertEquals(listOf("c1"), sendList(back.decide(next, listOf("c1"), hour + 10)))
+        // A photo text never holds a link back.
+        assertEquals(listOf("c1"), sendList(back.decide(req("b").copy(delivery = CamRules.AUTO), listOf("c1"), 20)))
     }
 
     @Test fun retryReachesOnlyTheChatsStillMissing() {

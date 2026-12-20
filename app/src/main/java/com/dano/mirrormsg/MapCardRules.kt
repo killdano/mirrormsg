@@ -96,6 +96,34 @@ object MapCardRules {
         else -> Action.FORCE_OPEN
     }
 
+    /**
+     * Every result, event and map-app word, for the diagnostic logs' word list: they
+     * reach log lines and events as values, so the build's scan of log literals
+     * doesn't see them, and they'd be shaped.
+     */
+    val WORDS: List<String> = listOf(
+        RESULT_SHOWN, RESULT_QUEUED, RESULT_NOT_SHOWN, RESULT_NOT_OPEN, RESULT_NOT_ALLOWED,
+        RESULT_BAD_REQUEST, RESULT_FAILED, RESULT_TIMEOUT, RESULT_UNAVAILABLE,
+        EVENT_OPENED, EVENT_DISMISSED, EVENT_TIMEOUT, EVENT_DROPPED,
+        APP_MIRRORMAP, APP_MIRRORMOV,
+    )
+
+    /**
+     * The diagnostic `forward` event for Dash's answer to a card ([result]): `via=card`,
+     * [ms] since the message arrived (-1 unknown), `ok` when the card is up or will be,
+     * the answer as a word, `err` with it when not ok, and the map app [host] when Dash
+     * named one. Then [MapCard]'s fallback (the notification or the force-open) reports
+     * its own `forward`.
+     */
+    fun forwardEvent(svc: String, ms: Long, result: String?, host: String?): Array<Pair<String, Any?>> {
+        val ok = actionFor(result) == Action.DONE
+        val word = logWord(result)
+        val f = arrayListOf<Pair<String, Any?>>("svc" to svc, "via" to "card", "ms" to ms, "ok" to ok, "result" to word)
+        if (!ok) f += "err" to word
+        if (validApp(host)) f += "host" to host
+        return f.toTypedArray()
+    }
+
     /** One of the map apps a card can be on (the only values RETURN may name). */
     fun validApp(app: String?): Boolean = app == APP_MIRRORMAP || app == APP_MIRRORMOV
 
@@ -112,14 +140,11 @@ object MapCardRules {
     }
 
     /**
-     * The card's colour for a network (its ServiceRegistry id), as a GColor8 argb byte
-     * (0b11rrggbb, 2 bits per channel), or 0 for any other network: the watch then
-     * draws its default, Vivid Violet. The watch fills the whole card with it and
-     * picks white or black text, whichever reads better on it (black on Malachite,
-     * Vivid Cerulean, Baby Blue Eyes and Brilliant Rose). Each colour is the one
-     * nearest the network's own that still reads well on the watch. Native and Beeper
-     * paths to one network share its colour. X is 0xC0 (black), never 0x00, which
-     * means "none".
+     * Each network has a stable, distinct GColor8 value. MirrorMap and MirrorMov
+     * use that same byte to select the service icon on Time 2. Keep these in
+     * sync with the shared map engine's badge table. Older watches show the
+     * colour alone. Native and Beeper accounts for a service share one icon.
+     * Zero means unknown and must stay distinct from X (opaque black).
      */
     fun colorFor(serviceId: String?): Int = when (serviceId) {
         "google" -> 0xE3                         // VividViolet, white text
@@ -130,6 +155,11 @@ object MapCardRules {
         "signalnative", "signal" -> 0xC3         // Blue, white text
         "instagram", "igbeeper" -> 0xF6          // BrilliantRose, black text
         "xnative", "x" -> 0xC0                   // Black, white text
+        "googlechat" -> 0xC5
+        "linkedin" -> 0xC6
+        "line" -> 0xC8
+        "slack" -> 0xD1
+        "imessage" -> 0xC9
         else -> 0
     }
 }

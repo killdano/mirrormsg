@@ -116,12 +116,32 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
     @Volatile private var renameRefresh: Job? = null
     private val MSG_CACHE_PER_THREAD = 60
 
+    // The bridge's table-update events, counted for one summary line in place of
+    // a line each (FbEventLog). The line is written when a message or a chat
+    // update follows, or a minute after the first one counted.
+    private val syncTimer by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    private val eventLog = FbEventLog(::armSyncTimer)
+
+    private fun armSyncTimer() {
+        syncTimer.postDelayed({ logSync(eventLog.timerFired()) }, FbEventLog.SUMMARY_MS)
+    }
+
+    private fun logSync(s: FbEventLog.Summary?) {
+        if (s != null) LogStore.i(logTag, "FB sync: ${s.eventCount} events, ${s.tableCount} table updates")
+    }
+
     // The event sink that forwards Facebook bridge events into the same handling
     // path the app uses. For now it logs + stores; wiring it into the live
     // notification/watch path is done where the core consumes service events.
     private val sink = object : FbEventSink {
         override fun onEvent(eventType: String, jsonPayload: String) {
-            LogStore.i(logTag, "FB EVENT $eventType ${logSafe(jsonPayload)}")
+            ConnDiag.bridgeEvent(id, eventType, jsonPayload)   // diagnostic logs: connection
+            // The two table-update events are only counted (one "FB sync" line
+            // for a run of them, see FbEventLog); every other event keeps its line.
+            if (!eventLog.count(eventType)) {
+                if (FbEventLog.endsBurst(eventType)) logSync(eventLog.take())
+                LogStore.i(logTag, "FB EVENT ${FbEventLog.word(eventType)} ${Pii.err(logSafe(jsonPayload))}")
+            }
             when (eventType) {
                 "READY" -> {
                     try {
@@ -510,7 +530,7 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
         val ctx = Mirror.appContext ?: return
         replaceInCache(threadKey, msg)
         MessageStore.merge(ctx, threadKey, org.json.JSONArray().put(msg))
-        LogStore.i(logTag, "UNSEND ${msg.optString("messageID")} in $threadKey" +
+        LogStore.i(logTag, "UNSEND ${Pii.err(msg.optString("messageID"))} in $threadKey" +
             if (hadMedia) " (stored copy has media: kept until the store can overwrite it)" else "")
         PebbleListenerService.onLiveMessage(threadKey)
     }
@@ -674,9 +694,9 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
         try {
             val path = java.io.File(ctx.filesDir, e2eeDbName).absolutePath
             b.setE2EEStorePath(path)
-            LogStore.i(logTag, "FB E2EE spike armed -> $path")
+            LogStore.i(logTag, "FB E2EE spike armed -> ${Pii.err(path)}")
         } catch (e: Throwable) {
-            LogStore.e(logTag, "armE2EE failed: ${e.message}", e)
+            LogStore.e(logTag, "armE2EE failed: ${Pii.err(e.message)}", e)
         }
     }
 
@@ -717,12 +737,12 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
                     }
                 } catch (e: Throwable) {
                     if (connectStartedFor === b) connectStartedFor = null
-                    LogStore.e(logTag, "FB restore connect (bg) failed: ${e.message}", e)
+                    LogStore.e(logTag, "FB restore connect (bg) failed: ${Pii.err(e.message)}", e)
                 }
             }.start()
             true
         } catch (e: Throwable) {
-            LogStore.e(logTag, "FB connectIfPossible failed: ${e.message}", e)
+            LogStore.e(logTag, "FB connectIfPossible failed: ${Pii.err(e.message)}", e)
             fbBridge = null
             false
         }
@@ -843,7 +863,7 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
                     if (it.hasNext()) sb.append(", ")
                 }
                 sb.append("]")
-                LogStore.i(logTag, sb.toString())
+                LogStore.i(logTag, Pii.err(sb.toString()))
             } catch (_: Exception) { /* diag only */ }
             LogStore.i(logTag,
                 "FETCH convo=$conversationId bridge=${if (fbBridge==null) "null" else "ok"} " +
@@ -1048,7 +1068,7 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
                 fpsFloor.toLong(), maxFrames.toLong(), gifBytes.toLong(), startRung.toLong()
             ) ?: ""
         } catch (e: Throwable) {
-            LogStore.w(logTag, "fb downloadMediaForWatch failed: ${e.message}")
+            LogStore.w(logTag, "fb downloadMediaForWatch failed: ${Pii.err(e.message)}")
             ""
         }
 

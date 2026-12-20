@@ -219,7 +219,7 @@ class DiscordLoginActivity : Activity() {
                 DiscordService.markLoggedIn(
                     this@DiscordLoginActivity, token, b.selfName(), b.selfID()
                 )
-                LogStore.i("MirrorMsgSpike", "DC login OK: ${b.selfName()}")
+                LogStore.i("MirrorMsgSpike", "DC login OK: ${Pii.name(b.selfName())}")
                 runOnUiThread { polling = false; finish() }
             } else {
                 failWith("That sign-in didn't complete. Try again.", token)

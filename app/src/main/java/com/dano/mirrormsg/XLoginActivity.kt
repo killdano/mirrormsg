@@ -189,7 +189,7 @@ class XLoginActivity : Activity() {
             clearXCookies()
             WebStorage.getInstance().deleteOrigin(COOKIE_URL)
         }
-        LogStore.i(TAG, "XLogin: WebView UA ${wv.settings.userAgentString}")
+        LogStore.i(TAG, "XLogin: WebView UA ${Pii.err(wv.settings.userAgentString)}")
         wv.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 checkForSession()
@@ -236,8 +236,8 @@ class XLoginActivity : Activity() {
             if (name.isEmpty() || value.isEmpty()) continue
             if (validCookieName(name) && validCookieValue(value)) kept.add("$name=$value") else skipped.add(name)
         }
-        LogStore.i(TAG, "XLogin: passing ${kept.size} cookies to the bridge (${kept.joinToString(", ") { it.substringBefore('=') }})" +
-            if (skipped.isEmpty()) "" else ", left out unreadable: ${skipped.joinToString(", ")}")
+        LogStore.i(TAG, "XLogin: passing ${kept.size} cookies to the bridge (${Pii.err(kept.joinToString(", ") { it.substringBefore('=') })})" +
+            if (skipped.isEmpty()) "" else ", left out unreadable: ${Pii.err(skipped.joinToString(", "))}")
         return kept.joinToString("; ")
     }
 
@@ -279,7 +279,7 @@ class XLoginActivity : Activity() {
                 result = b.beginLogin(bridgeCookieHeader(cookieHeader))
             } catch (t: Throwable) {
                 error = t.message ?: "unknown error"
-                LogStore.w(TAG, "XLogin: beginLogin failed: $error")
+                LogStore.w(TAG, "XLogin: beginLogin failed: ${Pii.err(error)}")
             }
             runOnUiThread { if (!isFinishing && !isDestroyed) onBegin(result, error) }
         }, "x-login").start()
@@ -303,7 +303,7 @@ class XLoginActivity : Activity() {
             else -> name
         }
         who.visibility = if (who.text.isNullOrEmpty()) View.GONE else View.VISIBLE
-        LogStore.i(TAG, "XLogin: passcode state ${o.optString("passcode")}")
+        LogStore.i(TAG, "XLogin: passcode state ${Pii.err(o.optString("passcode"))}")
         when (o.optString("passcode")) {
             "recover" -> showPasscode()
             "missing" -> showBlocked(
@@ -361,7 +361,7 @@ class XLoginActivity : Activity() {
         busy = false
         pinField.isEnabled = true
         if (result == null) {
-            LogStore.w(TAG, "XLogin: submitPasscode failed: $error")
+            LogStore.w(TAG, "XLogin: submitPasscode failed: ${Pii.err(error)}")
             setButtonEnabled(true)
             setStatus("Couldn't unlock X Chat: $error", true)
             return
@@ -385,7 +385,7 @@ class XLoginActivity : Activity() {
             }
             o.has("guessesLeft") -> {
                 val left = o.optInt("guessesLeft", 0)
-                LogStore.w(TAG, "XLogin: wrong passcode, $left attempts left")
+                LogStore.w(TAG, "XLogin: wrong passcode, ${Pii.num(left)} attempts left")
                 setButtonEnabled(true)
                 setStatus("Wrong passcode. $left ${if (left == 1) "attempt" else "attempts"} left.", true)
             }

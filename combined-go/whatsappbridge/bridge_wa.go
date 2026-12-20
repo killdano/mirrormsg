@@ -1615,6 +1615,56 @@ func (b *Bridge) SendMessage(convoID, text string) (string, error) {
 	return string(out), nil
 }
 
+// SendVoice sends the Ogg Opus file at oggPath to convoID as a voice note (PTT),
+// seconds long, with waveformB64: base64 of up to 64 levels, 0 to 100, which WhatsApp
+// draws as the note's waveform ("" for none). Returns {"messageId":...}.
+func (b *Bridge) SendVoice(convoID, oggPath string, seconds int, waveformB64 string) (string, error) {
+	if b.client == nil {
+		return "", fmt.Errorf("whatsapp not connected")
+	}
+	to, err := types.ParseJID(convoID)
+	if err != nil {
+		return "", fmt.Errorf("bad jid %q: %w", convoID, err)
+	}
+	data, err := os.ReadFile(oggPath)
+	if err != nil {
+		return "", fmt.Errorf("read voice note: %w", err)
+	}
+	up, err := b.client.Upload(b.ctx, data, whatsmeow.MediaAudio)
+	if err != nil {
+		return "", fmt.Errorf("upload voice note: %w", err)
+	}
+	var wave []byte
+	if waveformB64 != "" {
+		if w, err := base64.StdEncoding.DecodeString(waveformB64); err == nil && len(w) <= 64 {
+			wave = w
+		}
+	}
+	if seconds < 1 {
+		seconds = 1
+	}
+	resp, err := b.client.SendMessage(b.ctx, to, &waE2E.Message{
+		AudioMessage: &waE2E.AudioMessage{
+			URL:               proto.String(up.URL),
+			DirectPath:        proto.String(up.DirectPath),
+			MediaKey:          up.MediaKey,
+			Mimetype:          proto.String("audio/ogg; codecs=opus"),
+			FileEncSHA256:     up.FileEncSHA256,
+			FileSHA256:        up.FileSHA256,
+			FileLength:        proto.Uint64(up.FileLength),
+			Seconds:           proto.Uint32(uint32(seconds)),
+			PTT:               proto.Bool(true),
+			MediaKeyTimestamp: proto.Int64(time.Now().Unix()),
+			Waveform:          wave,
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	out, _ := json.Marshal(map[string]string{"messageId": string(resp.ID)})
+	return string(out), nil
+}
+
 // ListPeople returns the people a new chat can start with (the watch's New chat):
 // the contacts saved in the phone's address book that WhatsApp synced, as
 // {"people":[{"id","name","detail"}]}. id is the 1:1 chat's JID, the key

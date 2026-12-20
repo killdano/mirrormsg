@@ -59,18 +59,15 @@ class MapCardRulesTest {
     // ---- Colours -----------------------------------------------------------------------
 
     private val main = listOf("google", "facebook", "whatsapp", "tgnative", "discord", "signalnative",
-        "instagram", "xnative")
+        "instagram", "xnative", "googlechat", "linkedin", "line", "slack", "imessage")
     private val all = main + listOf("fbmessenger", "wabeeper", "tgbeeper", "dcbeeper", "signal", "igbeeper",
         "x")
-    // Networks without a colour of their own: the watch's default.
-    private val plain = listOf("imessage", "linkedin", "slack", "googlechat", "line")
 
     @Test fun unknownNetworkIsTheDefault() {
         assertEquals(0, MapCardRules.colorFor(null))
         assertEquals(0, MapCardRules.colorFor(""))
         assertEquals(0, MapCardRules.colorFor("gvoice"))
         assertEquals(0, MapCardRules.colorFor("Google"))
-        for (id in plain) assertEquals(id, 0, MapCardRules.colorFor(id))
     }
 
     @Test fun knownNetworksAreOpaqueGColor8() {
@@ -101,6 +98,11 @@ class MapCardRulesTest {
         assertEquals(0xEB, MapCardRules.colorFor("discord"))       // BabyBlueEyes
         assertEquals(0xC0, MapCardRules.colorFor("xnative"))       // Black, never 0
         assertEquals(0xF6, MapCardRules.colorFor("instagram"))     // BrilliantRose
+        assertEquals(0xC5, MapCardRules.colorFor("googlechat"))
+        assertEquals(0xC6, MapCardRules.colorFor("linkedin"))
+        assertEquals(0xC8, MapCardRules.colorFor("line"))
+        assertEquals(0xD1, MapCardRules.colorFor("slack"))
+        assertEquals(0xC9, MapCardRules.colorFor("imessage"))
     }
 
     // ---- Strings for Dash and for the log ------------------------------------------------
@@ -256,5 +258,44 @@ class MapCardRulesTest {
 
     @Test fun markHidesTheChat() {
         assertFalse(ReturnMark("secret-chat-id", "mirrormap", 0L).toString().contains("secret"))
+    }
+
+    // ---- The diagnostic `forward` event for a card ----------------------------------
+
+    @Test fun shownCardEvent() {
+        val f = MapCardRules.forwardEvent("google", 92, "shown", "mirrormap").toMap()
+        assertEquals(mapOf<String, Any?>("svc" to "google", "via" to "card", "ms" to 92L, "ok" to true,
+            "result" to "shown", "host" to "mirrormap"), f)
+    }
+
+    @Test fun queuedCardIsOk() {
+        val f = MapCardRules.forwardEvent("whatsapp", 40, "queued", null).toMap()
+        assertEquals(true, f["ok"])
+        assertFalse(f.containsKey("err"))
+        assertFalse(f.containsKey("host"))
+    }
+
+    @Test fun notShownCardEventCarriesTheAnswer() {
+        val f = MapCardRules.forwardEvent("google", 21, "not_shown", "mirrormov").toMap()
+        assertEquals(false, f["ok"])
+        assertEquals("not_shown", f["err"])
+        assertEquals("mirrormov", f["host"])
+        for (r in listOf(MapCardRules.RESULT_TIMEOUT, MapCardRules.RESULT_UNAVAILABLE, MapCardRules.RESULT_NOT_OPEN)) {
+            assertEquals(r, MapCardRules.forwardEvent("google", -1, r, null).toMap()["err"])
+        }
+    }
+
+    @Test fun cardEventNeverCarriesAStrangeWordOrHost() {
+        val f = MapCardRules.forwardEvent("google", -1, "Some Text!", "com.example").toMap()
+        assertEquals(false, f["ok"])
+        assertEquals("?", f["err"])
+        assertEquals("?", f["result"])
+        assertFalse(f.containsKey("host"))
+        assertEquals("?", MapCardRules.forwardEvent("google", -1, null, null).toMap()["err"])
+    }
+
+    @Test fun cardWordsAreReadable() {
+        for (w in MapCardRules.WORDS) assertEquals(w, MapCardRules.logWord(w))
+        assertTrue(MapCardRules.WORDS.containsAll(listOf("shown", "queued", "not_shown", "timeout", "unavailable")))
     }
 }

@@ -151,7 +151,7 @@ object KbDecoder {
                     }
                 }
             } catch (e: Exception) {
-                LogStore.w(TAG, "KbDecoder: no word list $lang (${e.message})")
+                LogStore.w(TAG, "KbDecoder: no word list $lang (${Pii.err(e.message)})")
             }
         }
         baseWords = p.keys.toList()
@@ -176,7 +176,7 @@ object KbDecoder {
                 countText(text, isMe(m))
             }
         }
-        LogStore.i(TAG, "KbDecoder: $msgs messages read, ${sent.size} words of yours")
+        LogStore.i(TAG, "KbDecoder: ${Pii.num(msgs)} messages read, ${sent.size} words of yours")
     }
 
     /** A sent message, learnt at once (its words come up first from now on). */

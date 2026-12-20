@@ -20,8 +20,8 @@ import java.util.concurrent.Executors
  * Sends a Dash Cam link on MirrorMap Dash's request (bound by action
  * [CamRules.ACTION_SEND], over a [Messenger]).
  *
- * Request: `what` [CamRules.MSG_SEND], data `kind`, `slot`, `linkKind`, `token`, `sport`,
- * `firstName`, `actId`. Reply to `replyTo`: `what` [CamRules.MSG_RESULT], data `sent`
+ * Request: `what` [CamRules.MSG_SEND], data `kind` (person, public, help or photo), `slot`,
+ * `linkKind`, `token`, `sport`, `firstName`, `actId`. Reply to `replyTo`: `what` [CamRules.MSG_RESULT], data `sent`
  * (chats reached by this request) and `error` (null, or one of not_allowed, bad_request,
  * not_set_up, limit, failed).
  *
@@ -37,6 +37,7 @@ class CamSendService : Service() {
         private const val CHANNEL_ID = "dashcam"
         private const val NOTIF_ID_LINK = 0x4443   // "DC"
         private const val NOTIF_ID_HELP = 0x4444
+        private const val NOTIF_ID_PHOTO = 0x4445
         /** Gap between two chats of one request, so a list doesn't go out in a burst. */
         private const val GAP_MS = 1500L
 
@@ -82,7 +83,7 @@ class CamSendService : Service() {
             val ledger = CamChats.ledger(app)
             when (val d = ledger.decide(req, chosen.map { it.key }, System.currentTimeMillis())) {
                 is CamLedger.Decision.Refuse -> {
-                    LogStore.i(TAG, "${req.kind}: ${d.error}")
+                    LogStore.i(TAG, "${req.kind}: ${Pii.err(d.error)}")
                     reply(replyTo, 0, d.error)
                 }
                 is CamLedger.Decision.Send -> {
@@ -143,14 +144,19 @@ class CamSendService : Service() {
             }
             val chats = if (n == 1) "1 chat" else "$n chats"
             val help = kind == CamRules.KIND_HELP
-            val title = if (help) "Need help sent to $chats" else "Dash Cam link sent to $chats"
+            val photo = kind == CamRules.KIND_PHOTO
+            val title = when {
+                help -> "Need help sent to $chats"
+                photo -> "Dash Cam photo text sent to $chats"
+                else -> "Dash Cam link sent to $chats"
+            }
             val tap = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(ctx, CHANNEL_ID)
                     else @Suppress("DEPRECATION") Notification.Builder(ctx)
             val icon = ctx.resources.getIdentifier("ic_notification", "drawable", ctx.packageName)
                 .takeIf { it != 0 } ?: android.R.drawable.ic_dialog_email
-            nm.notify(if (help) NOTIF_ID_HELP else NOTIF_ID_LINK, b.setContentTitle(title)
+            nm.notify(if (help) NOTIF_ID_HELP else if (photo) NOTIF_ID_PHOTO else NOTIF_ID_LINK, b.setContentTitle(title)
                 .setSmallIcon(icon)
                 .setContentIntent(tap)
                 .setAutoCancel(true)
