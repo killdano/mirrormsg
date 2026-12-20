@@ -4,6 +4,8 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+## 1.5.1 (2026-12-20)
+
 - Map cards now identify Google Chat, LinkedIn, LINE, Slack and iMessage on Pebble Time 2 and Round 2.
 - Dash Cam can text a person you picked when you post a photo, if they haven't opened your Dash Cam page on that trip.
 - Give up to five people their own watch notification sounds and link their chats across apps in Settings.
