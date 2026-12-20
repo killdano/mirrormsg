@@ -2714,7 +2714,11 @@ class PebbleListenerService : BasePebbleListenerService() {
         val list = ArrayList<MsgRow>()
         // What the parse found, logged as one line at the end:
         // a line per picture and video repeated the whole thread on every message.
-        var nImg = 0; var nAnim = 0; var nInline = 0; var nVid = 0; var nNoPoster = 0
+        var imageCount = 0
+        var animatedCount = 0
+        var inlineCount = 0
+        var videoCount = 0
+        var missingPosterCount = 0
         for (i in 0 until arr.length()) {
             val m = arr.getJSONObject(i)
             val first = list.size   // (step 99: this message's rows start here, for roomTag)
@@ -2842,13 +2846,13 @@ class PebbleListenerService : BasePebbleListenerService() {
                                         posterKey = media.optString("thumbnailDecryptionKey")
                                     }
                                 }
-                                nVid++
-                                if (posterB64.isEmpty() && posterID.isEmpty()) nNoPoster++
+                                videoCount++
+                                if (posterB64.isEmpty() && posterID.isEmpty()) missingPosterCount++
                                 // Only an odd one gets a line of its own: no id to fetch
                                 // it by, or no format or type to know it by.
                                 if (videoMediaID.isEmpty() || (fmt.isEmpty() && mime.isEmpty())) {
                                     val keys = media.keys().asSequence().joinToString(",")
-                                    LogStore.i(TAG, "VIDPARSE odd: mediaID=${if (videoMediaID.isEmpty()) "<none>" else "present"} fmt=${Pii.err(fmt.ifEmpty { "-" })} mime=${Pii.err(mime.ifEmpty { "-" })} poster=" +
+                                    LogStore.i(TAG, "VIDPARSE odd: hasId=${videoMediaID.isNotEmpty()} fmt=${Pii.err(fmt.ifEmpty { "-" })} mime=${Pii.err(mime.ifEmpty { "-" })} poster=" +
                                         (if (posterB64.isNotEmpty()) "inline(${posterB64.length})"
                                          else if (posterID.isNotEmpty()) "id(${posterID.length})" else "none") +
                                         " keys=${Pii.err(keys)}")
@@ -3006,13 +3010,13 @@ class PebbleListenerService : BasePebbleListenerService() {
             }
             val isImageMsg = mediaID.isNotEmpty() || mediaDataB64.isNotEmpty() || sawMediaPart
             if (isImageMsg) {
-                nImg++
-                if (animated) nAnim++
-                if (mediaDataB64.isNotEmpty()) nInline++
+                imageCount++
+                if (animated) animatedCount++
+                if (mediaDataB64.isNotEmpty()) inlineCount++
                 // Only an odd one gets a line of its own: no id and no inline bytes
                 // (nothing to show), or no format or type to know it by.
                 if ((mediaID.isEmpty() && mediaDataB64.isEmpty()) || (mediaFmt.isEmpty() && mediaMime.isEmpty()))
-                    LogStore.i(TAG, "IMGPARSE odd: mediaID=${if (mediaID.isEmpty()) "<none>" else "present(${mediaID.length})"} inline=${mediaDataB64.length} isMe=$isMe fmt=${Pii.err(mediaFmt.ifEmpty { "-" })} mime=${Pii.err(mediaMime.ifEmpty { "-" })} anim=$animated")
+                    LogStore.i(TAG, "IMGPARSE odd: mediaIdLen=${mediaID.length} inline=${mediaDataB64.length} isMe=$isMe fmt=${Pii.err(mediaFmt.ifEmpty { "-" })} mime=${Pii.err(mediaMime.ifEmpty { "-" })} anim=$animated")
             }
             // A video-only message (no still image, no text) shows a placeholder
             // so it doesn't fall through to "[Image]" and trigger a doomed decode. So does
@@ -3083,9 +3087,9 @@ class PebbleListenerService : BasePebbleListenerService() {
         // store's MAX_PER_CONVO) is returned so pageWindow() can slice any page.
         // A reply room's rows (step 99) keep the network's order.
         if (!root.optBoolean("ordered")) list.sortBy { it.ts }
-        if (nImg > 0 || nVid > 0)
-            LogStore.i(TAG, "Parsed ${arr.length()} messages: $nImg images ($nAnim animated, $nInline inline), " +
-                "$nVid videos ($nNoPoster without poster)")
+        if (imageCount > 0 || videoCount > 0)
+            LogStore.i(TAG, "Parsed ${arr.length()} messages: $imageCount images ($animatedCount animated, $inlineCount inline), " +
+                "$videoCount videos ($missingPosterCount without poster)")
         return mergeAlbums(list)
     }
 
