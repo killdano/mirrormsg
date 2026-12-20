@@ -87,13 +87,14 @@ object Mirror {
         onWatchWidthChanged?.invoke()
     }
 
-    // The watch's MESSAGE window size (20 Basalt / 40 Emery), cached from the count it
-    // sends on thread-open and message-span requests. Newest-span pushes (thread open,
-    // live update) must use this exact n: the span base is total-n, and the watch
-    // keeps low slots, so a wrong n lands the watch in the middle of the thread
-    // instead of at the bottom. 0 until the watch tells us; until then we fall back to
-    // the platform default derived from watchDisplayW. NOT shared with the convo-span
-    // count (10/20) — only message requests update this.
+    // The watch's MESSAGE window size (16 on the small screen, 24 on the wide ones),
+    // cached from the count it sends on thread-open. Newest-span pushes (thread open,
+    // live update) must use this exact n: a shorter push leaves the watch with fewer
+    // rows than it holds, and it asks for the rest in a second frame. 0 until the
+    // watch tells us; until then we fall back to the platform default derived from
+    // watchDisplayW (MsgWindow). A message-span request's count is the rows that
+    // request is missing, not the window, so it never lowers this. NOT shared with
+    // the convo-span count (10/20).
     @Volatile var msgSpanCount: Int = 0
 
     // The watch's CONVO-list window size (10 Basalt / 20 Emery), cached from the count

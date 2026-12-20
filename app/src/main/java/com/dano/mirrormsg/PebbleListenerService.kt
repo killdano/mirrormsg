@@ -1150,7 +1150,10 @@ class PebbleListenerService : BasePebbleListenerService() {
         val reqMsgSpan = (data[Schema.KEY_REQ_MSG_SPAN] as? PebbleDictionaryItem.Int32)?.value
         if (reqMsgSpan != null && reqMsgSpan >= 0) {
             val spanCount = (data[Schema.KEY_REQ_SPAN_COUNT] as? PebbleDictionaryItem.Int32)?.value ?: 0
-            if (spanCount > 0) Mirror.msgSpanCount = spanCount   // cache the msg window size
+            // This count is the rows the request is missing (a scroll step, a hole, the
+            // tail of a frame trimmed for size), not the watch's window: taken as the
+            // window, every later push was cut to it and topped up by a second frame.
+            Mirror.msgSpanCount = MsgWindow.afterSpanRequest(Mirror.msgSpanCount, Mirror.watchDisplayW, spanCount)
             val convoId = Mirror.currentOpenConvoId
             if (convoId != null) {
                 LogStore.i(TAG, "Watch requested msg span @$reqMsgSpan count=$spanCount (convo $convoId)")
@@ -2288,11 +2291,7 @@ class PebbleListenerService : BasePebbleListenerService() {
     // A reply room's replies come the same way (step 99), its first page too ([first]:
     // waited for, where a fill already running for a feed would skip it).
     private suspend fun fillFeedBelow(convoId: String, first: Boolean = false) {
-        val want = when {
-            Mirror.msgSpanCount > 0 -> Mirror.msgSpanCount
-            Mirror.watchDisplayW >= 200 -> 24
-            else -> 16
-        }
+        val want = MsgWindow.rows(Mirror.msgSpanCount, Mirror.watchDisplayW)
         if (first) backfillMutex.lock() else if (!backfillMutex.tryLock()) return
         try {
             for (page in 1..FEED_FILL_PAGES) {
@@ -3753,13 +3752,10 @@ class PebbleListenerService : BasePebbleListenerService() {
             // Resolve the span to stream: explicit counted request, or newest window.
             // For newest-span pushes (spanStart<0) n MUST match the watch's real
             // window (else the total-n base lands it mid-thread): prefer the explicit
-            // count, then the cached message-window count, then a platform default.
-            val n = when {
-                spanCount > 0            -> spanCount
-                Mirror.msgSpanCount > 0  -> Mirror.msgSpanCount
-                Mirror.watchDisplayW >= 200 -> 24   // Emery default until the watch tells us (step 96: was 40)
-                else                     -> 16      // Basalt default (was 20)
-            }
+            // count, then the window the watch stated on thread-open, then a platform
+            // default (MsgWindow).
+            val n = if (spanCount > 0) spanCount
+                    else MsgWindow.rows(Mirror.msgSpanCount, Mirror.watchDisplayW)
             // NEWEST-FIRST span (Stage 3 flip): buildTrimmed is newest-first, so
             // abs index maps directly. Thread-open / live push (spanStart<0) streams
             // the newest window [0, n) — abs 0 = newest = the bottom row. A counted
