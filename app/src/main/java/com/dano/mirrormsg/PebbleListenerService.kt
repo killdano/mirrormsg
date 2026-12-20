@@ -1150,7 +1150,10 @@ class PebbleListenerService : BasePebbleListenerService() {
         val reqMsgSpan = (data[Schema.KEY_REQ_MSG_SPAN] as? PebbleDictionaryItem.Int32)?.value
         if (reqMsgSpan != null && reqMsgSpan >= 0) {
             val spanCount = (data[Schema.KEY_REQ_SPAN_COUNT] as? PebbleDictionaryItem.Int32)?.value ?: 0
-            if (spanCount > 0) Mirror.msgSpanCount = spanCount   // cache the msg window size
+            // This count is the rows the request is missing (a scroll step, a hole, the
+            // tail of a frame trimmed for size), not the watch's window: taken as the
+            // window, every later push was cut to it and topped up by a second frame.
+            Mirror.msgSpanCount = MsgWindow.afterSpanRequest(Mirror.msgSpanCount, Mirror.watchDisplayW, spanCount)
             val convoId = Mirror.currentOpenConvoId
             if (convoId != null) {
                 LogStore.i(TAG, "Watch requested msg span @$reqMsgSpan count=$spanCount (convo $convoId)")
@@ -2288,11 +2291,7 @@ class PebbleListenerService : BasePebbleListenerService() {
     // A reply room's replies come the same way (step 99), its first page too ([first]:
     // waited for, where a fill already running for a feed would skip it).
     private suspend fun fillFeedBelow(convoId: String, first: Boolean = false) {
-        val want = when {
-            Mirror.msgSpanCount > 0 -> Mirror.msgSpanCount
-            Mirror.watchDisplayW >= 200 -> 24
-            else -> 16
-        }
+        val want = MsgWindow.rows(Mirror.msgSpanCount, Mirror.watchDisplayW)
         if (first) backfillMutex.lock() else if (!backfillMutex.tryLock()) return
         try {
             for (page in 1..FEED_FILL_PAGES) {
@@ -2712,6 +2711,13 @@ class PebbleListenerService : BasePebbleListenerService() {
             if (id.isNotEmpty()) byId[id] = mm
         }
         val list = ArrayList<MsgRow>()
+        // What the parse found, logged as one line at the end:
+        // a line per picture and video repeated the whole thread on every message.
+        var imageCount = 0
+        var animatedCount = 0
+        var inlineCount = 0
+        var videoCount = 0
+        var missingPosterCount = 0
         for (i in 0 until arr.length()) {
             val m = arr.getJSONObject(i)
             val first = list.size   // (step 99: this message's rows start here, for roomTag)
@@ -2839,11 +2845,17 @@ class PebbleListenerService : BasePebbleListenerService() {
                                         posterKey = media.optString("thumbnailDecryptionKey")
                                     }
                                 }
-                                val keys = media.keys().asSequence().joinToString(",")
-                                LogStore.i(TAG, "VIDPARSE fmt=$fmt mime=$mime poster=" +
-                                    (if (posterB64.isNotEmpty()) "inline(${posterB64.length})"
-                                     else if (posterID.isNotEmpty()) "id(${posterID.length})" else "none") +
-                                    " keys=${Pii.err(keys)}")
+                                videoCount++
+                                if (posterB64.isEmpty() && posterID.isEmpty()) missingPosterCount++
+                                // Only an odd one gets a line of its own: no id to fetch
+                                // it by, or no format or type to know it by.
+                                if (videoMediaID.isEmpty() || (fmt.isEmpty() && mime.isEmpty())) {
+                                    val keys = media.keys().asSequence().joinToString(",")
+                                    LogStore.i(TAG, "VIDPARSE odd: hasId=${videoMediaID.isNotEmpty()} fmt=${Pii.err(fmt.ifEmpty { "-" })} mime=${Pii.err(mime.ifEmpty { "-" })} poster=" +
+                                        (if (posterB64.isNotEmpty()) "inline(${posterB64.length})"
+                                         else if (posterID.isNotEmpty()) "id(${posterID.length})" else "none") +
+                                        " keys=${Pii.err(keys)}")
+                                }
                             }
                             continue
                         }
@@ -2997,7 +3009,13 @@ class PebbleListenerService : BasePebbleListenerService() {
             }
             val isImageMsg = mediaID.isNotEmpty() || mediaDataB64.isNotEmpty() || sawMediaPart
             if (isImageMsg) {
-                LogStore.i(TAG, "IMGPARSE v3: mediaID=${if (mediaID.isEmpty()) "<none>" else "present(${mediaID.length})"} inline=${mediaDataB64.length} isMe=$isMe fmt=${Pii.err(mediaFmt.ifEmpty { "-" })} mime=${Pii.err(mediaMime.ifEmpty { "-" })} anim=$animated")
+                imageCount++
+                if (animated) animatedCount++
+                if (mediaDataB64.isNotEmpty()) inlineCount++
+                // Only an odd one gets a line of its own: no id and no inline bytes
+                // (nothing to show), or no format or type to know it by.
+                if ((mediaID.isEmpty() && mediaDataB64.isEmpty()) || (mediaFmt.isEmpty() && mediaMime.isEmpty()))
+                    LogStore.i(TAG, "IMGPARSE odd: mediaIdLen=${mediaID.length} inline=${mediaDataB64.length} isMe=$isMe fmt=${Pii.err(mediaFmt.ifEmpty { "-" })} mime=${Pii.err(mediaMime.ifEmpty { "-" })} anim=$animated")
             }
             // A video-only message (no still image, no text) shows a placeholder
             // so it doesn't fall through to "[Image]" and trigger a doomed decode. So does
@@ -3068,6 +3086,9 @@ class PebbleListenerService : BasePebbleListenerService() {
         // store's MAX_PER_CONVO) is returned so pageWindow() can slice any page.
         // A reply room's rows (step 99) keep the network's order.
         if (!root.optBoolean("ordered")) list.sortBy { it.ts }
+        if (imageCount > 0 || videoCount > 0)
+            LogStore.i(TAG, "Parsed ${arr.length()} messages: $imageCount images ($animatedCount animated, $inlineCount inline), " +
+                "$videoCount videos ($missingPosterCount without poster)")
         return mergeAlbums(list)
     }
 
@@ -3731,13 +3752,10 @@ class PebbleListenerService : BasePebbleListenerService() {
             // Resolve the span to stream: explicit counted request, or newest window.
             // For newest-span pushes (spanStart<0) n MUST match the watch's real
             // window (else the total-n base lands it mid-thread): prefer the explicit
-            // count, then the cached message-window count, then a platform default.
-            val n = when {
-                spanCount > 0            -> spanCount
-                Mirror.msgSpanCount > 0  -> Mirror.msgSpanCount
-                Mirror.watchDisplayW >= 200 -> 24   // Emery default until the watch tells us (step 96: was 40)
-                else                     -> 16      // Basalt default (was 20)
-            }
+            // count, then the window the watch stated on thread-open, then a platform
+            // default (MsgWindow).
+            val n = if (spanCount > 0) spanCount
+                    else MsgWindow.rows(Mirror.msgSpanCount, Mirror.watchDisplayW)
             // NEWEST-FIRST span (Stage 3 flip): buildTrimmed is newest-first, so
             // abs index maps directly. Thread-open / live push (spanStart<0) streams
             // the newest window [0, n) — abs 0 = newest = the bottom row. A counted

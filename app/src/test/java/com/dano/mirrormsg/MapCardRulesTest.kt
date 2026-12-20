@@ -59,18 +59,15 @@ class MapCardRulesTest {
     // ---- Colours -----------------------------------------------------------------------
 
     private val main = listOf("google", "facebook", "whatsapp", "tgnative", "discord", "signalnative",
-        "instagram", "xnative")
+        "instagram", "xnative", "googlechat", "linkedin", "line", "slack", "imessage")
     private val all = main + listOf("fbmessenger", "wabeeper", "tgbeeper", "dcbeeper", "signal", "igbeeper",
         "x")
-    // Networks without a colour of their own: the watch's default.
-    private val plain = listOf("imessage", "linkedin", "slack", "googlechat", "line")
 
     @Test fun unknownNetworkIsTheDefault() {
         assertEquals(0, MapCardRules.colorFor(null))
         assertEquals(0, MapCardRules.colorFor(""))
         assertEquals(0, MapCardRules.colorFor("gvoice"))
         assertEquals(0, MapCardRules.colorFor("Google"))
-        for (id in plain) assertEquals(id, 0, MapCardRules.colorFor(id))
     }
 
     @Test fun knownNetworksAreOpaqueGColor8() {
@@ -101,6 +98,11 @@ class MapCardRulesTest {
         assertEquals(0xEB, MapCardRules.colorFor("discord"))       // BabyBlueEyes
         assertEquals(0xC0, MapCardRules.colorFor("xnative"))       // Black, never 0
         assertEquals(0xF6, MapCardRules.colorFor("instagram"))     // BrilliantRose
+        assertEquals(0xC5, MapCardRules.colorFor("googlechat"))
+        assertEquals(0xC6, MapCardRules.colorFor("linkedin"))
+        assertEquals(0xC8, MapCardRules.colorFor("line"))
+        assertEquals(0xD1, MapCardRules.colorFor("slack"))
+        assertEquals(0xC9, MapCardRules.colorFor("imessage"))
     }
 
     // ---- Strings for Dash and for the log ------------------------------------------------
