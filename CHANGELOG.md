@@ -7,6 +7,7 @@
 - Google Messages pairing no longer stops with "Pairing didn't finish" right after the emoji appears.
 - Google Messages texts that arrive while the phone has been idle for a long time no longer reach the watch late, when MirrorMsg has notification access.
 - Google Messages texts reach the watch within seconds, not up to minutes, when Google slows its delivery.
+- Your watch can show which version of this app is connected, at the bottom of its account list.
 
 ## 1.4.0 (2026-12-17)
 
