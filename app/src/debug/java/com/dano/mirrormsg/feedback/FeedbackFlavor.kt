@@ -9,6 +9,7 @@ import android.text.InputType
 import android.widget.EditText
 import android.widget.FrameLayout
 import com.dano.mirrormsg.LogStore
+import com.dano.mirrormsg.HomeViews
 import com.dano.mirrormsg.MainActivity
 import com.dano.mirrormsg.Vault
 import com.dano.mirrormsg.testbuild.TestBuilds
@@ -135,6 +136,9 @@ internal object FeedbackFlavor {
                 // A Feedback screen the share sheet opened ("Feedback") draws
                 // the home tabs too; a tap on one opens the home screen on it.
                 homeTabs = MainActivity.HOME_TABS.map { it.first },
+                navigation = { activity, labels, choose ->
+                    HomeViews(activity).navigation(labels + "Feedback", labels.size, choose)
+                },
                 openHome = { activity, position -> openHome(activity, position) },
             ),
         )

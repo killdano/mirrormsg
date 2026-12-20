@@ -10,7 +10,7 @@ import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
-import android.widget.Switch
+import androidx.core.view.ViewCompat
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
@@ -82,9 +82,6 @@ class MainActivity : Activity() {
         // False only when the process is freshly (re)created — i.e. a cold start /
         // launch-after-complete-close, NOT a foreground resume or config-change
         // Activity recreation (companion statics survive those within one process).
-        // Used to reset sub-account "SHOW ALL" lamps to their dim/hidden default on
-        // cold start, so the lamp honestly reflects that late-arriving channels/folders
-        // aren't loaded yet (tap SHOW ALL reveals them once they arrive).
         private var coldStartHandled = false
         private const val MAX_CONVOS = 15
         private const val SNIPPET_MAX = 60
@@ -192,7 +189,7 @@ class MainActivity : Activity() {
         LogStore.logHeap("startup")
     }
 
-        override fun onCreate(savedInstanceState: Bundle?) {
+    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Mirror.appContext = applicationContext
         Mirror.loadSettings(this)
@@ -204,20 +201,13 @@ class MainActivity : Activity() {
         MirrorForegroundService.start(this)
         LogStore.init(this)
         ServiceRegistry.ensureLoaded(this)   // discover installed network modules
-        // On a COLD start (process (re)created), reset every sub-account "SHOW ALL"
-        // lamp to its dim/hidden default (0). Servers/folders (Discord, Telegram)
-        // arrive late after a force-close or update recovery, so a persisted green/
-        // yellow lamp would claim they're shown while the list is still empty. Dim =
-        // "they exist but are hidden"; tapping SHOW ALL reveals them once loaded. Runs
-        // once per process (coldStartHandled survives Activity recreation, resets on
-        // process death), so a foreground resume / rotation doesn't clobber the user's
-        // choice mid-session.
+        // Networks now starts collapsed into a single row per service. Open each
+        // detail with all groups visible. This never changes group enablement.
         if (!coldStartHandled) {
             coldStartHandled = true
             for (svc in ServiceRegistry.available(this)) {
-                if (svc.id == "tgnative" || svc.id == "discord") setSubsShown(svc.id, 0)
+                if (svc.id == "tgnative" || svc.id == "discord") setSubsShown(svc.id, HomeOptions.ALL)
             }
-            LogStore.i(TAG, "Cold start: reset sub-account SHOW ALL lamps to hidden")
         }
         // Land on Networks, except when Android recreated this screen (a rotation,
         // a fold or unfold): then stay on the tab that was showing. Opened for a
@@ -225,6 +215,12 @@ class MainActivity : Activity() {
         val keptTab = savedInstanceState?.getInt(STATE_TAB, 0)
             ?: intent?.getIntExtra(EXTRA_HOME_TAB, 0) ?: 0
         activeTab = if (homeTabs.any { it.second == keptTab }) keptTab else 0
+        detail = savedInstanceState?.getString("home_detail").orEmpty()
+        savedInstanceState?.getStringArrayList("expanded_settings")?.let { expandedSettings.addAll(it) }
+        replyDraft = savedInstanceState?.getStringArrayList(QuickRepliesEditor.DRAFT)
+        savedInstanceState?.getBundle("home_scrolls")?.let { saved ->
+            saved.keySet().forEach { positions[it] = saved.getInt(it) }
+        }
         LogStore.i(TAG, "App started")
         startHeapTimer()
         // Android 13+ needs runtime permission to post notifications.
@@ -262,7 +258,7 @@ class MainActivity : Activity() {
         // which runs next, draws it.
         if (newIntent.hasExtra(EXTRA_HOME_TAB)) {
             val tab = newIntent.getIntExtra(EXTRA_HOME_TAB, 0)
-            if (homeTabs.any { it.second == tab }) activeTab = tab
+            if (homeTabs.any { it.second == tab }) { activeTab = tab; detail = "" }
         }
         handleNotificationLaunch(newIntent)
     }
@@ -288,6 +284,13 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt(STATE_TAB, activeTab)
+        outState.putString("home_detail", detail)
+        outState.putStringArrayList("expanded_settings", ArrayList(expandedSettings))
+        outState.putStringArrayList(QuickRepliesEditor.DRAFT, currentDraft())
+        rememberScrolls()
+        outState.putBundle("home_scrolls", Bundle().apply {
+            positions.forEach { (key, value) -> putInt(key, value) }
+        })
     }
 
     // A home tab tapped on the Feedback screen (test builds): that screen has
@@ -296,7 +299,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         val pos = FeedbackFlavor.tabChosen(requestCode, resultCode, data)
-        if (pos in homeTabs.indices) activeTab = homeTabs[pos].second
+        if (pos in homeTabs.indices) { activeTab = homeTabs[pos].second; detail = "" }
     }
 
     override fun onPause() {
@@ -318,7 +321,11 @@ class MainActivity : Activity() {
     @Deprecated("Back below Android 16; see setPairingBack")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (pairingBack) onPairingBack() else super.onBackPressed()
+        when {
+            pairingBack -> onPairingBack()
+            homeShowing && hasDetailBack() -> openPage("")
+            else -> super.onBackPressed()
+        }
     }
 
     /**
@@ -363,30 +370,11 @@ class MainActivity : Activity() {
 
     private data class Palette(
         val accent: Int, val bg: Int, val card: Int, val cardBorder: Int,
-        val text: Int, val subtext: Int, val headerText: Int, val onAccent: Int)
+        val text: Int, val subtext: Int, val onAccent: Int)
 
     private fun palette(): Palette {
-        val accent = Color.parseColor("#7C4DFF")       // violet accent (icon)
-        val night = (resources.configuration.uiMode and
-            Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        return if (night) Palette(
-            accent = accent,
-            bg = Color.parseColor("#0E0E10"),
-            card = Color.parseColor("#1C1C1F"),
-            cardBorder = Color.parseColor("#2A2A2E"),
-            text = Color.parseColor("#F2F2F5"),
-            subtext = Color.parseColor("#9A9AA2"),
-            headerText = Color.WHITE,
-            onAccent = Color.WHITE)
-        else Palette(
-            accent = accent,
-            bg = Color.parseColor("#F5F4F8"),
-            card = Color.WHITE,
-            cardBorder = Color.parseColor("#E2E0E8"),
-            text = Color.parseColor("#1A1A1E"),
-            subtext = Color.parseColor("#6B6B73"),
-            headerText = Color.WHITE,
-            onAccent = Color.WHITE)
+        val colors = HomeViews(this)
+        return Palette(colors.solid, colors.bg, colors.card, colors.line, colors.text, colors.muted, Color.WHITE)
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -575,6 +563,7 @@ class MainActivity : Activity() {
 
     /** Back cancels while the sign-in page or a pairing screen is up (see onBackPressed). */
     private fun setPairingBack(on: Boolean) {
+        if (on) updateDetailBack(false)
         if (pairingBack == on) return
         pairingBack = on
         if (Build.VERSION.SDK_INT < 33) return
@@ -692,177 +681,229 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---- Home screen (two-tab: Settings | Accounts) -----------------------
+    // ---- Home and account navigation -------------------------------------
 
     private fun showHome(initial: String) {
         statusMsg = initial
         renderHome()
     }
 
-    private var statusMsg: String = ""
-    private var homeScroller: ScrollView? = null
-    private var lastRenderedTab: Int = -1
+    private var statusMsg = ""
+    private var detail = ""
+    private val expandedSettings = mutableSetOf<String>()
+    private var replyEditor: QuickRepliesEditor? = null
+    private var replyDraft: ArrayList<String>? = null
+
+    private fun currentDraft() = (replyEditor?.values() ?: replyDraft)?.takeUnless { it == Mirror.quickReplies }
+
+    private var pendingLogin: String? = null
+    private lateinit var ui: HomeViews
+    private val scrolls = mutableMapOf<String, ScrollView>()
+    private val positions = mutableMapOf<String, Int>()
+    private var detailBack: Any? = null
+
+    private fun openPage(page: String) {
+        detail = page
+        renderHome()
+    }
+
+    private fun hasDetailBack() = HomeOptions.hasDetailBack(ui.wide, detail)
+
+    private fun chooseTab(index: Int) {
+        if (ui.wide && index == 0 && activeTab == 0 && detail != HomeOptions.ADD) return
+        activeTab = index
+        openPage("")
+    }
+
+    private fun updateDetailBack(enabled: Boolean) {
+        if (Build.VERSION.SDK_INT < 33 || enabled == (detailBack != null)) return
+        if (enabled) {
+            val callback = android.window.OnBackInvokedCallback { openPage("") }
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+            detailBack = callback
+        } else {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(
+                detailBack as android.window.OnBackInvokedCallback)
+            detailBack = null
+        }
+    }
+
+    private fun rememberScrolls() {
+        scrolls.forEach { (key, view) ->
+            if (view.isLaidOut) positions[key] = view.scrollY
+        }
+    }
 
     private fun renderHome() {
         homeShowing = true
         endPairingUi()
-        // Preserve scroll across a same-tab rebuild — toggling an account re-renders
-        // the whole tab, and without this the user is yanked back to the top. A tab
-        // *switch* deliberately starts fresh at the top.
-        val prevScrollY = if (activeTab == lastRenderedTab) (homeScroller?.scrollY ?: 0) else 0
+        rememberScrolls()
+        scrolls.clear()
+        replyDraft = currentDraft()
+        replyEditor = null
+        statusView = null
+        Mirror.onSoundChanged = null
+        ui = HomeViews(this)
         val p = palette()
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(p.bg)
+        val root = ui.column().apply { setBackgroundColor(ui.bg) }
+        ui.insets(root)
+        val wide = ui.wide
+        // Unfolding a phone while a settings page is open moves it into its column.
+        if (wide && activeTab == 1 && detail.isNotEmpty()) {
+            expandedSettings.add(detail)
+            detail = ""
         }
-
-        // Header band (accent).
-        val statusBar = statusBarHeight()
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(p.accent)
-            // Accent band extends behind the status bar (takes over the top bar);
-            // text starts just below it, matching MirrorMap's tighter spacing.
-            setPadding(dp(20), statusBar + dp(6), dp(20), dp(18))
+        val home = homeTabs.first { it.second == activeTab }.first
+        val services = if (activeTab == 0) ServiceRegistry.available(this) else emptyList()
+        val direct = services.filterNot { it is BeeperServiceBase }
+        val connected = direct.filter { it.isLoggedIn() }
+        if (detail == HomeOptions.ADD && connected.any { it.id == pendingLogin }) {
+            detail = ""
+            pendingLogin = null
         }
-        header.addView(TextView(this).apply {
-            text = "MirrorMsg"; textSize = 26f; setTextColor(p.headerText)
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        })
-        header.addView(TextView(this).apply {
-            text = "Messages on your Pebble"; textSize = 14f
-            setTextColor(p.headerText); alpha = 0.85f
-        })
+        val linked = services.filterIsInstance<BeeperServiceBase>()
+        val online = if (activeTab == 0) linked.count { it.isLoggedIn() } else 0
+        val setup = connected.isEmpty() && online == 0
+        val showBack = hasDetailBack()
+        val header = ui.row().apply {
+            setPadding(dp(if (showBack) 6 else 19), dp(4), dp(14), dp(8))
+            minimumHeight = dp(62)
+        }
+        if (showBack) header.addView(ui.action(R.drawable.mm_arrow_left, "Back") { openPage("") })
+        updateDetailBack(showBack)
+        header.addView(ui.label(home, if (ui.compact) 24 else 29, p.text, true), ui.space())
+        if (activeTab == 0 && !setup && detail != HomeOptions.ADD && (wide || detail.isEmpty())) {
+            header.addView(ui.link("Add network", R.drawable.mm_plus) { openPage(HomeOptions.ADD) })
+        }
         root.addView(header)
+        val body = ui.row()
+        root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // Tab row: Networks (left) | Settings (right).
-        val tabRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(16), dp(16), dp(16), dp(8))
-        }
-        // Test builds add a 4th tab, Feedback, which opens its own screen
-        // (FeedbackFlavor; release builds don't have it). Four tabs get a
-        // smaller font and padding so they fit a narrow screen on one line.
-        val withFeedback = FeedbackFlavor.available
-        fun tab(label: String, index: Int): TextView = TextView(this).apply {
-            text = label; textSize = if (withFeedback) 14f else 15f; gravity = Gravity.CENTER
-            val side = if (withFeedback) 4 else 12
-            setPadding(dp(side), dp(14), dp(side), dp(14))
-            if (withFeedback) isSingleLine = true
-            val selected = activeTab == index
-            setTextColor(if (selected) p.onAccent else p.text)
-            background = rounded(if (selected) p.accent else p.card, 10,
-                if (selected) 0 else 1, p.cardBorder)
-            setOnClickListener { activeTab = index; renderHome() }
-        }
-        val gap = if (withFeedback) 6 else 10
-        homeTabs.forEachIndexed { i, (label, index) ->
-            if (i > 0) tabRow.addView(android.view.View(this), LinearLayout.LayoutParams(dp(gap), 1))
-            tabRow.addView(tab(label, index), LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        }
-        if (withFeedback) {
-            // The Feedback screen draws this header and these tabs too, with
-            // Feedback selected; a tab tapped there comes back through
-            // onActivityResult.
-            val feedbackTab = tab("Feedback", -1).apply {
-                setOnClickListener { FeedbackFlavor.open(this@MainActivity, homeTabs.map { it.first }) }
+        fun pane(key: String, weight: Float = 1f): LinearLayout {
+            if (body.childCount > 0) body.addView(View(this).apply { setBackgroundColor(p.cardBorder) },
+                LinearLayout.LayoutParams(dp(1), -1))
+            val scroller = ScrollView(this)
+            body.addView(scroller, LinearLayout.LayoutParams(0, -1, weight))
+            val column = ui.column().apply {
+                val side = dp(if (wide) 21 else if (ui.compact) 12 else 16)
+                setPadding(side, dp(4), side, dp(22))
             }
-            tabRow.addView(android.view.View(this), LinearLayout.LayoutParams(dp(gap), 1))
-            tabRow.addView(feedbackTab, LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            scroller.addView(column)
+            scrolls[key] = scroller
+            val y = positions[key] ?: 0
+            if (y > 0) scroller.post { scroller.scrollTo(0, y) }
+            return column
         }
-        root.addView(tabRow)
 
-        // Tab content in a scroll view.
-        val scroller = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(8), dp(16), dp(24))
-        }
         when (activeTab) {
-            1 -> buildSettingsTab(content, p)
-            2 -> buildStatusTab(content, p)
-            else -> buildAccountsTab(content, p)
+            1 -> when (detail) {
+                HomeOptions.SOUND -> buildSound(pane("sound"), p)
+                HomeOptions.IMAGES -> buildImages(pane("images"), p)
+                else -> {
+                    val c = pane("settings")
+                    buildSettingsTab(c, if (wide) pane("media") else c, p)
+                }
+            }
+            2 -> {
+                val c = pane("status")
+                buildStatusTab(c, if (wide) pane("permissions") else c, p)
+            }
+            else -> {
+                val target = detail.ifEmpty {
+                    when {
+                        !wide -> ""
+                        connected.isNotEmpty() -> (connected.find { it.id == "tgnative" } ?: connected.first()).id
+                        online > 0 -> HomeOptions.BEEPER
+                        else -> ""
+                    }
+                }
+                if (wide || target.isEmpty()) {
+                    buildAccountsTab(pane("networks", 0.76f), p, direct, connected, online, setup, target)
+                }
+                if (wide || target.isNotEmpty()) {
+                    val c = pane("detail:$target")
+                    when (target) {
+                        HomeOptions.ADD -> buildAddNetworks(c, p, direct - connected.toSet())
+                        HomeOptions.BEEPER -> buildBeeperSection(c, p, linked)
+                        else -> {
+                            val svc = direct.find { it.id == target }
+                            if (svc != null) buildNetworkDetail(c, p, svc)
+                            else {
+                                c.addView(ui.label("Connect a network", 23, p.text, true))
+                                note(c, "Choose a network to sign in or use an account linked through Beeper.")
+                            }
+                        }
+                    }
+                }
+            }
         }
-        scroller.addView(content)
-        root.addView(scroller)
-
+        val labels = homeTabs.map { it.first } + if (FeedbackFlavor.available) listOf("Feedback") else emptyList()
+        root.addView(ui.navigation(labels, homeTabs.indexOfFirst { it.second == activeTab }) { pos ->
+            if (pos in homeTabs.indices) chooseTab(homeTabs[pos].second)
+            else FeedbackFlavor.open(this, homeTabs.map { it.first })
+        })
         setContentView(root)
-        homeScroller = scroller
-        lastRenderedTab = activeTab
-        // Restore after layout so scrollTo has a measured child to move within.
-        if (prevScrollY > 0) scroller.post { scroller.scrollTo(0, prevScrollY) }
+        ViewCompat.requestApplyInsets(root)
+    }
+
+    private fun note(parent: LinearLayout, message: String) {
+        parent.addView(ui.label(message, 13, ui.muted).apply {
+            setPadding(dp(4), dp(9), dp(4), dp(8))
+        })
     }
 
     private fun sectionLabel(parent: LinearLayout, p: Palette, text: String, first: Boolean = false) {
-        parent.addView(TextView(this).apply {
-            this.text = text.uppercase(); textSize = 12f
-            setTextColor(p.subtext); setPadding(dp(4), dp(if (first) 4 else 20), 0, dp(8))
-            letterSpacing = 0.08f
+        parent.addView(ui.label(text, 16, p.text, true).apply {
+            setPadding(dp(3), dp(if (first) 4 else 18), 0, dp(9))
         })
     }
 
-    private fun card(p: Palette): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = rounded(p.card, 12, 1, p.cardBorder)
-        setPadding(dp(16), dp(16), dp(16), dp(16))
+    private fun card(p: Palette): LinearLayout = ui.column().apply {
+        background = rounded(p.card, 19, 1, p.cardBorder)
+        setPadding(dp(13), dp(4), dp(13), dp(4))
     }
 
-    // ---- Settings tab -----------------------------------------------------
+    private fun setting(parent: LinearLayout, key: String, title: String, summary: String,
+                        icon: Int, open: () -> Unit = { openPage(key) }) =
+        ui.SettingRow(parent, title, summary, icon, key in expandedSettings, { expanded ->
+            if (expanded) expandedSettings.add(key) else expandedSettings.remove(key)
+        }, open)
 
-    private fun buildSettingsTab(c: LinearLayout, p: Palette) {
-        // QUICK REPLIES — opens the editor. (Above Watch settings.) "On new
-        // message" used to lead this tab; it now lives on the Status tab, between
-        // Status and Permissions.
-        sectionLabel(c, p, "Quick replies", first = true)
-        val qrCard = card(p)
-        val qrRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setOnClickListener {
-                startActivity(Intent(this@MainActivity, QuickRepliesActivity::class.java))
+    private fun buildSettingsTab(c: LinearLayout, media: LinearLayout, p: Palette) {
+        sectionLabel(c, p, "Messages", first = true)
+        val messages = card(p)
+        fun replySummary() = Mirror.quickReplies.joinToString(" · ").let { if (it.length > 40) it.take(40) + "…" else it }
+        val replies = setting(messages, HomeOptions.REPLIES, "Quick replies", replySummary(),
+            R.drawable.mm_message_square_text) {
+            startActivity(Intent(this, QuickRepliesActivity::class.java)
+                .putStringArrayListExtra(QuickRepliesEditor.DRAFT, replyDraft))
+            replyDraft = null
+        }
+        if (ui.wide) {
+            val editor = QuickRepliesEditor(this, ui, replyDraft ?: Mirror.quickReplies)
+            replyEditor = editor
+            replies.content.addView(editor.content)
+            fun closeEditor() {
+                replies.expand(false)
+                editor.reset()
+                replies.summary.text = replySummary()
             }
+            val actions = ui.row().apply { setPadding(0, dp(8), 0, dp(10)) }
+            actions.addView(Button(this).apply {
+                text = "Cancel"
+                isAllCaps = false
+                setTextColor(ui.accent)
+                background = ui.round(ui.surface)
+                setOnClickListener { closeEditor() }
+            }, ui.space().apply { marginEnd = dp(8) })
+            actions.addView(editor.saveButton { closeEditor() }, ui.space())
+            replies.content.addView(actions)
         }
-        val qrText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        qrText.addView(TextView(this).apply {
-            text = "Edit quick replies"; textSize = 16f; setTextColor(p.text)
-        })
-        qrText.addView(TextView(this).apply {
-            text = Mirror.quickReplies.joinToString(", ").take(40) +
-                   (if (Mirror.quickReplies.joinToString(", ").length > 40) "\u2026" else "")
-            textSize = 13f; setTextColor(p.subtext)
-        })
-        qrRow.addView(qrText, LinearLayout.LayoutParams(0,
-            ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        qrRow.addView(TextView(this).apply {
-            text = "\u203A"; textSize = 22f; setTextColor(p.subtext)
-        })
-        qrCard.addView(qrRow)
-        c.addView(qrCard)
-
-        // WATCH SETTINGS — toggles. (Live fetching is always on now.)
-        sectionLabel(c, p, "Watch settings")
-        val setCard = card(p)
-        // Night mode on the watch: On, Off, or Auto (this phone's dark theme; the watch
-        // switches when it flips). A pick reaches an open watch app at once.
-        val nightOrder = listOf(Mirror.NIGHT_ON, Mirror.NIGHT_OFF, Mirror.NIGHT_AUTO)
-        addChoiceRow(setCard, p, "Night mode",
-            "Dark theme on the Pebble. Auto matches this phone's dark theme",
-            listOf("On", "Off", "Auto"), nightOrder.indexOf(Mirror.nightSetting).coerceAtLeast(0)) { pick ->
-            Mirror.setNightSetting(this, nightOrder[pick])
-            PebbleListenerService.instance?.sendNightMode("setting")
-        }
-        // Only for the Time / Time Steel (or before the watch has said which it is):
-        // the Time 2 and Round 2 draw every emoji. Redrawn when the watch's width
-        // first arrives or changes.
         if (Mirror.emojiSubForWatch()) {
-            addDivider(setCard, p)
-            addToggleRow(setCard, p, "Emoji substitution",
-                "Show unsupported emoji as a close supported one", Mirror.emojiSubstitution) { on ->
+            addDivider(messages, p)
+            addToggleRow(messages, p, "Replace unsupported emoji",
+                "Show the closest matching emoji on Pebble.", Mirror.emojiSubstitution, R.drawable.mm_smile) { on ->
                 Mirror.setEmojiSubstitution(this, on)
                 pushConversationsToWatch()
             }
@@ -870,33 +911,66 @@ class MainActivity : Activity() {
         Mirror.onWatchWidthChanged = {
             runOnUiThread { if (homeShowing && activeTab == 1) renderHome() }
         }
-        addDivider(setCard, p)
-        // Calls from the watch (Calls.kt): a Call row in the watch's reply menu. Turning
-        // it on asks for the phone-call and contacts permissions.
-        addToggleRow(setCard, p, "Calls from the watch",
-            "Call a chat from the watch's reply menu. The call starts on this phone", Mirror.watchCalls) { on ->
+        addDivider(messages, p)
+        addToggleRow(messages, p, "Calls from Pebble",
+            "Start a call on this phone from the watch’s reply menu.", Mirror.watchCalls, R.drawable.mm_phone) { on ->
             Mirror.setWatchCalls(this, on)
             if (on) requestCallPermissions()
         }
+        c.addView(messages)
+        sectionLabel(c, p, "Watch display")
+        val display = card(p)
+        val night = listOf(Mirror.NIGHT_AUTO, Mirror.NIGHT_ON, Mirror.NIGHT_OFF)
+        addChoiceRow(display, p, "Night mode", "Auto follows this phone’s appearance.",
+            listOf("Auto", "On", "Off"), night.indexOf(Mirror.nightSetting)) { pick ->
+            Mirror.setNightSetting(this, night[pick])
+            PebbleListenerService.instance?.sendNightMode("setting")
+        }
+        c.addView(display)
+
+        sectionLabel(media, p, "Sound", first = media !== c)
+        val sound = card(p)
+        fun summary() = if (Mirror.pushTone == 0) "Off"
+            else "${Mirror.TONE_NAMES[Mirror.lastTone]} · ${Mirror.TONE_LEVEL_NAMES[Mirror.toneLevel()]}"
+        val tone = setting(sound, HomeOptions.SOUND, "Notification sound", summary(), R.drawable.mm_volume_2)
+        val refreshSound = if (ui.wide) soundControls(tone.content, p) else null
+        Mirror.onSoundChanged = {
+            runOnUiThread {
+                if (sound.isAttachedToWindow) {
+                    tone.summary.text = summary()
+                    refreshSound?.invoke()
+                }
+            }
+        }
         if (Media.engine.playsVideo) {
-            addDivider(setCard, p)
-            // How much of the link a video's sound takes (whether it plays is the watch's
-            // sound switch: beside a video's poster, and on the video). See Mirror.videoSoundLow.
-            addChoiceRow(setCard, p, "Video sound quality",
-                "Low sends half the sound data (duller), leaving more of the link to the picture",
+            addDivider(sound, p)
+            addChoiceRow(sound, p, "Video sound quality",
+                "Low sends half the audio data, leaving more room for the picture.",
                 listOf("Standard", "Low"), if (Mirror.videoSoundLow) 1 else 0) { pick ->
                 Mirror.setVideoSoundLow(this, pick == 1)
             }
         }
-        addDivider(setCard, p)
-        // The Time 2's sound when a message pops up on the watch (steps 89, 91), and with
-        // it the message's video plays with sound when the watch's video sound is on (Off:
-        // it starts silent). Picking one plays it there; the watch's mute and Quiet Time
-        // still silence it. The watch's account switcher turns it off and on too (its bell
-        // row), and this picker follows.
-        // Which sound (Off is in the row below). Picking one turns the sound on and plays it.
-        val showTone = addChoiceRow(setCard, p, "Notification sound",
-            "The Pebble Time 2 plays this when a message pops up, and its video plays with sound unless videos are muted on the watch",
+        media.addView(sound)
+        sectionLabel(media, p, "Images")
+        val images = card(p)
+        val quality = setting(images, HomeOptions.IMAGES, "Picture quality",
+            "Colors, dithering and compression", R.drawable.mm_image)
+        if (ui.wide) imageControls(quality.content, p)
+        media.addView(images)
+        buildTestSettings(media, p)
+    }
+
+    private fun buildSound(c: LinearLayout, p: Palette) {
+        c.addView(ui.label("Notification sound", 24, p.text, true))
+        val setCard = card(p)
+        val refresh = soundControls(setCard, p)
+        Mirror.onSoundChanged = { runOnUiThread { refresh() } }
+        c.addView(setCard)
+    }
+
+    private fun soundControls(setCard: LinearLayout, p: Palette): () -> Unit {
+        val showTone = addChoiceRow(setCard, p, "Tone",
+            "Choosing a tone turns sound on and plays it on Pebble. Videos also play with sound unless muted on the watch. Quiet Time still applies.",
             Mirror.TONE_NAMES.drop(1), Mirror.lastTone - 1) { pick ->
             Mirror.setPushTone(this, pick + 1)
             PebbleListenerService.instance?.sendSound(play = true)
@@ -905,16 +979,16 @@ class MainActivity : Activity() {
         // How loud, or off (step 111): one setting with the watch's sound row at the top of
         // its account switcher, which steps through the same four; this row follows it.
         val showLevel = addChoiceRow(setCard, p, "Notification sound volume",
-            "How loud, within the watch's own speaker volume. The top of the watch's account switcher changes it too",
+            "Limited by Pebble’s speaker volume. You can also change this at the top of the watch’s account switcher.",
             Mirror.TONE_LEVEL_NAMES, Mirror.toneLevel()) { pick ->
             Mirror.setToneLevel(this, pick)
             PebbleListenerService.instance?.sendSound(play = Mirror.pushTone > 0)
         }
-        Mirror.onSoundChanged = { runOnUiThread { showTone(Mirror.lastTone - 1); showLevel(Mirror.toneLevel()) } }
-        // "Cached thumbnails" and "Image memory reserve" are gone: the watch's
-        // media pool decides what stays in memory now.
-        c.addView(setCard)
+        return { showTone(Mirror.lastTone - 1); showLevel(Mirror.toneLevel()) }
+    }
 
+    private fun buildImages(c: LinearLayout, p: Palette) {
+        c.addView(ui.label("Picture quality", 24, p.text, true))
         // ---- IMAGE QUALITY ------------------------------------------------
         // Three sliders and a switch (see Mirror's Image quality section): how
         // readily thumbnails and opened pictures settle for fewer colors (up to 16,
@@ -923,6 +997,11 @@ class MainActivity : Activity() {
         // No intro paragraph: each row's line says what its current value does.
         sectionLabel(c, p, "Image quality")
         val iqCard = card(p)
+        imageControls(iqCard, p)
+        c.addView(iqCard)
+    }
+
+    private fun imageControls(iqCard: LinearLayout, p: Palette) {
         val colorsCaption = "fewer colors  \u2190          \u2192  more colors"
         addSliderRow(iqCard, p, "Thumbnail colors", 10, Mirror.imgThumbCoverage, colorsCaption,
             { v -> "$v%" }, { v -> colorsLine(v, "thumbnail") }) { v ->
@@ -945,8 +1024,9 @@ class MainActivity : Activity() {
             Mirror.setImgSolidFlat(this, on)
             solidLine?.text = solidFlatLine(on)
         }
-        c.addView(iqCard)
+    }
 
+    private fun buildTestSettings(c: LinearLayout, p: Palette) {
         // ---- TEST BUILDS --------------------------------------------------
         // Test (debug) builds only (TestBuilds; release builds have no updater):
         // install newer test builds by themselves. The detail line follows the
@@ -1036,18 +1116,12 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titles.addView(TextView(this).apply {
-            text = title; textSize = 16f; setTextColor(p.text)
-        })
-        val line = TextView(this).apply {
-            text = lineText(start); textSize = 13f; setTextColor(p.subtext)
-        }
+        titles.addView(ui.label(title, 15, p.text, true))
+        val line = ui.label(lineText(start), 13, p.subtext).apply { setPadding(0, dp(3), 0, 0) }
         titles.addView(line)
         header.addView(titles, LinearLayout.LayoutParams(0,
             ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val valueLabel = TextView(this).apply {
-            text = valueText(start); textSize = 14f; setTextColor(p.subtext)
-        }
+        val valueLabel = ui.label(valueText(start), 14, ui.accent, true).apply { setPadding(dp(8), 0, 0, 0) }
         header.addView(valueLabel)
         col.addView(header)
         var shown = start
@@ -1077,357 +1151,235 @@ class MainActivity : Activity() {
 
     // ---- Accounts tab -----------------------------------------------------
 
-    private fun buildAccountsTab(c: LinearLayout, p: Palette) {
-        // ---- ACCOUNTS — native networks only ------------------------------
-        // Google Messages + Facebook. Beeper-backed networks have their own
-        // section below, so "native" = a present service that is NOT a
-        // BeeperServiceBase. Each row shows "Log out" when signed in, "Log in"
-        // when not (the name greys out when signed out). No Locked placeholders.
-        sectionLabel(c, p, "Accounts")
-        val natives = ServiceRegistry.available(this).filter { it !is BeeperServiceBase }
-        val accCard = card(p)
-        if (natives.isEmpty()) {
-            accCard.addView(TextView(this).apply {
-                text = "No messaging networks in this build."
-                textSize = 14f; setTextColor(p.subtext)
+    private fun buildAccountsTab(c: LinearLayout, p: Palette, direct: List<MessagingService>,
+                                 connected: List<MessagingService>, online: Int, setup: Boolean,
+                                 selected: String) {
+        if (setup) sectionLabel(c, p, "Connect a network", first = true)
+        if (!setup) {
+            val missing = phonePermissions().filter { it.relevant && !it.granted }
+            if (missing.isNotEmpty()) {
+                val alert = ui.destination("Check permissions",
+                    if (missing.size == 1) missing.first().title else "${missing.size} settings to review",
+                    ui.badge(R.drawable.mm_circle_alert)) { chooseTab(2) }
+                c.addView(card(p).apply { addView(alert) },
+                    LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+            }
+        }
+        val list = if (setup) direct else connected
+        if (list.isNotEmpty()) {
+            val accounts = card(p).apply { setPadding(dp(1), dp(1), dp(1), dp(1)) }
+            list.forEachIndexed { index, svc ->
+                if (index > 0) addDivider(accounts, p)
+                val loggedIn = svc in connected
+                val name = svc.displayName
+                val sub = if (loggedIn) svc.accountLabel().ifBlank { "Connected" } else "Connect"
+                val item = ui.row().apply {
+                    minimumHeight = dp(62)
+                    setPadding(dp(12), dp(9), dp(4), dp(9))
+                    if (selected == svc.id) background = rounded(ui.tint, 16)
+                }
+                item.addView(ui.brand(svc.id))
+                item.addView(ui.copy(name, sub), ui.space())
+                if (loggedIn) item.addView(muteButton(svc.id, name))
+                item.addView(ui.icon(R.drawable.mm_chevron_right, p.subtext), ui.box(27, 19))
+                ui.clickable(item) {
+                    if (loggedIn || ui.wide) openPage(svc.id) else attemptNativeLogin(p, svc)
+                }
+                accounts.addView(item)
+            }
+            c.addView(accounts)
+            if (!setup) note(c, "Muting silences alerts. Chats stay on Pebble.")
+        } else if (direct.isEmpty()) note(c, "No direct messaging networks in this build.")
+        val installed = BeeperState.isInstalled(this)
+        val enabled = installed && BeeperState.masterEnabled(this)
+        val summary = when {
+            !installed -> "Not installed"
+            !enabled -> "Use accounts linked in Beeper"
+            !BeeperState.hasPermissions(this) -> "Allow Beeper access"
+            online == 1 -> "1 account connected"
+            else -> "$online accounts connected"
+        }
+        val entry = ui.destination("Beeper", summary, ui.brand("beeper", false, 34)) {
+            openPage(HomeOptions.BEEPER)
+        }
+        if (installed) entry.addView(ui.label(if (enabled) "On" else "Off", 13, p.subtext),
+            entry.childCount - 1)
+        c.addView(card(p).apply {
+            if (selected == HomeOptions.BEEPER) background = rounded(ui.tint, 19)
+            addView(entry)
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+    }
+
+    private fun buildAddNetworks(c: LinearLayout, p: Palette, services: List<MessagingService>) {
+        c.addView(ui.label("Add a network", 23, p.text, true))
+        note(c, "Connect directly for full support for images, replies and reactions.")
+        if (services.isEmpty()) return note(c, "All direct networks are connected.")
+        val choices = card(p)
+        services.forEachIndexed { index, svc ->
+            if (index > 0) addDivider(choices, p)
+            val conflict = ServiceRegistry.conflictingActive(this, svc.id)
+            choices.addView(ui.destination(svc.displayName,
+                if (conflict != null) "Connected through Beeper" else "Sign in", ui.brand(svc.id)) {
+                attemptNativeLogin(p, svc)
             })
-        } else {
-            natives.forEachIndexed { i, svc ->
-                if (i > 0) addDivider(accCard, p)
-                // Native accounts that expose channel/folder sub-accounts (Telegram
-                // folders, Discord servers) get a "SHOW ALL" amber lamp to the LEFT
-                // of mute — same button the Beeper section uses. Default collapsed;
-                // pressing it slides the sub-accounts out from under the account
-                // panel (and back under, hidden) with an animation, each showing its
-                // name + the two buttons like the Car Launcher row. This is purely a
-                // tab-visibility control: it does NOT change whether a sub-account is
-                // on the watch (that's the per-row enable toggle, independent of this).
-                val hasSubs = (svc.id == "tgnative" || svc.id == "discord") && svc.isLoggedIn()
-                var subWrap: android.widget.FrameLayout? = null
-                var subCard: LinearLayout? = null
-                var lamp: android.view.View? = null
-                if (hasSubs) {
-                    val shown = subsShown(svc.id)
-                    val wrap = android.widget.FrameLayout(this).apply {
-                        clipChildren = true
-                        clipToPadding = true
-                        // Always WRAP_CONTENT: collapsed still shows the on-watch
-                        // sub-accounts (like the Beeper list), so it's content-sized
-                        // in both states, not zero-height when collapsed.
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT)
-                    }
-                    val cardv = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                    wrap.addView(cardv, android.widget.FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                    subWrap = wrap; subCard = cardv
-                    lamp = triLamp("SHOW ALL", 64, shown) { state ->
-                        setSubsShown(svc.id, state)
-                        animateSubAccounts(wrap, cardv, p, svc.id, state)
-                    }
-                }
-                if (svc.isLoggedIn()) {
-                    val sub = svc.accountLabel().ifEmpty { "Signed in" }
-                    addAccountRow(accCard, p, svc.displayName, sub, "Log out",
-                        active = true, isReal = true, muteId = svc.id,
-                        leadingButton = lamp) { showLogoutConfirm(p, svc) }
-                } else {
-                    addAccountRow(accCard, p, svc.displayName, "Not connected", "Log in",
-                        active = false, isReal = true) { attemptNativeLogin(p, svc) }
-                }
-                if (hasSubs) {
-                    accCard.addView(subWrap!!)
-                    populateSubAccounts(subCard!!, p, svc.id, subsShown(svc.id))
-                }
-            }
         }
-        c.addView(accCard)
-
-        // ---- BEEPER — optional, opt-in, additive --------------------------
-        buildBeeperSection(c, p)
+        c.addView(choices)
     }
 
-    // The Beeper section. Beeper is ADDITIVE — MirrorMsg has full value without
-    // it — so the whole section stays dormant until the user installs Beeper and
-    // flips the master switch, which defaults OFF (opt-in, never insta-connected).
-    //
-    // States come from BeeperState (single source of truth) and, for per-network
-    // presence, from each adapter's isPresentInBeeper(). The active gate
-    // (isInstalled && hasPermissions && masterEnabled && isAccountEnabled) lives
-    // in BeeperState/isLoggedIn(), so a disabled or master-off account reports
-    // isLoggedIn()=false and vanishes from the watch switcher automatically.
-    private fun buildBeeperSection(c: LinearLayout, p: Palette) {
-        sectionLabel(c, p, "Beeper")
-
-        // Not installed: a single live control deep-links to the Play listing;
-        // nothing else in the section is interactive.
-        if (!BeeperState.isInstalled(this)) {
-            val card = card(p)
-            addAccountRow(card, p, "Beeper", "Not installed", "Get Beeper",
-                active = false, isReal = true) { openBeeperPlayListing() }
-            c.addView(card)
-            return
-        }
-
-        val masterOn = BeeperState.masterEnabled(this)
-
-        // ---- Master "unlock" control (the breaker) ------------------------
-        // Deliberately NOT an account row: it's the one switch that turns the
-        // whole Beeper subsystem on, sliding the accounts out from behind it.
-        val masterCard = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = beeperMasterBg(p, masterOn)
-            setPadding(dp(18), dp(10), dp(18), dp(10))
-        }
-        val masterTxt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        // Title line: bold label with the info badge immediately to its right.
-        val titleRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        titleRow.addView(TextView(this).apply {
-            text = "Enable Beeper link"; textSize = 19f; setTextColor(p.text)
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            maxLines = 1
-        })
-        titleRow.addView(infoIcon(p) { showBeeperInfo() })
-        masterTxt.addView(titleRow)
-        masterTxt.addView(TextView(this).apply {
-            text = if (!BeeperState.hasPermissions(this@MainActivity))
-                "Grant Beeper access to MirrorMsg to use"
-            else "Add or remove accounts in the Beeper app"
-            textSize = 13f; setTextColor(p.subtext); setPadding(0, dp(3), 0, 0)
-        })
-
-        // The accounts the master unlocks live in a CLIP wrapper so they can
-        // slide out from behind the master panel when it's switched on, and back
-        // under it (hidden) when off. Built once; the master toggle ANIMATES this
-        // wrapper rather than re-rendering, so the reveal/hide can animate. The
-        // 10dp top gap is the wrapper's own padding, so it collapses with it.
-        val svcs = ServiceRegistry.available(this).filterIsInstance<BeeperServiceBase>()
-        val accWrap = android.widget.FrameLayout(this).apply {
-            clipChildren = true
-            clipToPadding = true
-            setPadding(0, dp(10), 0, 0)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                if (masterOn) ViewGroup.LayoutParams.WRAP_CONTENT else 0)
-        }
-        val accCard = card(p)
-        populateBeeperAccounts(accCard, p, svcs, beeperShowState())
-        accWrap.addView(accCard, android.widget.FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
-        // SHOW ALL lamp — same housing as the account mute buttons, wider for the
-        // label, just left of the master switch (mirroring where mute sits on
-        // account rows). 3-way cycle (see beeperShowState): amber-dim = connected
-        // only (default), green-lit = every network Beeper could bridge, amber-lit =
-        // the accounts you have (connected + disconnected). It lives in the row
-        // permanently with its visibility toggled — so the master switch can
-        // show/hide it in place (no re-render), and cycling it animates the list
-        // rather than flickering.
-        val showAllBtn = triLamp("SHOW ALL", 64, beeperShowState()) { state ->
-            setBeeperShowState(state)
-            animateBeeperAccounts(accWrap, accCard, p, svcs, state)
-        }
-        showAllBtn.visibility =
-            if (masterOn) android.view.View.VISIBLE else android.view.View.GONE
-
-        val masterSw = breakerSwitch(p, masterOn) { on ->
-            BeeperState.setMasterEnabled(this@MainActivity, on)
-            masterCard.background = beeperMasterBg(p, on)
-            showAllBtn.visibility =
-                if (on) android.view.View.VISIBLE else android.view.View.GONE
-            val all = ServiceRegistry.available(this@MainActivity)
-                .filterIsInstance<BeeperServiceBase>()
-            // connectIfPossible() is self-gating (no-op unless active); disconnect
-            // stops the observer/poll. Off-thread (priming queries the CP).
-            thread(name = "beeper-master") {
-                for (svc in all) if (on) svc.connectIfPossible() else svc.disconnect()
-            }
-            revealAccounts(accWrap, accCard, on)   // slide out / back under
-            pushConversationsToWatch()             // refresh the watch switcher
-            PebbleListenerService.instance?.refreshSwitcher()   // accounts changed
-        }
-        masterCard.addView(masterTxt, LinearLayout.LayoutParams(0,
-            ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        masterCard.addView(showAllBtn)
-        masterCard.addView(masterSw)
-        c.addView(masterCard)
-
-        if (svcs.isNotEmpty()) c.addView(accWrap)
+    private fun eye(value: Int, beeper: Boolean, change: (Int) -> Unit): View {
+        val ids = listOf(R.drawable.mm_eye_closed, R.drawable.mm_eye, R.drawable.mm_eye_half)
+        val titles = if (beeper) listOf("connected accounts", "all supported networks", "detected accounts")
+            else listOf("no entries", "all entries", "enabled entries")
+        val next = HomeOptions.next(value)
+        return ui.action(ids[value], "Showing ${titles[value]}. Show ${titles[next]}") { change(next) }
+            .apply { background = rounded(ui.card, 15, 1, ui.line) }
     }
 
-    private fun beeperMasterBg(p: Palette, on: Boolean) =
-        rounded(tint(p.accent, p.card, if (on) 0.18f else 0.09f), 14, 2,
-            if (on) p.accent else p.cardBorder)
-
-    // Populate the Beeper accounts card. Rows are only visible while the master
-    // is on (the wrapper hides them otherwise), so they're built in their live
-    // representation; per-account presence + enable state still apply.
-    private fun populateBeeperAccounts(accCard: LinearLayout, p: Palette,
-                                       svcs: List<BeeperServiceBase>, state: Int) {
-        // 3-way SHOW ALL (see beeperShowState):
-        //  0 amber-dim: connected only (present && enabled) — the default
-        //  1 green-lit: everything Beeper could bridge (present + not-present)
-        //  2 amber-lit: the accounts you actually have (present = connected + disconnected)
-        val visible = when (state) {
-            1    -> svcs
-            2    -> svcs.filter { it.isPresentInBeeper(this) }
-            else -> svcs.filter {
-                it.isPresentInBeeper(this) && BeeperState.isAccountEnabled(this, it.id)
-            }
-        }
-        if (visible.isEmpty()) {
-            accCard.addView(TextView(this).apply {
-                text = when (state) {
-                    0    -> "No connected accounts — tap SHOW ALL to reveal more"
-                    2    -> "No accounts in your Beeper yet"
-                    else -> "No networks available"
-                }
-                textSize = 14f; setTextColor(p.subtext)
-                setPadding(0, dp(8), 0, dp(8))
+    private fun buildNetworkDetail(c: LinearLayout, p: Palette, svc: MessagingService) {
+        val loggedIn = svc.isLoggedIn()
+        val groups = loggedIn && (svc.id == "discord" || svc.id == "tgnative")
+        val header = ui.row()
+        header.addView(ui.brand(svc.id, size = 48))
+        val title = ui.column()
+        title.addView(ui.label(svc.displayName, 21, p.text, true))
+        val id = if (loggedIn) svc.accountLabel() else ""
+        if (id.isNotBlank()) title.addView(ui.label(id, 14))
+        val summary = ui.label("", 13, p.subtext)
+        title.addView(summary)
+        header.addView(title, ui.space())
+        c.addView(header)
+        if (!loggedIn) {
+            summary.text = "Direct connection"
+            c.addView(ui.link("Connect ${svc.displayName}", R.drawable.mm_link) {
+                attemptNativeLogin(p, svc)
             })
             return
         }
-        visible.forEachIndexed { i, svc ->
-            if (i > 0) addDivider(accCard, p)
-            val present = svc.isPresentInBeeper(this)
-            val enabled = BeeperState.isAccountEnabled(this, svc.id)
-            val sub = when {
-                !present -> "Not in your Beeper"
-                enabled  -> "Connected"
-                else     -> "Disconnected"
+        val muted = MuteState.isMuted(this, svc.id)
+        if (groups) {
+            val items = subAccounts(svc.id)
+            val state = subsShown(svc.id).coerceIn(0, 2)
+            val kind = if (svc.id == "discord") "servers" else "folders"
+            summary.text = "${items.count { it.enabled }} of ${items.size} $kind enabled" +
+                if (muted) " · Muted" else ""
+            header.addView(eye(state, false) { next ->
+                setSubsShown(svc.id, next)
+                renderHome()
+            })
+            val visible = items.filter { HomeOptions.showGroup(state, it.enabled) }
+            if (visible.isNotEmpty()) {
+                val list = card(p)
+                visible.forEachIndexed { index, item ->
+                    if (index > 0) addDivider(list, p)
+                    addSubAccount(list, p, svc.id, item)
+                }
+                c.addView(list, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+            } else if (state != HomeOptions.CLOSED) {
+                note(c, if (items.isEmpty()) "No $kind available yet." else "No $kind enabled.")
             }
-            addBeeperAccountRow(accCard, p, svc.displayName, sub,
-                present = present, enabled = enabled, interactive = true, muteId = svc.id) { on ->
-                // Mirror attemptNativeLogin: enabling a Beeper account is blocked if
-                // its native twin (same conflictGroup) is already active, so the two
-                // don't fight over one account. (The switch flips visually first;
-                // renderHome() below reverts it since state was never changed.)
+            if (state != HomeOptions.CLOSED) note(c, if (svc.id == "discord")
+                "Server mute and notification levels also change in Discord. Network mute takes priority."
+                else "Enable a folder to give it its own entry in the watch’s account switcher.")
+        } else summary.text = if (muted) "Connected · Muted" else "Connected directly"
+        c.addView(ui.link("Disconnect ${svc.displayName}", R.drawable.mm_log_out, ui.danger) {
+            showLogoutConfirm(p, svc)
+        }.apply { setPadding(0, dp(15), 0, dp(12)) })
+    }
+
+    private fun buildBeeperSection(c: LinearLayout, p: Palette, services: List<BeeperServiceBase>) {
+        c.addView(ui.row().apply {
+            addView(ui.label("Beeper", 24, p.text, true), ui.space())
+            addView(ui.action(R.drawable.mm_info, "About Beeper accounts") { showBeeperInfo() })
+        })
+        val installed = BeeperState.isInstalled(this)
+        val master = installed && BeeperState.masterEnabled(this)
+        val access = installed && BeeperState.hasPermissions(this)
+        val controls = card(p)
+        if (installed) {
+            addToggleRow(controls, p, "Use Beeper",
+                "Connect accounts from the Beeper app. Direct connections support more images, replies and reactions.",
+                master, R.drawable.mm_link) { on ->
+                BeeperState.setMasterEnabled(this, on)
+                thread(name = "beeper-master") {
+                    for (svc in services) if (on) svc.connectIfPossible() else svc.disconnect()
+                }
+                if (on && services.none { BeeperState.isAccountEnabled(this, it.id) })
+                    setBeeperShowState(HomeOptions.PARTIAL)
+                renderHome()
+                pushConversationsToWatch()
+                PebbleListenerService.instance?.refreshSwitcher()
+            }
+            if (master && !access) {
+                addDivider(controls, p)
+                controls.addView(ui.destination("Allow Beeper access", "Read and send messages through Beeper",
+                    ui.badge(R.drawable.mm_messages_square)) { requestBeeperAccess() })
+            }
+        } else controls.addView(ui.destination("Get Beeper", "Open Google Play",
+            ui.badge(R.drawable.mm_link)) { openBeeperPlayListing() })
+        c.addView(controls)
+        val active = master && access
+        val filter = if (active) beeperShowState().coerceIn(0, 2) else HomeOptions.ALL
+        val entries = services.sortedBy { it.displayName.lowercase() }.map { svc ->
+            svc to (active && svc.isPresentInBeeper(this))
+        }.filter { (svc, present) ->
+            HomeOptions.showBeeper(filter, present, BeeperState.isAccountEnabled(this, svc.id))
+        }
+        val bar = ui.row().apply { setPadding(0, dp(14), 0, dp(8)) }
+        bar.addView(ui.label(if (active) "Accounts  ${entries.size}" else "${entries.size} supported networks",
+            16, p.text, true), ui.space())
+        if (active) bar.addView(eye(filter, true) { setBeeperShowState(it); renderHome() })
+        c.addView(bar)
+        if (entries.isEmpty()) return note(c, when (filter) {
+            HomeOptions.CLOSED -> "No Beeper accounts are connected to MirrorMsg."
+            HomeOptions.PARTIAL -> "No accounts detected in Beeper."
+            else -> "No networks available."
+        })
+        val accounts = card(p)
+        entries.forEachIndexed { index, (svc, present) ->
+            if (index > 0) addDivider(accounts, p)
+            val enabled = present && BeeperState.isAccountEnabled(this, svc.id)
+            val direct = present && !enabled && ServiceRegistry.conflictingActive(this, svc.id) != null
+            val row = ui.row().apply {
+                minimumHeight = dp(if (active) 60 else 52)
+                setPadding(0, dp(5), 0, dp(5))
+            }
+            row.addView(ui.brand(svc.id, enabled || direct, 34))
+            val description = ui.label(if (active) HomeOptions.beeperStatus(
+                present, enabled, direct, MuteState.isMuted(this, svc.id)) else "", 13, p.subtext)
+            val words = ui.column()
+            words.addView(ui.label(svc.displayName, if (ui.compact) 14 else 15,
+                if (enabled || direct) p.text else p.subtext, true))
+            if (active) words.addView(description)
+            row.addView(words, ui.space())
+            if (enabled) row.addView(muteButton(svc.id, svc.displayName, changed = { muted ->
+                description.text = HomeOptions.beeperStatus(true, true, false, muted)
+            }))
+            if (direct) row.addView(ui.icon(R.drawable.mm_check, p.subtext), ui.box(24))
+            else if (present) row.addView(ui.toggle("Connect ${svc.displayName} to MirrorMsg", enabled) { on ->
                 if (on) {
-                    val conflict = ServiceRegistry.conflictingActive(this, svc.id)
+                    val conflict = BeeperState.tryEnableAccount(this, svc.id)
                     if (conflict != null) {
-                        showConflictBlock(p, svc.displayName, conflict.displayName)
-                        return@addBeeperAccountRow false  // reject: row reverts the switch in place
+                        renderHome()
+                        showConflictBlock(p, svc.displayName, conflict)
+                        return@toggle
                     }
-                }
-                BeeperState.setAccountEnabled(this, svc.id, on)
+                } else BeeperState.setAccountEnabled(this, svc.id, false)
                 thread(name = "beeper-acct-${svc.id}") {
                     if (on) svc.connectIfPossible() else svc.disconnect()
                 }
                 renderHome()
                 pushConversationsToWatch()
-                PebbleListenerService.instance?.refreshSwitcher()   // accounts changed
-                true
-            }
-        }
-    }
-
-    // Slide the accounts wrapper open (out from behind the master panel) or
-    // closed (back under it, hidden), animating its clipped height. The card is
-    // pinned to its measured height during the run so the shrinking wrapper CLIPS
-    // it instead of squishing it; a small upward offset + fade sells "from behind".
-    private fun revealAccounts(wrap: android.widget.FrameLayout,
-                               card: android.view.View, show: Boolean) {
-        val w = wrap.width
-        if (w <= 0) {
-            // Not laid out yet — just set the final state, no animation.
-            wrap.layoutParams = wrap.layoutParams.apply {
-                height = if (show) ViewGroup.LayoutParams.WRAP_CONTENT else 0
-            }
-            card.alpha = 1f
-            wrap.requestLayout()
-            return
-        }
-        val innerW = w - wrap.paddingLeft - wrap.paddingRight
-        card.measure(
-            android.view.View.MeasureSpec.makeMeasureSpec(innerW, android.view.View.MeasureSpec.EXACTLY),
-            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED))
-        val cardH = card.measuredHeight
-        val full = cardH + wrap.paddingTop + wrap.paddingBottom
-        // Pin the card height so the shrinking wrapper clips rather than squishes.
-        card.layoutParams = card.layoutParams.apply { height = cardH }
-        val from = if (show) 0 else full
-        val to   = if (show) full else 0
-        wrap.visibility = android.view.View.VISIBLE
-        android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 300L
-            interpolator = android.view.animation.DecelerateInterpolator()
-            addUpdateListener { va ->
-                val f = va.animatedValue as Float
-                wrap.layoutParams = wrap.layoutParams.apply {
-                    height = (from + (to - from) * f).toInt()
-                }
-                wrap.requestLayout()
-                val prog = if (show) f else 1f - f
-                card.translationY = -(cardH * 0.18f) * (1f - prog)
-                card.alpha = 0.4f + 0.6f * prog
-            }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(a: android.animation.Animator) {
-                    card.layoutParams = card.layoutParams.apply {
-                        height = ViewGroup.LayoutParams.WRAP_CONTENT
-                    }
-                    card.translationY = 0f
-                    card.alpha = 1f
-                    wrap.layoutParams = wrap.layoutParams.apply {
-                        height = if (show) ViewGroup.LayoutParams.WRAP_CONTENT else 0
-                    }
-                    wrap.requestLayout()
-                }
+                PebbleListenerService.instance?.refreshSwitcher()
             })
-        }.start()
+            accounts.addView(row)
+        }
+        c.addView(accounts)
     }
 
-    // A Beeper per-account row: name + a Switch. Visual states per spec:
-    //   not present        -> greyed name, switch disabled (supported, but the
-    //                         user doesn't have that network in their Beeper)
-    //   present + enabled  -> lit name, switch ON
-    //   present + disabled -> greyed name, switch OFF (but live, so re-enableable)
-    // `interactive` is the master gate: with the master switch OFF, every row is
-    // greyed and non-interactive (no account is active).
-    private fun addBeeperAccountRow(parent: LinearLayout, p: Palette, name: String,
-                                    sub: String, present: Boolean, enabled: Boolean,
-                                    interactive: Boolean, muteId: String? = null,
-                                    onToggle: (Boolean) -> Boolean) {
-        val lit = interactive && present && enabled
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
-        }
-        val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        txt.addView(TextView(this).apply {
-            text = name; textSize = 16f
-            setTextColor(if (lit) p.text else p.subtext)
-        })
-        txt.addView(TextView(this).apply {
-            text = sub; textSize = 13f; setTextColor(p.subtext)
-        })
-        val sw = Switch(this)
-        sw.isChecked = interactive && present && enabled
-        sw.isEnabled = interactive && present
-        // If onToggle returns false (rejected — e.g. a conflict block), snap the
-        // switch back in place: listener detached during the revert so it doesn't
-        // re-fire, and no renderHome() so there's no full-tree flicker.
-        var onChange: android.widget.CompoundButton.OnCheckedChangeListener? = null
-        onChange = android.widget.CompoundButton.OnCheckedChangeListener { _, checked ->
-            if (!onToggle(checked)) {
-                sw.setOnCheckedChangeListener(null)
-                sw.isChecked = !checked
-                sw.setOnCheckedChangeListener(onChange)
-            }
-        }
-        sw.setOnCheckedChangeListener(onChange)
-        row.addView(txt, LinearLayout.LayoutParams(0,
-            ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        // Mute button only when the account is available AND on (active).
-        if (lit && muteId != null) row.addView(muteButton(muteId))
-        row.addView(sw)
-        parent.addView(row)
+    private fun requestBeeperAccess() {
+        requestPermissions(arrayOf(
+            "com.beeper.android.permission.READ_PERMISSION",
+            "com.beeper.android.permission.SEND_PERMISSION"), 9002)
     }
 
     // Deep-link to Beeper's Play Store listing (market:// first, web fallback).
@@ -1444,214 +1396,15 @@ class MainActivity : Activity() {
         }
     }
 
-    // "Show all" persistence for the Beeper accounts list.
-    // Beeper "SHOW ALL" is a 3-way cycle (new Int key; the old Boolean is abandoned):
-    // 0 amber-dim  -> connected accounts only (hide disconnected + not-present)
-    // 1 green-lit  -> every network Beeper could bridge (present + not-present)
-    // 2 amber-lit  -> the accounts you actually have (connected + disconnected)
     private fun beeperShowState(): Int = prefs.getInt("beeper_show_state", 0)
     private fun setBeeperShowState(state: Int) =
         prefs.edit().putInt("beeper_show_state", state).apply()
 
-    // The universal info badge: a filled circle with an "i", drawn so it needs no
-    // asset. Sits to the right of a title; tap opens [onClick].
-    private fun infoIcon(p: Palette, onClick: () -> Unit): android.view.View {
-        return object : android.view.View(this) {
-            private val circle = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-            private val glyph = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                textAlign = android.graphics.Paint.Align.CENTER
-                typeface = android.graphics.Typeface.create(
-                    android.graphics.Typeface.SERIF, android.graphics.Typeface.BOLD_ITALIC)
-            }
-            init {
-                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { leftMargin = dp(6) }
-                isClickable = true
-                setOnClickListener { onClick() }
-            }
-            override fun onDraw(canvas: android.graphics.Canvas) {
-                val w = width.toFloat(); val h = height.toFloat()
-                val cx = w / 2f; val cy = h / 2f
-                val rad = minOf(w, h) / 2f - dp(1)
-                circle.style = android.graphics.Paint.Style.FILL
-                circle.color = p.subtext
-                canvas.drawCircle(cx, cy, rad, circle)
-                glyph.color = p.card
-                glyph.textSize = h * 0.66f
-                canvas.drawText("i", cx, cy - (glyph.descent() + glyph.ascent()) / 2f, glyph)
-            }
-        }
-    }
-
-    // Animate the Beeper accounts card growing/shrinking when SHOW ALL changes the
-    // visible set. Re-populates in place and tweens the clip-wrapper height from
-    // its current height to the new content height — the same "reveal from behind"
-    // feel as the master switch, and (unlike a full re-render) no flicker. A light
-    // alpha fade masks the row set swapping.
-    private fun animateBeeperAccounts(wrap: android.widget.FrameLayout,
-                                      card: LinearLayout, p: Palette,
-                                      svcs: List<BeeperServiceBase>, state: Int) {
-        val w = wrap.width
-        val oldH = wrap.height
-        card.removeAllViews()
-        populateBeeperAccounts(card, p, svcs, state)
-        if (w <= 0 || oldH <= 0) {   // not laid out yet — just settle final state
-            wrap.layoutParams = wrap.layoutParams.apply {
-                height = ViewGroup.LayoutParams.WRAP_CONTENT
-            }
-            card.alpha = 1f
-            wrap.requestLayout()
-            return
-        }
-        val innerW = w - wrap.paddingLeft - wrap.paddingRight
-        card.measure(
-            android.view.View.MeasureSpec.makeMeasureSpec(innerW, android.view.View.MeasureSpec.EXACTLY),
-            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED))
-        val newH = card.measuredHeight + wrap.paddingTop + wrap.paddingBottom
-        android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 260L
-            interpolator = android.view.animation.DecelerateInterpolator()
-            addUpdateListener { va ->
-                val f = va.animatedValue as Float
-                wrap.layoutParams = wrap.layoutParams.apply {
-                    height = (oldH + (newH - oldH) * f).toInt()
-                }
-                wrap.requestLayout()
-                card.alpha = 0.45f + 0.55f * f
-            }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(a: android.animation.Animator) {
-                    wrap.layoutParams = wrap.layoutParams.apply {
-                        height = ViewGroup.LayoutParams.WRAP_CONTENT
-                    }
-                    card.alpha = 1f
-                    wrap.requestLayout()
-                }
-            })
-        }.start()
-    }
-
-    // A hardware-style lamp button — the same dark bezel + recessed lit/unlit face
-    // as [muteButton], but generalized: any label, any width, any lit tint. Lit =
-    // glow ring + top-lit gradient face + white label; unlit = dim recessed face.
-    private fun lampButton(label: String, widthDp: Int, initialOn: Boolean,
-                           litTop: Int, litBottom: Int, litGlow: Int, litLabel: Int,
-                           offFace: Int, offLabel: Int,
-                           onToggle: (Boolean) -> Unit): android.view.View {
-        return object : android.view.View(this) {
-            private var on = initialOn
-            private val face = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-            private val ring = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                style = android.graphics.Paint.Style.STROKE
-            }
-            private val lbl = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                textAlign = android.graphics.Paint.Align.CENTER
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                textSize = resources.displayMetrics.density * 8.5f
-            }
-            init {
-                layoutParams = LinearLayout.LayoutParams(dp(widthDp), dp(34)).apply {
-                    leftMargin = dp(10); rightMargin = dp(8)
-                }
-                isClickable = true
-                setOnClickListener { on = !on; onToggle(on); invalidate() }
-            }
-            override fun onDraw(canvas: android.graphics.Canvas) {
-                val w = width.toFloat(); val h = height.toFloat()
-                face.shader = null
-                face.color = 0xFF1C1E22.toInt()
-                canvas.drawRoundRect(0f, 0f, w, h, dp(9).toFloat(), dp(9).toFloat(), face)
-                val inset = dp(4).toFloat(); val r = dp(5).toFloat()
-                val rect = android.graphics.RectF(inset, inset, w - inset, h - inset)
-                if (on) {
-                    ring.color = litGlow; ring.strokeWidth = dp(3).toFloat()
-                    canvas.drawRoundRect(rect, r, r, ring)
-                    face.shader = android.graphics.LinearGradient(
-                        0f, rect.top, 0f, rect.bottom, litTop, litBottom,
-                        android.graphics.Shader.TileMode.CLAMP)
-                    canvas.drawRoundRect(rect, r, r, face)
-                    face.shader = null
-                    lbl.color = litLabel
-                } else {
-                    face.color = offFace
-                    canvas.drawRoundRect(rect, r, r, face)
-                    lbl.color = offLabel
-                }
-                canvas.drawText(label, w / 2f,
-                    h / 2f - (lbl.descent() + lbl.ascent()) / 2f, lbl)
-            }
-        }
-    }
-
-    // Reusable three-state "SHOW ALL" lamp. Cycles on tap:
-    // 0 amber-dim -> 1 green-lit -> 2 amber-lit -> 0. Colours follow Discord's own
-    // notification logic: green = full blast (all), amber = just the relevant subset.
-    // The MEANING of each state is set by the caller's filter (Discord/TG vs Beeper);
-    // only the look is fixed here. Same housing/label as lampButton.
-    private fun triLamp(label: String, widthDp: Int, initialState: Int,
-                        onCycle: (Int) -> Unit): android.view.View {
-        return object : android.view.View(this) {
-            private var state = initialState.coerceIn(0, 2)
-            private val face = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-            private val ring = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                style = android.graphics.Paint.Style.STROKE
-            }
-            private val lbl = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                textAlign = android.graphics.Paint.Align.CENTER
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                textSize = resources.displayMetrics.density * 8.5f
-            }
-            init {
-                layoutParams = LinearLayout.LayoutParams(dp(widthDp), dp(34)).apply {
-                    leftMargin = dp(10); rightMargin = dp(8)
-                }
-                isClickable = true
-                setOnClickListener { state = (state + 1) % 3; onCycle(state); invalidate() }
-            }
-            override fun onDraw(canvas: android.graphics.Canvas) {
-                val w = width.toFloat(); val h = height.toFloat()
-                face.shader = null
-                face.color = 0xFF1C1E22.toInt()
-                canvas.drawRoundRect(0f, 0f, w, h, dp(9).toFloat(), dp(9).toFloat(), face)
-                val inset = dp(4).toFloat(); val r = dp(5).toFloat()
-                val rect = android.graphics.RectF(inset, inset, w - inset, h - inset)
-                when (state) {
-                    0 -> {   // amber dim: default (Discord/TG: nothing; Beeper: connected only)
-                        face.color = 0xFF332B0E.toInt()
-                        canvas.drawRoundRect(rect, r, r, face)
-                        lbl.color = 0xFF8C7638.toInt()
-                    }
-                    1 -> {   // green lit: full blast (all)
-                        ring.color = 0x6634C759.toInt(); ring.strokeWidth = dp(3).toFloat()
-                        canvas.drawRoundRect(rect, r, r, ring)
-                        face.color = 0xFF34C759.toInt()
-                        canvas.drawRoundRect(rect, r, r, face)
-                        lbl.color = 0xFFFFFFFF.toInt()
-                    }
-                    else -> {   // amber lit: just the relevant subset
-                        ring.color = 0x66FFD23F.toInt(); ring.strokeWidth = dp(3).toFloat()
-                        canvas.drawRoundRect(rect, r, r, ring)
-                        face.shader = android.graphics.LinearGradient(
-                            0f, rect.top, 0f, rect.bottom,
-                            0xFFFFD23F.toInt(), 0xFFE0A012.toInt(),
-                            android.graphics.Shader.TileMode.CLAMP)
-                        canvas.drawRoundRect(rect, r, r, face)
-                        face.shader = null
-                        lbl.color = 0xFF201A00.toInt()
-                    }
-                }
-                canvas.drawText(label, w / 2f,
-                    h / 2f - (lbl.descent() + lbl.ascent()) / 2f, lbl)
-            }
-        }
-    }
-
-    // Explains why duplicate (Beeper) accounts exist and how they differ from the
-    // native ones. Triggered by the info badge on the Beeper master row.
     private fun showBeeperInfo() {
         android.app.AlertDialog.Builder(this)
             .setTitle("About Beeper accounts")
             .setMessage(
-                "For the networks we support directly (above), the native account " +
+                "For the networks we support directly, the native account " +
                 "is the better choice for most people \u2014 it handles images and " +
                 "rich chats correctly. The Beeper versions are here only for the " +
                 "convenience of existing Beeper users who'd rather not log in " +
@@ -1666,778 +1419,226 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // A vertical breaker-style master switch: green lever up = ON, red lever down
-    // = OFF, like a wall light switch / circuit breaker. Custom-drawn so it reads
-    // as a physical "unlock" control rather than a plain toggle. Tapping flips it;
-    // the caller persists the new state and re-renders.
-    private fun breakerSwitch(p: Palette, initialOn: Boolean,
-                              onToggle: (Boolean) -> Unit): android.view.View {
-        return object : android.view.View(this) {
-            private var on = initialOn
-            private val housing = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-            private val slot    = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-            private val lever   = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-            private val label   = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                textAlign = android.graphics.Paint.Align.CENTER
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                textSize = dp(10).toFloat()
-            }
-            init {
-                layoutParams = LinearLayout.LayoutParams(dp(48), dp(78))
-                isClickable = true
-                setOnClickListener {
-                    on = !on
-                    invalidate()       // instant flip
-                    onToggle(on)       // persist + re-render (rebuilds in new state)
-                }
-            }
-            override fun onDraw(canvas: android.graphics.Canvas) {
-                val w = width.toFloat(); val h = height.toFloat()
-                val green = 0xFF34C759.toInt(); val red = 0xFFFF3B30.toInt()
-                // Housing.
-                housing.color = 0xFF1C1E22.toInt()
-                canvas.drawRoundRect(0f, 0f, w, h, dp(12).toFloat(), dp(12).toFloat(), housing)
-                // Inner slot, faintly tinted by state.
-                val inset = dp(4).toFloat()
-                slot.color = if (on) 0xFF12331C.toInt() else 0xFF331414.toInt()
-                canvas.drawRoundRect(inset, inset, w - inset, h - inset,
-                    dp(9).toFloat(), dp(9).toFloat(), slot)
-                // Lever: top half when ON (green), bottom half when OFF (red).
-                val zoneT = inset + dp(2)
-                val zoneB = h - inset - dp(2)
-                val halfH = (zoneB - zoneT) / 2f
-                val lt = if (on) zoneT else zoneT + halfH
-                val lInset = inset + dp(3)
-                lever.color = if (on) green else red
-                canvas.drawRoundRect(lInset, lt, w - lInset, lt + halfH,
-                    dp(7).toFloat(), dp(7).toFloat(), lever)
-                // Active label on the lever (white); faint opposite in the empty zone.
-                val onY  = zoneT + halfH / 2f + label.textSize / 3f
-                val offY = zoneT + halfH + halfH / 2f + label.textSize / 3f
-                label.color = 0xFFFFFFFF.toInt()
-                canvas.drawText(if (on) "ON" else "OFF", w / 2f, if (on) onY else offY, label)
-                label.color = 0x44FFFFFF
-                canvas.drawText(if (on) "OFF" else "ON", w / 2f, if (on) offY else onY, label)
-            }
-        }
-    }
-
-
-    // ---- Reusable row builders --------------------------------------------
-
-    private fun addCheckRow(parent: LinearLayout, p: Palette, title: String,
-                            granted: Boolean, sub: String, onTap: () -> Unit) {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10), 0, dp(10))
-            setOnClickListener { if (!granted) onTap() }
-        }
-        val badge = TextView(this).apply {
-            text = if (granted) "\u2713" else "!"
-            setTextColor(Color.WHITE); textSize = 15f; gravity = Gravity.CENTER
-            val sz = dp(28)
-            layoutParams = LinearLayout.LayoutParams(sz, sz).apply { rightMargin = dp(14) }
-            background = rounded(if (granted) p.accent else Color.parseColor("#C0392B"), 14)
-        }
-        val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        txt.addView(TextView(this).apply {
-            text = title; textSize = 16f; setTextColor(p.text)
-        })
-        txt.addView(TextView(this).apply {
-            text = if (granted) sub else "Tap to grant — $sub"
-            textSize = 13f; setTextColor(p.subtext)
-        })
-        row.addView(badge); row.addView(txt)
+    private fun addToggleRow(parent: LinearLayout, p: Palette, title: String, sub: String,
+                             initial: Boolean, icon: Int = 0, onChange: (Boolean) -> Unit): TextView {
+        val row = ui.row().apply { setPadding(0, dp(9), 0, dp(9)) }
+        if (icon != 0) row.addView(ui.badge(icon))
+        val copy = ui.column()
+        copy.addView(ui.label(title, 15, p.text, true))
+        val description = ui.label(sub, 13, p.subtext).apply { setPadding(0, dp(3), dp(8), 0) }
+        copy.addView(description)
+        row.addView(copy, ui.space())
+        row.addView(ui.toggle(title, initial, onChange))
         parent.addView(row)
+        return description
     }
 
-    private fun addModeCard(parent: LinearLayout, p: Palette, mode: Int,
-                            title: String, sub: String) {
-        val selected = Mirror.notifyMode == mode
-        // Selected: accent border + faint accent tint. Unselected: normal card.
-        val fill = if (selected) tint(p.accent, p.card, 0.14f) else p.card
-        val borderColor = if (selected) p.accent else p.cardBorder
-        val borderW = if (selected) 2 else 1
-
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = rounded(fill, 12, borderW, borderColor)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
-            setOnClickListener { Mirror.setNotifyMode(this@MainActivity, mode); renderHome() }
-        }
-        // Radio circle (bigger, clearer).
-        val ring = TextView(this).apply {
-            text = if (selected) "\u25C9" else "\u25CB"
-            setTextColor(if (selected) p.accent else p.subtext); textSize = 22f
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(14) }
-        }
-        val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        txt.addView(TextView(this).apply {
-            text = title; textSize = 17f; setTextColor(p.text)
-            setTypeface(typeface,
-                if (selected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-        })
-        txt.addView(TextView(this).apply {
-            text = sub; textSize = 13f; setTextColor(p.subtext); setPadding(0, dp(2), 0, 0)
-        })
-        row.addView(ring)
-        row.addView(txt)
-        parent.addView(row)
-    }
-
-    // An indented on/off row shown directly under its mode card — the mode's
-    // sub-option. Title only, no subtitle: the mode card above it already explains
-    // the mode, and the switch reads as an on/off of the label itself.
-    private fun addModeSubToggle(parent: LinearLayout, p: Palette, title: String,
-                                 initial: Boolean, onChange: (Boolean) -> Unit) {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = rounded(p.card, 12, 1, p.cardBorder)
-            setPadding(dp(14), dp(6), dp(14), dp(6))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6); leftMargin = dp(28)
-            }
-        }
-        val label = TextView(this).apply {
-            text = title; textSize = 14f; setTextColor(p.text)
-        }
-        val sw = Switch(this).apply {
-            isChecked = initial
-            setOnCheckedChangeListener { _, c -> onChange(c) }
-        }
-        row.addView(label, LinearLayout.LayoutParams(0,
-            ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(sw)
-        parent.addView(row)
-    }
-
-    // Blend `over` onto `under` by alpha fraction (for the selected tint).
-    private fun tint(over: Int, under: Int, frac: Float): Int {
-        fun mix(a: Int, b: Int) = (a * frac + b * (1 - frac)).toInt()
-        return Color.rgb(
-            mix(Color.red(over), Color.red(under)),
-            mix(Color.green(over), Color.green(under)),
-            mix(Color.blue(over), Color.blue(under)))
-    }
-
-    /** Returns the row's subtitle, for a row whose detail changes while it's shown. */
-    private fun addToggleRow(parent: LinearLayout, p: Palette, title: String,
-                             sub: String, initial: Boolean, onChange: (Boolean) -> Unit): TextView {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
-        }
-        val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        txt.addView(TextView(this).apply {
-            text = title; textSize = 16f; setTextColor(p.text)
-        })
-        val subView = TextView(this).apply {
-            text = sub; textSize = 13f; setTextColor(p.subtext)
-        }
-        txt.addView(subView)
-        val sw = Switch(this).apply {
-            isChecked = initial
-            setOnCheckedChangeListener { _, c -> onChange(c) }
-        }
-        row.addView(txt, LinearLayout.LayoutParams(0,
-            ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(sw)
-        parent.addView(row)
-        return subView
-    }
-
-    // A setting with a few named choices: title and subtitle, and a dropdown on the right.
-    // Returns a setter that shows another choice without calling onPick (the setting
-    // changed elsewhere).
     private fun addChoiceRow(parent: LinearLayout, p: Palette, title: String, subtitle: String,
                              labels: List<String>, current: Int, onPick: (Int) -> Unit): (Int) -> Unit {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
-        }
-        val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        txt.addView(TextView(this).apply {
-            text = title; textSize = 16f; setTextColor(p.text)
-        })
-        txt.addView(TextView(this).apply {
-            text = subtitle; textSize = 13f; setTextColor(p.subtext)
-        })
-        var shown = current
-        val spinner = android.widget.Spinner(this).apply {
-            adapter = android.widget.ArrayAdapter(
-                this@MainActivity, android.R.layout.simple_spinner_dropdown_item, labels).apply {
-                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        val block = ui.column().apply { setPadding(0, dp(10), 0, dp(10)) }
+        block.addView(ui.copy(title, subtitle, p.text).apply { setPadding(0, 0, 0, dp(10)) })
+        parent.addView(block)
+        if (labels.size <= 4) return ui.choices(block, labels, current, pick = onPick)
+        val options = labels.mapIndexed { index, name ->
+            val row = ui.row().apply {
+                minimumHeight = dp(48)
+                addView(ui.label(name, 15), ui.space())
+                addView(ui.icon(R.drawable.mm_check), ui.box(20))
             }
-            setSelection(current.coerceIn(0, labels.size - 1))
-            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: android.widget.AdapterView<*>?,
-                                            view: android.view.View?, pos: Int, id: Long) {
-                    if (pos != shown) { shown = pos; onPick(pos) }
-                }
-                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            ui.clickable(row) { onPick(index) }
+            block.addView(row)
+            row
+        }
+        fun show(value: Int) {
+            options.forEachIndexed { i, view ->
+                view.isSelected = i == value
+                view.getChildAt(1).visibility = if (view.isSelected) View.VISIBLE else View.INVISIBLE
             }
         }
-        row.addView(txt, LinearLayout.LayoutParams(0,
-            ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(spinner, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        parent.addView(row)
-        return { v ->
-            val c = v.coerceIn(0, labels.size - 1)
-            if (c != shown) { shown = c; spinner.setSelection(c) }
-        }
+        show(current)
+        return ::show
     }
 
-    /**
-     * A small illuminated "MUTE" push-button for an account row, styled after a
-     * panel-mount indicator button. Dim and recessed when off; bright red with a
-     * glow when engaged (the account is muted). Tapping toggles [MuteState] in
-     * place (no full re-render). Shown only for accounts that are available AND on.
-     *
-     * Muting keeps the account connected and browsable on the watch — it only
-     * silences alerts (no notifications, no force-open PNs); see [MuteState].
-     */
-    // A minimal folder glyph (tab + body), drawn so it needs no asset. Marks a
-    // Telegram chat-folder sub-account row, sitting in its indent.
-    private fun folderIcon(p: Palette): android.view.View {
-        return object : android.view.View(this) {
-            private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                style = android.graphics.Paint.Style.FILL
-            }
-            init {
-                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
-                    leftMargin = dp(8); rightMargin = dp(10)
-                }
-            }
-            override fun onDraw(canvas: android.graphics.Canvas) {
-                val w = width.toFloat(); val h = height.toFloat()
-                paint.color = p.subtext
-                val r = dp(2).toFloat()
-                // tab (top-left)
-                canvas.drawRoundRect(w * 0.10f, h * 0.20f, w * 0.48f, h * 0.40f, r, r, paint)
-                // body
-                canvas.drawRoundRect(w * 0.10f, h * 0.33f, w * 0.90f, h * 0.82f, r, r, paint)
+
+    private data class SubAccount(val id: String, val name: String, val enabled: Boolean)
+
+    private fun subAccounts(service: String): List<SubAccount> {
+        val telegram = service == "tgnative"
+        val items = try {
+            if (telegram) JSONObject(TelegramService.foldersJson()).optJSONArray("folders")
+            else JSONObject(DiscordService.guildsJson()).optJSONArray("guilds")
+        } catch (_: Throwable) { null } ?: return emptyList()
+        return (0 until items.length()).mapNotNull { index ->
+            val value = items.optJSONObject(index) ?: return@mapNotNull null
+            if (telegram) {
+                val id = value.optInt("id", -1)
+                if (id < 0) return@mapNotNull null
+                SubAccount(id.toString(), value.optString("title").ifEmpty { "Channel" }, tgSubEnabled(id))
+            } else {
+                val id = value.optString("id")
+                if (id.isEmpty()) return@mapNotNull null
+                SubAccount(id, value.optString("name").ifEmpty { "Server" }, DiscordService.serverEnabled(this, id))
             }
         }
     }
 
-    /**
-     * Three-segment Discord notification-level selector, beside the mute button.
-     * Segments left→right: All (green, bell), Only @mentions (yellow, @), Nothing
-     * (red, bell-off). The active level lights in its colour; the others stay dark.
-     * Tapping a segment writes that level to Discord off the main thread (reverting on
-     * failure), and registers for live refresh so a change made in the Discord app
-     * flips it here in real time. Mute overrides level in the gate, so a muted server
-     * stays silent regardless of the segment shown here (faithful to Discord).
-     */
-    private fun discordNotifyButton(guildId: String): android.view.View {
-        return object : android.view.View(this) {
-            private var level = DiscordService.serverNotifyLevel(guildId)   // 0=all,1=@,2=none
-            private val face = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-            private val glyph = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                style = android.graphics.Paint.Style.STROKE
-                strokeWidth = resources.displayMetrics.density * 1.7f
-                strokeCap = android.graphics.Paint.Cap.ROUND
-                strokeJoin = android.graphics.Paint.Join.ROUND
-            }
-            private val glyphFill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-            private val at = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                textAlign = android.graphics.Paint.Align.CENTER
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                textSize = dp(16).toFloat()
-            }
-            private val ring = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                style = android.graphics.Paint.Style.STROKE
-            }
-            // Segment colours copied from the app's existing buttons: green ~ the breaker
-            // lever, yellow ~ the Beeper "SHOW ALL" lamp, red ~ the mute button. Off uses
-            // each colour's existing dim recessed shade (the lit light "leaking").
-            private val litTop    = intArrayOf(0xFF34C759.toInt(), 0xFFFFD23F.toInt(), 0xFFFF5247.toInt())
-            private val litBottom = intArrayOf(0xFF34C759.toInt(), 0xFFE0A012.toInt(), 0xFFC4140A.toInt())
-            private val litGlow   = intArrayOf(0x6634C759.toInt(), 0x66FFD23F.toInt(), 0x66FF5A4D.toInt())
-            private val litLabel  = intArrayOf(0xFFFFFFFF.toInt(), 0xFF201A00.toInt(), 0xFFFFFFFF.toInt())
-            private val offFace   = intArrayOf(0xFF12331C.toInt(), 0xFF332B0E.toInt(), 0xFF351A1A.toInt())
-            private val offLabel  = intArrayOf(0xFF4E8C66.toInt(), 0xFF8C7638.toInt(), 0xFF7C4A4A.toInt())
-            // Unknown state (level < 0): no data at all for this guild, so we don't
-            // claim a setting. All segments render in a neutral dim grey — reads as
-            // "unavailable" rather than a wrong "all notifications".
-            private val unkFace   = 0xFF26282C.toInt()
-            private val unkLabel  = 0xFF55585E.toInt()
-            init {
-                layoutParams = LinearLayout.LayoutParams(dp(84), dp(34)).apply {
-                    leftMargin = dp(4); rightMargin = dp(4)
-                }
-                isClickable = true
-                setOnTouchListener { v, ev ->
-                    if (ev.action == android.view.MotionEvent.ACTION_UP) {
-                        val seg = (ev.x / (width / 3f)).toInt().coerceIn(0, 2)
-                        if (seg != level) {
-                            val prev = level
-                            level = seg
-                            invalidate()   // optimistic
-                            Thread {
-                                val ok = DiscordService.setServerNotifyLevel(guildId, seg)
-                                if (!ok) runOnUiThread {
-                                    level = prev; invalidate()
-                                    android.widget.Toast.makeText(
-                                        this@MainActivity, "Couldn't reach Discord",
-                                        android.widget.Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            }.start()
+    private fun addSubAccount(parent: LinearLayout, p: Palette, service: String, item: SubAccount) {
+        val telegram = service == "tgnative"
+        val id = item.id
+        val subId = if (telegram) "tgsub:$id" else "dcserver:$id"
+        val inline = ui.wide && (telegram || resources.configuration.screenWidthDp >= 920) &&
+            resources.configuration.fontScale <= 1.15f
+        val main = ui.row().apply { setPadding(0, dp(7), 0, dp(7)) }
+        val toggle = ui.toggle(item.name, item.enabled) { value ->
+            if (telegram) setTgSubEnabled(id.toInt(), value)
+            else DiscordService.setServerEnabled(this, id, value)
+            renderHome()
+            pushConversationsToWatch()
+        }
+        if (inline) main.addView(toggle)
+        else main.addView(ui.badge(if (telegram) R.drawable.mm_folder else R.drawable.mm_hash))
+        val words = ui.column()
+        val status = ui.label(if (item.enabled) "Enabled" else "Disabled", 13, p.subtext)
+        words.addView(ui.label(item.name, 15, p.text, true))
+        words.addView(status)
+        main.addView(words, ui.space().apply { if (inline) marginStart = dp(9) })
+        if (!inline) main.addView(toggle)
+        parent.addView(main)
+        if (!item.enabled) return
+
+        val options = ui.row()
+        if (inline) main.addView(options)
+        else {
+            val indent = if (ui.compact || ui.wide || resources.configuration.fontScale > 1.15f) 0 else dp(50)
+            options.setPadding(indent, 0, 0, dp(8))
+            parent.addView(options)
+        }
+        val changed: (Boolean) -> Unit = { muted ->
+            status.text = if (muted) "Enabled · Muted" else "Enabled"
+        }
+        if (telegram) {
+            options.addView(muteButton(subId, item.name, withText = true, changed = changed))
+        } else {
+            val levels = ui.column()
+            val tight = ui.compact || resources.configuration.fontScale > 1.15f
+            options.addView(levels, if (tight) ui.space() else LinearLayout.LayoutParams(dp(160), -2))
+            if (!inline && !tight) options.addView(View(this), ui.space())
+            discordNotifications(levels, id)
+            options.addView(muteButton(subId, item.name, withText = true, changed = changed,
+                isMutedProvider = { DiscordService.serverMutedInDiscord(id) },
+                onToggle = { desired, revert ->
+                    thread {
+                        if (!DiscordService.setServerMutedInDiscord(id, desired)) runOnUiThread {
+                            revert()
+                            discordUnavailable()
                         }
-                        v.performClick()
                     }
-                    true
-                }
-            }
-            override fun onAttachedToWindow() {
-                super.onAttachedToWindow()
-                DiscordService.registerSettingRefresher("$guildId#notify") {
-                    level = DiscordService.serverNotifyLevel(guildId)
-                    invalidate()
-                }
-            }
-            override fun onDetachedFromWindow() {
-                DiscordService.unregisterSettingRefresher("$guildId#notify")
-                super.onDetachedFromWindow()
-            }
-            override fun onDraw(canvas: android.graphics.Canvas) {
-                val w = width.toFloat(); val h = height.toFloat()
-                // Housing bezel — matches the mute button's look.
-                face.shader = null
-                face.color = 0xFF1C1E22.toInt()
-                canvas.drawRoundRect(0f, 0f, w, h, dp(9).toFloat(), dp(9).toFloat(), face)
-                val inset = dp(3).toFloat()
-                val gap = dp(2).toFloat()
-                val segW = (w - inset * 2 - gap * 2) / 3f
-                val rad = dp(5).toFloat()
-                for (i in 0..2) {
-                    val left = inset + i * (segW + gap)
-                    val right = left + segW
-                    val rect = android.graphics.RectF(left, inset, right, h - inset)
-                    val gc: Int
-                    if (level < 0) {
-                        // Unknown: neutral dim grey for every segment, nothing lit.
-                        face.color = unkFace
-                        canvas.drawRoundRect(rect, rad, rad, face)
-                        gc = unkLabel
-                    } else if (i == level) {
-                        // Lit: glow ring + top-lit gradient of the ACTIVE colour.
-                        ring.color = litGlow[level]; ring.strokeWidth = dp(2).toFloat()
-                        canvas.drawRoundRect(rect, rad, rad, ring)
-                        face.shader = android.graphics.LinearGradient(
-                            0f, rect.top, 0f, rect.bottom, litTop[level], litBottom[level],
-                            android.graphics.Shader.TileMode.CLAMP)
-                        canvas.drawRoundRect(rect, rad, rad, face)
-                        face.shader = null
-                        gc = litLabel[level]
-                    } else {
-                        // The other segments take the DIM shade of the SAME (active)
-                        // colour, so the whole control reads as one colour — the
-                        // lamp/Beeper button's lit+off scheme.
-                        face.color = offFace[level]
-                        canvas.drawRoundRect(rect, rad, rad, face)
-                        gc = offLabel[level]
+                },
+                onAttach = { DiscordService.registerSettingRefresher("$id#mute", it) },
+                onDetach = { DiscordService.unregisterSettingRefresher("$id#mute") },
+                isUnknownProvider = { DiscordService.serverNotifyLevel(id) < 0 }
+            ))
+        }
+    }
+
+    private fun discordUnavailable() {
+        android.widget.Toast.makeText(this, "Couldn't reach Discord", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private fun View.whileAttached(start: () -> Unit, stop: () -> Unit) {
+        addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = start()
+            override fun onViewDetachedFromWindow(v: View) = stop()
+        })
+    }
+
+    private fun discordNotifications(parent: LinearLayout, id: String) {
+        var level = DiscordService.serverNotifyLevel(id)
+        lateinit var show: (Int) -> Unit
+        fun refresh() {
+            level = DiscordService.serverNotifyLevel(id)
+            parent.alpha = if (level < 0) .6f else 1f
+            show(level)
+        }
+        show = ui.choices(parent, listOf("All", "@ only", "None"), level, small = true) { selected ->
+            val previous = level
+            level = selected
+            thread {
+                if (!DiscordService.setServerNotifyLevel(id, selected)) runOnUiThread {
+                    if (level == selected) {
+                        level = previous
+                        show(previous)
                     }
-                    glyph.color = gc; glyphFill.color = gc; at.color = gc
-                    val cx = (left + right) / 2f
-                    val cy = h / 2f
-                    when (i) {
-                        0 -> drawBell(canvas, cx, cy, false)
-                        1 -> {
-                            // Centre the @ on its actual ink bounds — font metrics
-                            // include line padding the glyph doesn't use, leaving it low.
-                            val r = android.graphics.Rect()
-                            at.getTextBounds("@", 0, 1, r)
-                            canvas.drawText("@", cx, cy - (r.top + r.bottom) / 2f, at)
-                        }
-                        2 -> drawBell(canvas, cx, cy, true)
-                    }
-                }
-            }
-            private fun drawBell(canvas: android.graphics.Canvas, cx: Float, cy: Float, slashed: Boolean) {
-                val s = dp(13).toFloat()
-                val topY = cy - s * 0.46f
-                val rimY = cy + s * 0.26f
-                val halfW = s * 0.38f
-                val body = android.graphics.Path().apply {
-                    moveTo(cx - halfW, rimY)
-                    quadTo(cx - halfW, topY, cx, topY - s * 0.05f)
-                    quadTo(cx + halfW, topY, cx + halfW, rimY)
-                }
-                canvas.drawPath(body, glyph)                                               // dome
-                canvas.drawLine(cx - halfW * 1.25f, rimY, cx + halfW * 1.25f, rimY, glyph) // rim
-                canvas.drawLine(cx, topY - s * 0.05f, cx, topY - s * 0.16f, glyph)         // handle
-                canvas.drawCircle(cx, rimY + s * 0.16f, s * 0.09f, glyphFill)              // clapper
-                if (slashed) {
-                    canvas.drawLine(cx - halfW * 1.5f, cy + s * 0.52f, cx + halfW * 1.5f, cy - s * 0.52f, glyph)
+                    discordUnavailable()
                 }
             }
         }
+        parent.whileAttached({
+            DiscordService.registerSettingRefresher("$id#notify", ::refresh)
+            refresh()
+        }, { DiscordService.unregisterSettingRefresher("$id#notify") })
     }
 
     private fun muteButton(
-        serviceId: String,
+        serviceId: String, name: String, withText: Boolean = false,
+        changed: (Boolean) -> Unit = {},
         isMutedProvider: () -> Boolean = { MuteState.isMuted(this, serviceId) },
         onToggle: (Boolean, () -> Unit) -> Unit = { desired, _ ->
             MuteState.setMuted(this, serviceId, desired)
         },
         onAttach: (refresh: () -> Unit) -> Unit = {},
         onDetach: () -> Unit = {},
-        // When true, we have no data about this account's mute state, so the button
-        // renders neutral dim grey rather than implying "not muted" (dim red).
         isUnknownProvider: () -> Boolean = { false }
-    ): android.view.View {
-        return object : android.view.View(this) {
-            private var muted = isMutedProvider()
-            private val face = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-            private val ring = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                style = android.graphics.Paint.Style.STROKE
-            }
-            private val label = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                textAlign = android.graphics.Paint.Align.CENTER
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                textSize = dp(9).toFloat()
-            }
-            init {
-                layoutParams = LinearLayout.LayoutParams(dp(50), dp(34)).apply {
-                    leftMargin = dp(12); rightMargin = dp(12)
-                }
-                isClickable = true
-                setOnClickListener {
-                    muted = !muted
-                    invalidate()   // instant light on/off (optimistic)
-                    // onToggle applies the change (locally, or via a background write);
-                    // if it fails it calls the revert lambda to flip the light back.
-                    onToggle(muted) {
-                        muted = !muted
-                        invalidate()
-                    }
-                    LogStore.i(TAG, "Account $serviceId muted=$muted")
-                }
-            }
-            override fun onAttachedToWindow() {
-                super.onAttachedToWindow()
-                // While on screen, accept live refreshes: re-read the source of truth
-                // and repaint (used for Discord's real mute changing outside the app).
-                onAttach {
-                    muted = isMutedProvider()
-                    invalidate()
-                }
-            }
-            override fun onDetachedFromWindow() {
-                onDetach()
-                super.onDetachedFromWindow()
-            }
-            override fun onDraw(canvas: android.graphics.Canvas) {
-                val w = width.toFloat(); val h = height.toFloat()
-                // Dark housing bezel — the same thick-frame look as the breaker switch.
-                face.shader = null
-                face.color = 0xFF1C1E22.toInt()
-                canvas.drawRoundRect(0f, 0f, w, h, dp(9).toFloat(), dp(9).toFloat(), face)
-                // Recessed face inside the bezel.
-                val inset = dp(4).toFloat()
-                val r = dp(5).toFloat()
-                val rect = android.graphics.RectF(inset, inset, w - inset, h - inset)
-                if (isUnknownProvider()) {
-                    // Unknown: neutral dim grey, no red — we don't claim a mute state.
-                    face.color = 0xFF26282C.toInt()
-                    canvas.drawRoundRect(rect, r, r, face)
-                    label.color = 0xFF55585E.toInt()
-                } else if (muted) {
-                    // Lit: glow ring, then a top-lit red gradient face.
-                    ring.color = 0x66FF5A4D.toInt(); ring.strokeWidth = dp(3).toFloat()
-                    canvas.drawRoundRect(rect, r, r, ring)
-                    face.shader = android.graphics.LinearGradient(
-                        0f, rect.top, 0f, rect.bottom,
-                        0xFFFF5247.toInt(), 0xFFC4140A.toInt(),
-                        android.graphics.Shader.TileMode.CLAMP)
-                    canvas.drawRoundRect(rect, r, r, face)
-                    face.shader = null
-                    label.color = android.graphics.Color.WHITE
-                } else {
-                    // Unlit: dark recessed maroon face, dim label.
-                    face.color = 0xFF351A1A.toInt()
-                    canvas.drawRoundRect(rect, r, r, face)
-                    label.color = 0xFF7C4A4A.toInt()
-                }
-                canvas.drawText("MUTE", w / 2f,
-                    h / 2f - (label.descent() + label.ascent()) / 2f, label)
-            }
+    ): View {
+        var muted = isMutedProvider()
+        val button = ui.row().apply {
+            gravity = Gravity.CENTER
+            minimumHeight = dp(46)
+            minimumWidth = dp(if (withText) 83 else 44)
         }
-    }
-
-    private fun addAccountRow(parent: LinearLayout, p: Palette, name: String,
-                              detail: String, badge: String, active: Boolean, isReal: Boolean,
-                              muteId: String? = null,
-                              leadingButton: android.view.View? = null,
-                              onBadgeTap: (() -> Unit)? = null) {
-        // A row is "actionable" if it has a tap handler (Connected -> Log out, or
-        // a real-but-signed-out account -> Sign in). Actionable rows render at
-        // full opacity with an accent badge so they clearly stand out from the
-        // dimmed, grey "Locked" rows that don't do anything yet.
-        val actionable = onBadgeTap != null
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10), 0, dp(10))
-            alpha = if (isReal || actionable) 1f else 0.55f
-        }
-        val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        txt.addView(TextView(this).apply {
-            text = name; textSize = 16f; setTextColor(if (active) p.text else p.subtext)
-        })
-        txt.addView(TextView(this).apply {
-            text = detail; textSize = 13f; setTextColor(p.subtext)
-            setPadding(0, dp(2), 0, 0)   // small gap below the account name
-        })
-        // Accent badge for any actionable row (Sign in / Log out); plain grey
-        // pill for the inert "Locked" rows.
-        val accentBadge = active || actionable
-        val badgeView = TextView(this).apply {
-            text = badge; textSize = 12f
-            setTextColor(if (accentBadge) p.onAccent else p.subtext)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            background = rounded(
-                if (accentBadge) p.accent else p.cardBorder, 8)
-            if (onBadgeTap != null) setOnClickListener { onBadgeTap() }
-        }
-        row.addView(txt, LinearLayout.LayoutParams(0,
-            ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (leadingButton != null) row.addView(leadingButton)
-        if (muteId != null) row.addView(muteButton(muteId))
-        row.addView(badgeView)
-        parent.addView(row)
-    }
-
-    // ---- Telegram channel sub-accounts -----------------------------------
-    // A Telegram chat folder (e.g. a joined community like "Car Launcher") shows
-    // as an indented sub-account under the Telegram row, and — once wired to the
-    // watch — as its own selectable account showing that folder's chats. Enable
-    // (Switch) hides/shows it on the watch; mute (browsable, no notifications)
-    // mirrors the Beeper account rows. Folders are read off-thread (a cached
-    // bridge call) then populated on the UI thread so position stays under Telegram.
-    // Populate a native account's channel/folder sub-accounts SYNCHRONOUSLY (like
-    // the Beeper list) so a renderHome() rebuild never shows a blank-then-fill
-    // flicker. state 0 (amber-dim) lists nothing; 1 (green-lit) lists every
-    // folder/server; 2 (amber-lit) lists only the on-watch (enabled) ones. The
-    // underlying foldersJson/guildsJson are cached in-memory bridge reads, so this
-    // is cheap on the UI thread.
-    private fun populateSubAccounts(card: LinearLayout, p: Palette, serviceId: String, state: Int) {
-        if (state == 0) return              // amber-dim: nothing visible (default)
-        val activeOnly = (state == 2)       // green-lit (1): all; amber-lit (2): active only
-        when (serviceId) {
-            "tgnative" -> {
-                val folders = try {
-                    org.json.JSONObject(TelegramService.foldersJson()).optJSONArray("folders")
-                        ?: org.json.JSONArray()
-                } catch (e: Throwable) { org.json.JSONArray() }
-                for (k in 0 until folders.length()) {
-                    val f = folders.optJSONObject(k) ?: continue
-                    val id = f.optInt("id", -1)
-                    if (id < 0) continue
-                    if (activeOnly && !tgSubEnabled(id)) continue   // amber-lit: enabled only
-                    val title = f.optString("title").ifEmpty { "Channel" }
-                    addTgChannelRow(card, p, title, id)
-                }
-            }
-            "discord" -> {
-                val servers = try {
-                    org.json.JSONObject(DiscordService.guildsJson()).optJSONArray("guilds")
-                        ?: org.json.JSONArray()
-                } catch (e: Throwable) { org.json.JSONArray() }
-                for (k in 0 until servers.length()) {
-                    val g = servers.optJSONObject(k) ?: continue
-                    val gid = g.optString("id")
-                    if (gid.isEmpty()) continue
-                    if (activeOnly && !DiscordService.serverEnabled(this, gid)) continue
-                    val name = g.optString("name").ifEmpty { "Server" }
-                    addDiscordServerRow(card, p, name, gid)
-                }
-            }
-        }
-    }
-
-    // Toggle the sub-account list between collapsed (on-watch only) and SHOW ALL,
-    // animating the height change with the same slide+fade the Beeper "show all"
-    // uses. Re-populates the card with the new visible set, then animates the
-    // wrapper's clipped height old->new. (Mirrors animateBeeperAccounts.)
-    private fun animateSubAccounts(wrap: android.widget.FrameLayout, card: LinearLayout,
-                                   p: Palette, serviceId: String, state: Int) {
-        val w = wrap.width
-        val oldH = wrap.height
-        card.removeAllViews()
-        populateSubAccounts(card, p, serviceId, state)
-        if (w <= 0) {   // not laid out yet — settle final state
-            wrap.layoutParams = wrap.layoutParams.apply {
-                height = ViewGroup.LayoutParams.WRAP_CONTENT
-            }
-            card.alpha = 1f
-            wrap.requestLayout()
-            return
-        }
-        val innerW = w - wrap.paddingLeft - wrap.paddingRight
-        card.measure(
-            android.view.View.MeasureSpec.makeMeasureSpec(innerW, android.view.View.MeasureSpec.EXACTLY),
-            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED))
-        val newH = card.measuredHeight + wrap.paddingTop + wrap.paddingBottom
-        android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 260L
-            interpolator = android.view.animation.DecelerateInterpolator()
-            addUpdateListener { va ->
-                val f = va.animatedValue as Float
-                wrap.layoutParams = wrap.layoutParams.apply {
-                    height = (oldH + (newH - oldH) * f).toInt()
-                }
-                wrap.requestLayout()
-                card.alpha = 0.45f + 0.55f * f
-            }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(a: android.animation.Animator) {
-                    wrap.layoutParams = wrap.layoutParams.apply {
-                        height = ViewGroup.LayoutParams.WRAP_CONTENT
-                    }
-                    card.alpha = 1f
-                    wrap.requestLayout()
-                }
+        fun paint() {
+            button.removeAllViews()
+            val unknown = isUnknownProvider()
+            val ink = if (muted || unknown) ui.muted else ui.accent
+            val label = if (muted) "Unmute" else "Mute"
+            button.contentDescription = "$label $name"
+            button.background = if (muted) rounded(ui.surface, 13) else null
+            button.alpha = if (unknown) .6f else 1f
+            button.addView(ui.icon(if (muted) R.drawable.mm_bell_off else R.drawable.mm_bell, ink),
+                ui.box(if (withText) 16 else 20))
+            if (withText) button.addView(ui.label(label, 13, ink, true).apply {
+                setPadding(dp(4), 0, 0, 0)
             })
-        }.start()
-    }
-
-    private fun addTgChannelRow(parent: LinearLayout, p: Palette, title: String, folderId: Int) {
-        val subId = "tgsub:$folderId"
-        val enabled = tgSubEnabled(folderId)
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(6), 0, dp(6))   // folder icon supplies the rest of the indent
+            changed(muted)
         }
-        row.addView(folderIcon(p))
-        val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        txt.addView(TextView(this).apply {
-            text = title; textSize = 15f
-            setTextColor(if (enabled) p.text else p.subtext)
-        })
-        txt.addView(TextView(this).apply {
-            text = if (enabled) "On watch" else "Hidden"
-            textSize = 12f; setTextColor(p.subtext)
-        })
-        val sw = Switch(this).apply {
-            isChecked = enabled
-            setOnCheckedChangeListener { _, checked ->
-                setTgSubEnabled(folderId, checked)
-                // Refresh just this sub-account card in place (preserving the SHOW ALL
-                // expand state) instead of renderHome(), which flickers the whole tab.
-                parent.removeAllViews()
-                populateSubAccounts(parent, p, "tgnative", subsShown("tgnative"))
-                pushConversationsToWatch()
+        paint()
+        ui.clickable(button) {
+            val previous = muted
+            muted = !muted
+            paint()
+            onToggle(muted) {
+                muted = previous
+                paint()
             }
+            LogStore.i(TAG, "Account $serviceId muted=$muted")
+            if (ui.wide && !withText && activeTab == 0 &&
+                (detail == serviceId || detail.isEmpty())) renderHome()
         }
-        row.addView(txt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (enabled) row.addView(muteButton(subId))
-        row.addView(sw)
-        parent.addView(row)
+        button.whileAttached({
+            onAttach { muted = isMutedProvider(); paint() }
+        }, onDetach)
+        return button
     }
 
-    // Per-folder enable state. Default ON — a detected channel is shown on the
-    // watch until the user hides it. Keyed by folder id.
     private fun tgSubEnabled(folderId: Int): Boolean =
         prefs.getBoolean("tgsub_enabled_$folderId", true)
     private fun setTgSubEnabled(folderId: Int, on: Boolean) =
         prefs.edit().putBoolean("tgsub_enabled_$folderId", on).apply()
 
-    // Per-account "SHOW ALL" reveal state, a 3-way cycle in the Networks tab:
-    // 0 = amber-dim  -> nothing visible (default; where recovery/reinstall lands)
-    // 1 = amber-lit  -> only active (enabled) servers/folders
-    // 2 = green-lit  -> all servers/folders ("full blast", mirroring Discord's colours)
-    // Persisted under a new Int key (the old Boolean key is abandoned). Separate from
-    // each sub-account's on-watch enable toggle.
     private fun subsShown(serviceId: String): Int =
         prefs.getInt("subs_state_$serviceId", 0)
     private fun setSubsShown(serviceId: String, state: Int) =
         prefs.edit().putInt("subs_state_$serviceId", state).apply()
-
-    // ---- Discord server sub-accounts -------------------------------------
-    // A Discord server (guild) shows as an indented sub-account under the Discord
-    // row and, on the watch, as its own selectable account listing that server's
-    // channels. Unlike Telegram folders, servers default OFF (opt-in): the enable
-    // Switch adds the server to the watch rail and, via DiscordService, gates its
-    // channel messages through the bridge. Rows are built synchronously by
-    // populateSubAccounts (no async load) so renderHome() doesn't flicker.
-    private fun addDiscordServerRow(parent: LinearLayout, p: Palette, name: String, guildId: String) {
-        val enabled = DiscordService.serverEnabled(this, guildId)
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(6), 0, dp(6))
-        }
-        row.addView(folderIcon(p))
-        val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        txt.addView(TextView(this).apply {
-            text = name; textSize = 15f
-            setTextColor(if (enabled) p.text else p.subtext)
-        })
-        txt.addView(TextView(this).apply {
-            text = if (enabled) "On watch" else "Hidden"
-            textSize = 12f; setTextColor(p.subtext)
-        })
-        val sw = Switch(this).apply {
-            isChecked = enabled
-            setOnCheckedChangeListener { _, checked ->
-                // setServerEnabled persists the flag AND re-pushes the enabled set to
-                // the bridge so live channel messages are gated to opted-in servers.
-                DiscordService.setServerEnabled(this@MainActivity, guildId, checked)
-                // Refresh just this sub-account card in place (preserving the SHOW ALL
-                // expand state) instead of renderHome(), which flickers the whole tab.
-                parent.removeAllViews()
-                populateSubAccounts(parent, p, "discord", subsShown("discord"))
-                pushConversationsToWatch()
-            }
-        }
-        row.addView(txt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (enabled) row.addView(discordNotifyButton(guildId))
-        if (enabled) row.addView(muteButton(
-            "dcserver:$guildId",
-            isMutedProvider = { DiscordService.serverMutedInDiscord(guildId) },
-            onToggle = { desired, revert ->
-                // Write Discord's real mute off the main thread; revert the light if
-                // the REST call fails so the button never lies about Discord's state.
-                Thread {
-                    val ok = DiscordService.setServerMutedInDiscord(guildId, desired)
-                    if (!ok) runOnUiThread {
-                        revert()
-                        android.widget.Toast.makeText(
-                            this@MainActivity, "Couldn't reach Discord",
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }.start()
-            },
-            onAttach = { refresh -> DiscordService.registerSettingRefresher("$guildId#mute", refresh) },
-            onDetach = { DiscordService.unregisterSettingRefresher("$guildId#mute") },
-            // Grey the mute button out when we have no settings data for this guild
-            // at all (notify level resolves to -1 = unknown), matching the notify
-            // control's dim state rather than implying "not muted".
-            isUnknownProvider = { DiscordService.serverNotifyLevel(guildId) < 0 }
-        ))
-        row.addView(sw)
-        parent.addView(row)
-    }
-
-    // ---- Slide-to-confirm logout -----------------------------------------
 
     /**
      * Native login entry point, gated by native<->Beeper mutual exclusion. If the
@@ -2453,6 +1654,7 @@ class MainActivity : Activity() {
             showConflictBlock(p, svc.displayName, conflict.displayName)
             return
         }
+        pendingLogin = svc.id
         svc.startLogin(this)
     }
 
@@ -2469,181 +1671,150 @@ class MainActivity : Activity() {
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 9010)
     }
 
-    /** True when the Beeper app is installed (visible via the manifest <queries>). */
-    private fun isBeeperInstalled(): Boolean =
-        try { packageManager.getPackageInfo("com.beeper.android", 0); true }
-        catch (e: Exception) { false }
+    /** Keep optional access available in Status even when its feature is off. */
+    private data class PhonePermission(val title: String, val granted: Boolean,
+                                       val detail: String, val relevant: Boolean = true,
+                                       val request: () -> Unit)
 
-    /** Both Beeper content-provider permissions (read + send) granted. */
-    private fun hasBeeperAccess(): Boolean =
-        checkSelfPermission("com.beeper.android.permission.READ_PERMISSION") ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED &&
-        checkSelfPermission("com.beeper.android.permission.SEND_PERMISSION") ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-
-    /**
-     * "On new message" — the delivery-mode picker. Notification and Hybrid each
-     * carry a sub-option (in-app notifications while the watchapp is open),
-     * rendered as an indented toggle directly under its card and only while that
-     * mode is selected (the mode cards call renderHome, so it appears/disappears
-     * with the selection). Lives on the STATUS tab, between Status and
-     * Permissions — it's the behavior a user reaches for most, and it sits next to
-     * the notification permission it depends on.
-     */
-    private fun buildOnNewMessageSection(c: LinearLayout, p: Palette) {
-        sectionLabel(c, p, "On new message")
-        addModeCard(c, p, Mirror.MODE_NOTIFY, "Notification",
-            "Pebble shows a notification; tap to open the message")
-        if (Mirror.notifyMode == Mirror.MODE_NOTIFY)
-            addModeSubToggle(c, p, "In-app notifications while watchapp is open",
-                Mirror.notifyIanWhenOpen) { Mirror.setNotifyIanWhenOpen(this, it) }
-        addModeCard(c, p, Mirror.MODE_FORCE, "In-app notification",
-            "Jump straight to the message on your Pebble")
-        addModeCard(c, p, Mirror.MODE_HYBRID, "Hybrid",
-            "Notify for texts, jump to the message for pictures")
-        if (Mirror.notifyMode == Mirror.MODE_HYBRID)
-            addModeSubToggle(c, p, "In-app notifications while watchapp is open",
-                Mirror.hybridIanWhenOpen) { Mirror.setHybridIanWhenOpen(this, it) }
-    }
-
-    /**
-     * Permissions section (notification posting/access, battery, and — only when
-     * the Beeper app is installed — Beeper content-provider access).
-     */
-    private fun buildPermissionsSection(c: LinearLayout, p: Palette) {
-        sectionLabel(c, p, "Permissions")
-        val permCard = card(p)
-        // General permissions first (always relevant, Beeper or not).
-        addCheckRow(permCard, p, "Notification posting",
-            hasNotificationPermission(),
-            "Lets MirrorMsg alert your Pebble on new messages") {
-            openNotificationSettings()
-        }
-        addDivider(permCard, p)
-        addCheckRow(permCard, p, "Unrestricted battery",
-            isBatteryUnrestricted(),
-            "Keeps MirrorMsg running so messages arrive reliably") {
-            requestBatteryUnrestricted()
-        }
-        // Calls from the watch, while it's on: the permissions it asks for, "Display over
-        // other apps" (a WhatsApp, Signal or Telegram call starts in one press; without it
-        // the watch shows a Call button to press), and notification access (Hang up from
-        // the watch; shown below with Beeper's when Beeper is installed).
+    private fun phonePermissions(): List<PhonePermission> {
+        val rows = mutableListOf(
+            PhonePermission("Notifications", hasNotificationPermission(),
+                "Show new message alerts on Pebble.", request = ::openNotificationSettings),
+            PhonePermission("Unrestricted battery", isBatteryUnrestricted(),
+                "Keep MirrorMsg running so messages arrive reliably.", request = ::requestBatteryUnrestricted)
+        )
+        val installed = BeeperState.isInstalled(this)
+        val linked = installed && BeeperState.masterEnabled(this)
         if (Mirror.watchCalls) {
-            addDivider(permCard, p)
-            addCheckRow(permCard, p, "Phone calls and contacts", hasCallPermissions(),
-                "Lets the watch start calls on this phone") {
-                requestCallPermissions()
-            }
-            addDivider(permCard, p)
-            addCheckRow(permCard, p, "Display over other apps", Settings.canDrawOverlays(this),
-                "Starts WhatsApp, Signal and Telegram calls from the watch in one press") {
+            rows += PhonePermission("Phone calls and contacts", hasCallPermissions(),
+                "Start calls on this phone from Pebble.", request = ::requestCallPermissions)
+            rows += PhonePermission("Display over other apps", Settings.canDrawOverlays(this),
+                "Start WhatsApp, Signal and Telegram calls in one tap.") {
                 try {
                     startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                         android.net.Uri.parse("package:$packageName")))
                 } catch (e: Exception) { LogStore.e(TAG, "Overlay settings didn't open", e) }
             }
-            if (!isBeeperInstalled()) {
-                addDivider(permCard, p)
-                addCheckRow(permCard, p, "Notification access",
-                    hasNotificationListenerAccess(),
-                    "Lets you hang up from the watch") {
-                    openNotificationListenerSettings()
-                }
-            }
         }
-        // Beeper-specific permissions grouped together at the BOTTOM, and shown ONLY
-        // when the Beeper app is installed. Both are only meaningful with Beeper:
-        // "Notification access" reads Beeper notifications for message images, and
-        // "Beeper access" is the content-provider grant. Without Beeper they're noise,
-        // so hide both (previously only "Beeper access" was gated).
-        if (isBeeperInstalled()) {
-            addDivider(permCard, p)
-            addCheckRow(permCard, p, "Notification access",
-                hasNotificationListenerAccess(),
-                "Reads Beeper notifications so MirrorMsg can capture message images") {
-                openNotificationListenerSettings()
+        if (installed || Mirror.watchCalls) {
+            val description = when {
+                installed && Mirror.watchCalls -> "Get images from Beeper notifications and hang up calls from Pebble."
+                installed -> "Get images from Beeper notifications."
+                else -> "Hang up calls from Pebble."
             }
-            addDivider(permCard, p)
-            addCheckRow(permCard, p, "Beeper access",
-                hasBeeperAccess(),
-                "Lets MirrorMsg read and send messages through the Beeper app") {
-                requestPermissions(arrayOf(
-                    "com.beeper.android.permission.READ_PERMISSION",
-                    "com.beeper.android.permission.SEND_PERMISSION"), 9002)
-            }
+            rows += PhonePermission("Notification access", hasNotificationListenerAccess(), description,
+                linked || Mirror.watchCalls, ::openNotificationListenerSettings)
         }
-        c.addView(permCard)
+        if (installed) rows += PhonePermission("Beeper access", BeeperState.hasPermissions(this),
+            "Read and send messages through Beeper.", linked, ::requestBeeperAccess)
+        return rows.sortedBy { if (!it.relevant) 2 else if (it.granted) 1 else 0 }
+    }
+
+    private fun addCheckRow(parent: LinearLayout, p: Palette, title: String,
+                            granted: Boolean, sub: String, onTap: () -> Unit) {
+        val row = ui.row().apply {
+            minimumHeight = dp(62)
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        row.addView(ui.copy(title, sub, p.text), ui.space().apply { marginEnd = dp(8) })
+        if (granted) row.addView(ui.icon(R.drawable.mm_check, ui.success).apply {
+            contentDescription = "Granted"
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        }, ui.box(24))
+        else {
+            row.addView(ui.label("Allow", 14, ui.accent, true))
+            ui.clickable(row, onTap)
+        }
+        parent.addView(row)
+    }
+
+    private fun buildPermissionsSection(c: LinearLayout, p: Palette, checks: List<PhonePermission>) {
+        sectionLabel(c, p, "Phone permissions", first = ui.wide)
+        val permissions = card(p)
+        checks.forEachIndexed { index, check ->
+            if (index > 0) addDivider(permissions, p)
+            addCheckRow(permissions, p, check.title, check.granted, check.detail, check.request)
+        }
+        c.addView(permissions)
     }
 
     // ---- Status tab -------------------------------------------------------
 
-    /**
-     * Status tab: an at-a-glance health light + message, and the permissions.
-     * Light: yellow = no network connected; green = >=1 network connected
-     * (mirroring live).
-     */
-    private fun buildStatusTab(c: LinearLayout, p: Palette) {
-        sectionLabel(c, p, "Status", first = true)
-        val connList = try { ServiceRegistry.loggedIn(this) } catch (_: Throwable) { emptyList() }
-        val connected = connList.size
-        val muted = connList.count { MuteState.isMuted(this, it.id) }
-        val lightColor: Int
-        val headline: String
-        when {
-            connected == 0 -> {
-                lightColor = Color.parseColor("#F1C40F")
-                headline = "Connect a network to start mirroring."
+    private fun buildStatusTab(c: LinearLayout, other: LinearLayout, p: Palette) {
+        val checks = phonePermissions()
+        val needsReview = checks.any { it.relevant && !it.granted }
+        val accounts = ServiceRegistry.loggedIn(this)
+        val muted = accounts.count { MuteState.isMuted(this, it.id) }
+        val connected = accounts.size
+        val hero = ui.row().apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(
+                Color.parseColor("#49348C"), Color.parseColor("#7752DE"))).apply {
+                cornerRadius = dp(22).toFloat()
             }
-            else -> {
-                lightColor = Color.parseColor("#2ECC71")
-                headline = "Mirroring active \u2014 $connected " +
-                    (if (connected == 1) "account" else "accounts") + " connected."
-            }
+            setPadding(dp(18), dp(14), dp(8), dp(14))
         }
-        val statusCard = card(p)
-        val lightRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        lightRow.addView(View(this).apply { background = rounded(lightColor, 7) },
-            LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(10) })
-        lightRow.addView(TextView(this).apply {
-            text = headline; textSize = 15f; setTextColor(p.text)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        // Muted count sits inline on the title row (pushed right), not on its own
-        // line. The connected total in the headline already includes muted accounts.
-        if (connected > 0 && muted > 0) {
-            lightRow.addView(TextView(this).apply {
-                text = "$muted muted"
-                textSize = 13f; setTextColor(p.subtext)
-                setPadding(dp(8), 0, 0, 0)
-            })
-        }
-        statusCard.addView(lightRow)
-        // Transient operation status — shown ONLY when it adds something the light
-        // above doesn't already say (e.g. "Loading…", "No watch connected", "Push
-        // failed…"). Steady-state connection messages are suppressed so the same
-        // information never appears twice.
-        statusCard.addView(TextView(this).apply {
-            text = statusMsg; textSize = 13f; setTextColor(p.subtext)
-            setPadding(0, dp(8), 0, 0)
+        val copy = ui.column()
+        val title = ui.row()
+        title.addView(View(this).apply {
+            background = rounded(when {
+                connected == 0 -> Color.WHITE
+                needsReview -> Color.parseColor("#FFC990")
+                else -> Color.parseColor("#71EFBE")
+            }, 6)
+        }, ui.box(9).apply { marginEnd = dp(7) })
+        title.addView(ui.label(when {
+            connected == 0 -> "Ready to set up"
+            needsReview -> "Needs attention"
+            else -> "Mirroring active"
+        }, 14, Color.WHITE, true))
+        copy.addView(title)
+        copy.addView(ui.label("Pebble", 25, Color.WHITE, true).apply { setPadding(0, dp(6), 0, dp(3)) })
+        copy.addView(ui.label(if (connected > 0)
+            (if (connected == 1) "1 account connected" else "$connected accounts connected") + " · $muted muted"
+            else "Connect a network to start mirroring.", 14, Color.WHITE))
+        hero.addView(copy, ui.space())
+        hero.addView(android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.mm_watch)
+        }, ui.box(if (ui.compact) 76 else 98, 102))
+        c.addView(hero)
+        c.addView(ui.label(statusMsg, 13, p.subtext).apply {
+            setPadding(dp(4), dp(8), dp(4), 0)
             visibility = if (isHeadlineRedundant(statusMsg)) View.GONE else View.VISIBLE
         }.also { statusView = it })
-        c.addView(statusCard)
 
-        buildOnNewMessageSection(c, p)
-
-        buildPermissionsSection(c, p)
-
-        // View logs lives at the very bottom of the Status tab (moved here from
-        // Settings) — diagnostics belong with the status/health surface.
-        c.addView(TextView(this).apply {
-            text = "View logs"; textSize = 14f; gravity = Gravity.CENTER
-            setTextColor(p.subtext); setPadding(0, dp(24), 0, dp(8))
-            setOnClickListener {
-                startActivity(Intent(this@MainActivity, LogViewerActivity::class.java))
+        val permissionsFirst = needsReview && !ui.wide
+        if (permissionsFirst) buildPermissionsSection(other, p, checks)
+        sectionLabel(c, p, "When a message arrives")
+        val options = card(p)
+        val modes = listOf(Mirror.MODE_NOTIFY, Mirror.MODE_FORCE, Mirror.MODE_HYBRID)
+        val hint = when (Mirror.notifyMode) {
+            Mirror.MODE_FORCE -> "Open the message directly on Pebble."
+            Mirror.MODE_HYBRID -> "Notify for texts and open the chat for pictures."
+            else -> "Show a notification on Pebble. Tap to open the message."
+        }
+        addChoiceRow(options, p, "On your Pebble", hint, listOf("Notify", "Open chat", "Hybrid"),
+            modes.indexOf(Mirror.notifyMode)) { index ->
+            Mirror.setNotifyMode(this, modes[index])
+            renderHome()
+        }
+        if (Mirror.notifyMode == Mirror.MODE_NOTIFY || Mirror.notifyMode == Mirror.MODE_HYBRID) {
+            addDivider(options, p)
+            val hybrid = Mirror.notifyMode == Mirror.MODE_HYBRID
+            addToggleRow(options, p, "While MirrorMsg is open",
+                "Show an in-app notification while the watch app is open.",
+                if (hybrid) Mirror.hybridIanWhenOpen else Mirror.notifyIanWhenOpen) { on ->
+                if (hybrid) Mirror.setHybridIanWhenOpen(this, on)
+                else Mirror.setNotifyIanWhenOpen(this, on)
             }
+        }
+        c.addView(options)
+        if (!permissionsFirst) buildPermissionsSection(other, p, checks)
+        sectionLabel(other, p, "Diagnostics")
+        other.addView(card(p).apply {
+            addView(ui.destination("View logs", "Connection and watch activity",
+                ui.badge(R.drawable.mm_file_text)) {
+                startActivity(Intent(this@MainActivity, LogViewerActivity::class.java))
+            })
         })
     }
 
@@ -2789,17 +1960,11 @@ class MainActivity : Activity() {
         } catch (e: Exception) { LogStore.e(TAG, "Cookie clear failed", e) }
         // 3. Back to the normal home UI, now showing the logged-out state.
         //    (Login WebView only opens when the user taps "Sign in".)
-        runOnUiThread { showHome("All accounts logged out") }
+        runOnUiThread { detail = ""; showHome("All accounts logged out") }
     }
 
     private fun addDivider(parent: LinearLayout, p: Palette) {
-        parent.addView(android.view.View(this).apply {
-            setBackgroundColor(p.cardBorder)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
-                topMargin = dp(4); bottomMargin = dp(4)
-            }
-        })
+        parent.addView(View(this).apply { setBackgroundColor(p.cardBorder) }, LinearLayout.LayoutParams(-1, dp(1)))
     }
 
     // ---- Notification permission helpers ----------------------------------
@@ -3140,11 +2305,12 @@ class MainActivity : Activity() {
         } catch (_: Throwable) {}
 
         if (count == 0) {
-            runOnUiThread { showHome("All accounts logged out") }
+            runOnUiThread { if (homeShowing) showHome("All accounts logged out") }
         } else {
             val noun = if (count == 1) "account" else "accounts"
             val msg = "$count $noun connected · Mirroring live"
             setStatus(msg)
+            runOnUiThread { if (activityResumed && homeShowing && activeTab != 1) renderHome() }
             LogStore.i(TAG, msg)
         }
     }
@@ -3319,6 +2485,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (pairing === a) { pairing = null; pairHandler.removeCallbacks(pairExpiry) }
                     webView = null
+                    detail = ""
                     showHome("Connected. Mirroring live.")
                 }
             } catch (e: Exception) {
@@ -3333,6 +2500,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        updateDetailBack(false)
         Mirror.onSoundChanged = null   // the Settings picker goes with this screen
         Mirror.onWatchWidthChanged = null
         pairHandler.removeCallbacksAndMessages(null)

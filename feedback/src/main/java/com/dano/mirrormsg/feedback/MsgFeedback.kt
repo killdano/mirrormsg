@@ -49,6 +49,7 @@ object MsgFeedback {
          * The home screen's other tabs, in order, for a Feedback screen the
          * share sheet opened ([SharedPictures]): it draws them like [open]'s.
          */
+        val navigation: (Activity, List<String>, (Int) -> Unit) -> android.view.View,
         val homeTabs: List<String> = emptyList(),
         /** Opens the home screen on the tab at this position in [homeTabs]. */
         val openHome: (Activity, Int) -> Unit = { _, _ -> },
@@ -130,6 +131,9 @@ object MsgFeedback {
     internal fun tabResult(position: Int): Intent = Intent().putExtra(EXTRA_TAB, position)
 
     /** The home tabs a Feedback screen opened from the share sheet draws. */
+    internal fun navigation(activity: Activity, labels: List<String>, choose: (Int) -> Unit) =
+        checkNotNull(host).navigation(activity, labels, choose)
+
     internal fun homeTabs(): List<String> = host?.homeTabs.orEmpty()
 
     /** A home tab tapped on a Feedback screen the share sheet opened: the app's home screen on that tab. */
@@ -172,29 +176,29 @@ object MsgFeedback {
 
 /** MirrorMsg's palette, day and night (MainActivity's palette()). */
 internal object MsgTheme : KitTheme {
-    val accent = Color(0xFF7C4DFF)
+    val accent = Color(0xFF7851E6)
 
     @Composable
     override fun colors(): KitColors = if (isSystemInDarkTheme()) {
         KitColors(
-            bg = Color(0xFF0E0E10),
-            fg = Color(0xFFF2F2F5),
-            cardBg = Color(0xFF1C1C1F),
-            cardDivider = Color(0xFF2A2A2E),
-            sectionFg = Color(0xFF9A9AA2),
-            helpFg = Color(0xFF9A9AA2),
+            bg = Color(0xFF101017),
+            fg = Color(0xFFFAF9FF),
+            cardBg = Color(0xFF1D1D27),
+            cardDivider = Color(0xFF343240),
+            sectionFg = Color(0xFFAAA7BC),
+            helpFg = Color(0xFFAAA7BC),
             accent = accent,
             accentFg = Color.White,
             disabledFg = Color(0xFF5A5A60),
         )
     } else {
         KitColors(
-            bg = Color(0xFFF5F4F8),
-            fg = Color(0xFF1A1A1E),
+            bg = Color(0xFFF5F5FB),
+            fg = Color(0xFF1A1827),
             cardBg = Color.White,
-            cardDivider = Color(0xFFE2E0E8),
-            sectionFg = Color(0xFF6B6B73),
-            helpFg = Color(0xFF6B6B73),
+            cardDivider = Color(0xFFE0DEEA),
+            sectionFg = Color(0xFF605E72),
+            helpFg = Color(0xFF605E72),
             accent = accent,
             accentFg = Color.White,
             disabledFg = Color(0xFFB0B0B8),

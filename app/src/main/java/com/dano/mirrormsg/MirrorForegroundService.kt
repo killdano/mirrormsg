@@ -169,7 +169,7 @@ class MirrorForegroundService : Service() {
             Notification.Builder(this, CHANNEL_ID) else @Suppress("DEPRECATION") Notification.Builder(this)
         return b.setContentTitle("MirrorMsg")
             .setContentText("Mirroring messages to your Pebble")
-            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(tapPi)
             .setOngoing(true)
             .setShowWhen(false)

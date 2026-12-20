@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- One line per user-visible change, in plain words. -->
+- Look for the purple pinned note on your home screen. Switch between Networks, Status and Settings from the bottom bar, manage accounts on their own screens and edit quick replies, notification sounds and picture quality side by side on larger screens.
 - After you sign back in to Google Messages, the watch shows your Google chats instead of an empty list, and opening the watch app brings its chat list up to date.
 - Google Messages pairing no longer stops with "Pairing didn't finish" right after the emoji appears.
 - Google Messages texts that arrive while the phone has been idle for a long time no longer reach the watch late, when MirrorMsg has notification access.
