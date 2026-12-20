@@ -588,36 +588,27 @@ func (b *Bridge) onReady(r *discordgo.Ready) {
 	}
 	b.ready = true
 	dmN, gN := len(b.dmOrder), len(b.guildOrder)
-	uname := b.selfName
 	// DIAG: measure user_guild_settings snapshot coverage. A capped READY snapshot
 	// leaves some guilds with no guildMutes entry, so their notify level/mute read
 	// as defaults (All / not-muted) AND their non-mention messages aren't silenced.
-	// Count loaded entries (excluding the "" DM bucket) and collect the names of
-	// guilds with NO settings entry, to see the cap's scale and whether the missing
-	// set skews toward low-recency guilds.
+	// Count loaded entries (excluding the "" DM bucket) and the guilds with NO
+	// settings entry, to see the cap's scale. Counts only: names stay off the log.
 	settingsN := 0
 	for gid := range b.guildMutes {
 		if gid != "" {
 			settingsN++
 		}
 	}
-	var missingGuilds []string
+	missingN := 0
 	for _, gid := range b.guildOrder {
 		if b.guildMutes[gid] == nil {
-			nm := b.guildName[gid]
-			if nm == "" {
-				nm = gid
-			}
-			missingGuilds = append(missingGuilds, nm)
+			missingN++
 		}
 	}
 	b.mu.Unlock()
 
-	b.emitEvent("DIAG", fmt.Sprintf("discord READY user=%s dms=%d guilds=%d", uname, dmN, gN))
-	b.emitEvent("DIAG", fmt.Sprintf("discord SETTINGS coverage: loaded=%d/%d guilds, missing=%d", settingsN, gN, len(missingGuilds)))
-	if len(missingGuilds) > 0 {
-		b.emitEvent("DIAG", "discord SETTINGS missing (no notify/mute entry): "+strings.Join(missingGuilds, " | "))
-	}
+	b.emitEvent("DIAG", fmt.Sprintf("discord READY dms=%d guilds=%d", dmN, gN))
+	b.emitEvent("DIAG", fmt.Sprintf("discord SETTINGS coverage: loaded=%d/%d guilds, missing=%d", settingsN, gN, missingN))
 
 	// Op-14 subscribe every enabled guild so large servers start streaming live
 	// messages (they don't push to a user connection until subscribed). Goroutine:

@@ -111,20 +111,21 @@ class MainActivity : Activity() {
 
     private val sink = object : EventSink {
         override fun onEvent(eventType: String, jsonPayload: String) {
+            ConnDiag.bridgeEvent("google", eventType, jsonPayload)   // diagnostic logs: connection
             GoogleLiveness.onBridgeEvent(eventType, jsonPayload)
             when (eventType) {
                 "PAIR_EMOJI" -> {
-                    LogStore.w(TAG, ">>> Confirm THIS emoji on your phone: $jsonPayload")
+                    LogStore.w(TAG, ">>> Confirm THIS emoji on your phone: ${Pii.err(jsonPayload)}")
                     val emoji = try { JSONObject(jsonPayload).optString("emoji") } catch (e: Exception) { "" }
                     runOnUiThread { onPairingEmoji(emoji) }
                 }
                 "MESSAGE"      -> {
-                    LogStore.i(TAG, "MESSAGE $jsonPayload")
+                    LogStore.i(TAG, "MESSAGE ${Pii.msg(jsonPayload)}")
                     // Google's native long-poll: owner is always "google".
                     ingestLiveMessage("google", jsonPayload)
                 }
                 "CONVERSATION" -> {
-                    LogStore.i(TAG, "CONVERSATION $jsonPayload")
+                    LogStore.i(TAG, "CONVERSATION ${Pii.msg(jsonPayload)}")
                     // Conversation list changed — invalidate cached list.
                     Mirror.invalidateConvoList()
                     // Capture the account's own number from the live event (it's
@@ -145,7 +146,7 @@ class MainActivity : Activity() {
                     prefs.edit().remove(PREF_SESSION).apply()
                 }
                 else -> {
-                    LogStore.d(TAG, "$eventType $jsonPayload")
+                    LogStore.d(TAG, "$eventType ${Pii.msg(jsonPayload)}")
                     // The Settings event (gmproto.Settings) fires on every connect
                     // and carries the account's own number. It arrives as protobuf
                     // text (not JSON), so pull formattedPhoneNumber with a regex.
@@ -157,7 +158,7 @@ class MainActivity : Activity() {
                         val num = m?.groupValues?.getOrNull(1) ?: ""
                         if (num.isNotEmpty()) {
                             Mirror.setAccountNumber(this@MainActivity, num)
-                            LogStore.i(TAG, "Captured account number: $num")
+                            LogStore.i(TAG, "Captured account number: ${Pii.name(num)}")
                         }
                     }
                 }
@@ -279,6 +280,11 @@ class MainActivity : Activity() {
         if (homeShowing) renderHome()
     }
 
+    override fun onPause() {
+        activityResumed = false
+        super.onPause()
+    }
+
     // Rotating or folding the phone recreates this screen; onCreate reads the
     // tab back from here.
     override fun onSaveInstanceState(outState: Bundle) {
@@ -300,11 +306,6 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         val pos = FeedbackFlavor.tabChosen(requestCode, resultCode, data)
         if (pos in homeTabs.indices) { activeTab = homeTabs[pos].second; detail = "" }
-    }
-
-    override fun onPause() {
-        activityResumed = false
-        super.onPause()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -348,20 +349,27 @@ class MainActivity : Activity() {
         LogStore.i(TAG, "Opened from notification for convo $convoId (owner=${owner ?: "?"}) — opening watchapp")
         // startAppOnTheWatch is a suspend fun, so run it in a coroutine.
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            // A force-open under way: the watchapp open's own list refreshes leave the
+            // list to it (PebbleListenerService.openRefreshMayStream).
+            Mirror.forceOpensUnderWay.incrementAndGet()
             try {
                 val sender = Mirror.sender(this@MainActivity)
                 // Set the open-convo target so the watch lands on this thread.
                 Mirror.currentOpenConvoId = convoId
+                val closes = Mirror.watchCloses
+                WatchOpens.phoneAsked()
                 val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
                 LogStore.i(TAG, "startAppOnTheWatch -> $launched")
                 // Give the watchapp a moment to boot, then push this thread: on its own
                 // account (switching to it) when the notification says which.
                 kotlinx.coroutines.delay(1200)
                 val pls = PebbleListenerService.instance
-                if (owner != null) pls?.pushForceOpen(convoId, Schema.VIEW_CHAT, owner)
+                if (owner != null) pls?.pushForceOpen(convoId, Schema.VIEW_CHAT, owner, closesAtLaunch = closes)
                 else pls?.pushThreadUpdate(convoId)
             } catch (e: Exception) {
                 LogStore.e(TAG, "notification watch-open failed", e)
+            } finally {
+                Mirror.forceOpensUnderWay.decrementAndGet()
             }
         }
     }
@@ -447,8 +455,8 @@ class MainActivity : Activity() {
      * Logged, so View logs shows where a pairing got to.
      */
     private fun onPairingDiag(a: PairAttempt, type: String, payload: String) {
-        if (type == "PAIR_FAILED") LogStore.w(TAG, "Pairing stopped: $payload")
-        else LogStore.i(TAG, "Pairing: $type $payload")
+        if (type == "PAIR_FAILED") LogStore.w(TAG, "Pairing stopped: ${Pii.err(payload)}")
+        else LogStore.i(TAG, "Pairing: $type ${Pii.err(payload)}")
         val several = try {
             val j = JSONObject(payload)
             j.optInt("devices", 0) > 1 || j.optBoolean("multiDevice", false)
@@ -498,7 +506,7 @@ class MainActivity : Activity() {
     }
 
     private fun pairingExpired(why: String) {
-        LogStore.w(TAG, "Pairing expired ($why).")
+        LogStore.w(TAG, "Pairing expired (${Pii.err(why)}).")
         stopPairAttempt()
         paired = false
         showPairingScreen(PAIR_EXPIRED)
@@ -909,7 +917,7 @@ class MainActivity : Activity() {
             }
         }
         Mirror.onWatchWidthChanged = {
-            runOnUiThread { if (homeShowing && activeTab == 1) renderHome() }
+            runOnUiThread { if (homeShowing && activeTab == 1 && activityResumed) renderHome() }
         }
         addDivider(messages, p)
         addToggleRow(messages, p, "Calls from Pebble",
@@ -925,6 +933,15 @@ class MainActivity : Activity() {
             listOf("Auto", "On", "Off"), night.indexOf(Mirror.nightSetting)) { pick ->
             Mirror.setNightSetting(this, night[pick])
             PebbleListenerService.instance?.sendNightMode("setting")
+        }
+        addDivider(display, p)
+        addToggleRow(display, p, "Smart lock",
+            "On Time 2 and Round 2, lock touch when a notification opens MirrorMsg or after " +
+                "60 seconds without a touch or button press. Any button unlocks touch and works " +
+                "as usual. While the padlock is visible, the first press only unlocks.",
+            Mirror.smartLock) { on ->
+            Mirror.setSmartLock(this, on)
+            PebbleListenerService.instance?.sendSmartLock()
         }
         c.addView(display)
 
@@ -969,12 +986,41 @@ class MainActivity : Activity() {
     }
 
     private fun soundControls(setCard: LinearLayout, p: Palette): () -> Unit {
-        val showTone = addChoiceRow(setCard, p, "Tone",
-            "Choosing a tone turns sound on and plays it on Pebble. Videos also play with sound unless muted on the watch. Quiet Time still applies.",
-            Mirror.TONE_NAMES.drop(1), Mirror.lastTone - 1) { pick ->
-            Mirror.setPushTone(this, pick + 1)
-            PebbleListenerService.instance?.sendSound(play = true)
+        val favorites = FavoriteTonePicker(this, ui)
+        setCard.addView(favorites.content)
+        addDivider(setCard, p)
+        val picker = ui.column()
+        setCard.addView(picker)
+        fun group(title: String, hint: String, ids: List<Int>): (Int) -> Unit {
+            val show = addChoiceRow(picker, p, title, hint, ids.map { Mirror.TONE_NAMES[it] },
+                ids.indexOf(Mirror.lastTone), stacked = true) { pick ->
+                Mirror.setPushTone(this, ids[pick])
+                PebbleListenerService.instance?.sendSound(play = true)
+            }
+            return { id -> show(ids.indexOf(id)) }
         }
+        // The watch can answer while either the full page or inline picker is open.
+        var shownMask = 0
+        val groups = mutableListOf<(Int) -> Unit>()
+        fun refreshPicker() {
+            val tones = Mirror.tones
+            if (shownMask != tones.mask) {
+                shownMask = tones.mask
+                picker.removeAllViews()
+                groups.clear()
+                groups += group("Default tone",
+                    "Choose a tone to turn sound on and hear it on Pebble. Quiet Time still applies. Videos follow the watch’s sound switch.",
+                    tones.regularIds)
+                if (tones.christmasIds.isNotEmpty()) {
+                    addDivider(picker, p)
+                    groups += group("Christmas",
+                        "When these tones leave in a watch update, your previous year-round tone returns.",
+                        tones.christmasIds)
+                }
+            }
+            groups.forEach { it(tones.last) }
+        }
+        refreshPicker()
         addDivider(setCard, p)
         // How loud, or off (step 111): one setting with the watch's sound row at the top of
         // its account switcher, which steps through the same four; this row follows it.
@@ -984,7 +1030,7 @@ class MainActivity : Activity() {
             Mirror.setToneLevel(this, pick)
             PebbleListenerService.instance?.sendSound(play = Mirror.pushTone > 0)
         }
-        return { showTone(Mirror.lastTone - 1); showLevel(Mirror.toneLevel()) }
+        return { refreshPicker(); showLevel(Mirror.toneLevel()); favorites.refresh() }
     }
 
     private fun buildImages(c: LinearLayout, p: Palette) {
@@ -1434,11 +1480,12 @@ class MainActivity : Activity() {
     }
 
     private fun addChoiceRow(parent: LinearLayout, p: Palette, title: String, subtitle: String,
-                             labels: List<String>, current: Int, onPick: (Int) -> Unit): (Int) -> Unit {
+                             labels: List<String>, current: Int, stacked: Boolean = false,
+                             onPick: (Int) -> Unit): (Int) -> Unit {
         val block = ui.column().apply { setPadding(0, dp(10), 0, dp(10)) }
         block.addView(ui.copy(title, subtitle, p.text).apply { setPadding(0, 0, 0, dp(10)) })
         parent.addView(block)
-        if (labels.size <= 4) return ui.choices(block, labels, current, pick = onPick)
+        if (!stacked && labels.size <= 4) return ui.choices(block, labels, current, pick = onPick)
         val options = labels.mapIndexed { index, name ->
             val row = ui.row().apply {
                 minimumHeight = dp(48)
@@ -1941,10 +1988,12 @@ class MainActivity : Activity() {
     }
 
     private fun performLogout(service: MessagingService) {
-        LogStore.i(TAG, "Logging out of ${service.displayName}.")
+        LogStore.i(TAG, "Logging out of ${Pii.name(service.displayName)}.")
         // 1. Let the service clear its own session/state (Google clears its
         //    session + cached number; Facebook clears its fb_session, etc.).
         service.logout(this)
+        // A different account may sign in under this same service ID.
+        Mirror.forgetFavoriteChats(this, service.id)
         // Its cached conversation lists go too, and an open watchapp is told now:
         // it gets the next logged-in account's list, or the empty roster (the
         // watch then drops its saved list and asks to log in on the phone).
@@ -2102,6 +2151,7 @@ class MainActivity : Activity() {
                 val count = minOf(arr.length(), MAX_CONVOS)
 
                 val sender = Mirror.sender(this@MainActivity)
+                WatchOpens.phoneAsked()
                 val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
                 if (launched == null) { setStatus("Pebble app unreachable"); return@launch }
                 if (launched.isEmpty()) { setStatus("No watch connected"); return@launch }
@@ -2156,7 +2206,7 @@ class MainActivity : Activity() {
                         Schema.KEY_UNREAD  to PebbleDictionaryItem.Int32(unread)
                     )
                     val r = sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
-                    LogStore.i(TAG, "convo $i -> $r")
+                    LogStore.i(TAG, "convo $i -> ${Pii.err(r)}")
                     sent++
                     delay(150)
                 }
@@ -2198,7 +2248,7 @@ class MainActivity : Activity() {
                 Schema.KEY_PHONE_VER      to PebbleDictionaryItem.Text(BuildConfig.VERSION_NAME.take(23))
             )
             sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
-            LogStore.i(TAG, "Pushed service list to watch: [$labels] active=$activeIdx flags=$serviceFlags")
+            LogStore.i(TAG, "Pushed service list to watch: [${Pii.name(labels)}] active=$activeIdx flags=${Pii.num(serviceFlags)}")
         } catch (e: Exception) {
             LogStore.e(TAG, "pushServiceListToWatch failed", e)
         }
@@ -2311,7 +2361,7 @@ class MainActivity : Activity() {
             val msg = "$count $noun connected · Mirroring live"
             setStatus(msg)
             runOnUiThread { if (activityResumed && homeShowing && activeTab != 1) renderHome() }
-            LogStore.i(TAG, msg)
+            LogStore.i(TAG, Pii.err(msg))
         }
     }
 
@@ -2464,7 +2514,7 @@ class MainActivity : Activity() {
                 Mirror.bridge = b
                 b.setCookies(cookiesJson)
                 b.setPairingTarget(target.toLong())
-                LogStore.i(TAG, "Gaia pairing — confirm the emoji on your phone… (phone $target)")
+                LogStore.i(TAG, "Gaia pairing — confirm the emoji on your phone… (phone ${Pii.num(target)})")
                 b.startGaiaPairing()
                 if (!a.state.compareAndSet(PairAttempt.WAITING, PairAttempt.PAIRED)) {
                     LogStore.w(TAG, "Pairing went through after it was stopped; dropping it.")
@@ -2490,7 +2540,7 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 if (a.stopped) {
-                    LogStore.i(TAG, "Stopped pairing attempt ended (${e.message}).")
+                    LogStore.i(TAG, "Stopped pairing attempt ended (${Pii.err(e.message)}).")
                     return@thread
                 }
                 LogStore.e(TAG, "Pairing failed", e)

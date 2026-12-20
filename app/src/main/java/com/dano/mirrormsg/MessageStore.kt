@@ -321,6 +321,10 @@ object MessageStore {
         return merge(ctx, convoId, arr)
     }
 
+    /** Bytes of a conversation's stored file (0 when none): what a thread push reads. */
+    @Synchronized
+    fun storedBytes(ctx: Context, convoId: String): Long = fileFor(ctx, convoId).length()
+
     /** Delete every stored message of a conversation. */
     @Synchronized
     fun clear(ctx: Context, convoId: String) {

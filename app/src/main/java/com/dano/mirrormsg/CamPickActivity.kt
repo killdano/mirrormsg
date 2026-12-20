@@ -1,6 +1,7 @@
 package com.dano.mirrormsg
 
-import android.app.Activity
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
@@ -36,17 +37,25 @@ import kotlin.concurrent.thread
  * Shown only to MirrorMap Dash with a pinned certificate ([CamCallers]); anyone else
  * gets RESULT_CANCELED before anything is drawn.
  */
-class CamPickActivity : Activity() {
-
-    private class Row(val chat: CamChats.Chat, val view: View, val mark: CompoundButton)
-    private class Section(val header: View, val rows: MutableList<Row> = ArrayList())
+class CamPickActivity : ComponentActivity() {
 
     private var multi = false
     private var slot: String? = null
     private val selected = LinkedHashMap<String, CamChats.Chat>()
     private val marks = HashMap<String, CompoundButton>()
-    private val sections = ArrayList<Section>()
-    private var query = ""
+    private val services = LinkedHashMap<String, MessagingService>()
+    private val chatsByApp = HashMap<String, List<CamChats.Chat>>()
+    private val loading = HashSet<String>()
+    private val rows = ArrayList<Pair<CamChats.Chat, View>>()
+    private var activeApp: String? = null
+    private lateinit var search: EditText
+    private lateinit var heading: TextView
+    private lateinit var appsButton: Button
+    private lateinit var scroll: ScrollView
+    private lateinit var emptySearch: TextView
+    private val backToApps = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() { showApps() }
+    }
 
     private lateinit var list: LinearLayout
     private lateinit var done: Button
@@ -89,7 +98,8 @@ class CamPickActivity : Activity() {
         CamChats.boot(this)
         for (c in CamChats.load(this, slot)) selected[c.key] = c
         setContentView(buildUi())
-        loadChats()
+        onBackPressedDispatcher.addCallback(this, backToApps)
+        loadApps()
     }
 
     @Suppress("DEPRECATION")   // the pre-Android 11 insets
@@ -102,10 +112,11 @@ class CamPickActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(accent)
             setPadding(dp(20), dp(12), dp(20), dp(16))
-            addView(TextView(this@CamPickActivity).apply {
+            heading = TextView(this@CamPickActivity).apply {
                 text = "Dash Cam"; textSize = 22f; setTextColor(Color.WHITE)
                 setTypeface(typeface, Typeface.BOLD)
-            })
+            }
+            addView(heading)
             addView(TextView(this@CamPickActivity).apply {
                 text = if (multi) "Pick the chats MirrorMap Dash sends your public Dash Cam link to."
                        else "Pick the chat MirrorMap Dash sends this person's Dash Cam link to."
@@ -114,7 +125,15 @@ class CamPickActivity : Activity() {
         }
         root.addView(header)
 
-        root.addView(EditText(this).apply {
+        appsButton = Button(this).apply {
+            text = "‹  Messaging apps"
+            isAllCaps = false
+            visibility = View.GONE
+            setOnClickListener { showApps() }
+        }
+        root.addView(appsButton)
+        search = EditText(this).apply {
+            visibility = View.GONE
             hint = "Search chats"
             setHintTextColor(sub); setTextColor(textColor); textSize = 16f
             setSingleLine(true)
@@ -124,16 +143,18 @@ class CamPickActivity : Activity() {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: Editable?) { query = s?.toString()?.trim() ?: ""; applyFilter() }
+                override fun afterTextChanged(s: Editable?) { filterChats() }
             })
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        root.addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .apply { setMargins(dp(16), dp(12), dp(16), 0) })
 
         list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(16))
         }
-        root.addView(ScrollView(this).apply { addView(list) },
+        scroll = ScrollView(this).apply { addView(list) }
+        root.addView(scroll,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         done = Button(this).apply {
@@ -164,55 +185,97 @@ class CamPickActivity : Activity() {
             insets
         }
 
-        // What's picked now, at the top (it may be older than the lists show).
-        if (selected.isNotEmpty()) {
-            val s = addSection("Picked")
-            for (c in selected.values) addRow(s, c, networkName(c.serviceId))
-        }
         return root
     }
 
-    private fun loadChats() {
+    private fun loadApps() {
+        list.addView(note("Loading messaging apps…"))
         val app = applicationContext
-        thread(name = "cam-pick") {
-            val services = try { ServiceRegistry.loggedIn(app) } catch (e: Throwable) { emptyList() }
-            val pending = ArrayList<Pair<MessagingService, Section>>()
+        thread(name = "cam-pick-apps") {
+            val connected = try { ServiceRegistry.loggedIn(app) } catch (e: Throwable) { emptyList() }
             ui {
-                if (services.isEmpty()) {
-                    list.addView(note("No networks connected. Connect one in MirrorMsg first."))
-                }
-                for (svc in services) {
-                    val s = addSection(label(svc))
-                    synchronized(pending) { pending.add(svc to s) }
-                    list.addView(note("Loading…").also { it.tag = svc.id })
-                }
-            }
-            for (svc in services) {
-                var chats = CamChats.chatsOf(svc)
-                if (chats.isEmpty()) {
-                    Thread.sleep(3000)   // just started: give the network a moment
-                    chats = CamChats.chatsOf(svc)
-                }
-                ui {
-                    val s = synchronized(pending) { pending.firstOrNull { it.first.id == svc.id }?.second } ?: return@ui
-                    val loading = list.findViewWithTag<View>(svc.id)
-                    var at = if (loading != null) list.indexOfChild(loading) else list.indexOfChild(s.header) + 1
-                    if (loading != null) list.removeView(loading)
-                    var shown = 0
-                    for (c in chats) {
-                        if (c.key in marks) {                       // already under "Picked": refresh it
-                            selected[c.key]?.let { selected[c.key] = c }
-                            continue
-                        }
-                        addRow(s, c, null, at++)
-                        shown++
-                    }
-                    if (shown == 0) list.addView(note("No chats to show."), at)
-                    applyFilter()
-                }
+                for (svc in connected) services[svc.id] = svc
+                showApps()
             }
         }
     }
+
+    private fun appName(id: String): String = services[id]?.let(::label) ?: networkName(id) ?: id
+
+    private fun clearRows() {
+        rows.clear()
+        marks.clear()
+        list.removeAllViews()
+    }
+
+    private fun showApps() {
+        activeApp = null
+        backToApps.isEnabled = false
+        heading.text = "Dash Cam"
+        appsButton.visibility = View.GONE
+        search.visibility = View.GONE
+        search.setText("")
+        clearRows()
+        scroll.scrollTo(0, 0)
+        val appIds = (services.keys + selected.values.map { it.serviceId }).sortedBy(::appName)
+        for (id in appIds) {
+            val count = selected.values.count { it.serviceId == id }
+            val name = appName(id)
+            list.addView(Button(this).apply {
+                text = if (count == 0) name else "$name ($count picked)"
+                isAllCaps = false
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setTextColor(textColor)
+                background = rounded(card, border, dp(10))
+                setPadding(dp(16), 0, dp(16), 0)
+                minHeight = dp(52)
+                setOnClickListener { openApp(id) }
+            }, rowParams())
+        }
+        if (appIds.isEmpty())
+            list.addView(note("No networks connected. Connect one in MirrorMsg first."))
+    }
+
+    private fun openApp(id: String) {
+        activeApp = id
+        backToApps.isEnabled = true
+        heading.text = appName(id)
+        appsButton.visibility = View.VISIBLE
+        search.visibility = View.VISIBLE
+        scroll.scrollTo(0, 0)
+        val svc = services[id]
+        renderChats(id)
+        if (svc == null || id in chatsByApp || !loading.add(id)) return
+        thread(name = "cam-pick-chats") {
+            var chats = CamChats.chatsOf(svc)
+            if (chats.isEmpty()) {
+                Thread.sleep(3000)   // a newly connected service can take a moment
+                chats = CamChats.chatsOf(svc)
+            }
+            ui {
+                loading.remove(id)
+                chatsByApp[id] = chats
+                for (chat in chats) if (chat.key in selected) selected[chat.key] = chat
+                if (activeApp == id) renderChats(id)
+            }
+        }
+    }
+
+    private fun renderChats(id: String) {
+        clearRows()
+        val chats = chatsByApp[id].orEmpty()
+        val picked = selected.values.filter { it.serviceId == id }
+        for (chat in (picked + chats).distinctBy { it.key }) addRow(chat)
+        if (id in services && id !in chatsByApp) list.addView(note("Loading…"))
+        else if (rows.isEmpty()) list.addView(note("No chats to show."))
+        emptySearch = note("No matching chats.")
+        list.addView(emptySearch)
+        filterChats()
+    }
+
+    private fun rowParams() = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+    ).apply { bottomMargin = dp(8) }
 
     private fun ui(block: () -> Unit) = runOnUiThread { if (!isFinishing && !isDestroyed) block() }
 
@@ -222,21 +285,11 @@ class CamPickActivity : Activity() {
     private fun networkName(serviceId: String): String? =
         try { ServiceRegistry.byId(this, serviceId)?.displayName } catch (e: Throwable) { null }
 
-    private fun addSection(title: String): Section {
-        val h = TextView(this).apply {
-            text = title; textSize = 13f; setTextColor(sub)
-            setTypeface(typeface, Typeface.BOLD)
-            setPadding(dp(4), dp(16), dp(4), dp(8))
-        }
-        list.addView(h)
-        return Section(h).also { sections.add(it) }
-    }
-
     private fun note(t: String) = TextView(this).apply {
         text = t; textSize = 14f; setTextColor(sub); setPadding(dp(4), dp(4), dp(4), dp(8))
     }
 
-    private fun addRow(s: Section, chat: CamChats.Chat, network: String?, at: Int = -1) {
+    private fun addRow(chat: CamChats.Chat) {
         val mark: CompoundButton = (if (multi) CheckBox(this) else RadioButton(this)).apply {
             isClickable = false; isFocusable = false
             buttonTintList = android.content.res.ColorStateList.valueOf(accent)
@@ -248,25 +301,17 @@ class CamPickActivity : Activity() {
             background = rounded(card, border, dp(10))
             setPadding(dp(14), dp(6), dp(6), dp(6))
             minimumHeight = dp(52)
-            val texts = LinearLayout(this@CamPickActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(TextView(this@CamPickActivity).apply {
-                    text = chat.name.ifEmpty { "(no name)" }; textSize = 16f; setTextColor(textColor)
-                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-                })
-                if (network != null) addView(TextView(this@CamPickActivity).apply {
-                    text = network; textSize = 12f; setTextColor(sub)
-                })
+            val name = TextView(this@CamPickActivity).apply {
+                text = chat.name.ifEmpty { "(no name)" }; textSize = 16f; setTextColor(textColor)
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             }
-            addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(mark)
             setOnClickListener { toggle(chat) }
         }
-        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        lp.bottomMargin = dp(8)
-        if (at >= 0) list.addView(row, at, lp) else list.addView(row, lp)
+        list.addView(row, rowParams())
         marks[chat.key] = mark
-        s.rows.add(Row(chat, row, mark))
+        rows.add(chat to row)
     }
 
     private fun toggle(chat: CamChats.Chat) {
@@ -292,17 +337,16 @@ class CamPickActivity : Activity() {
         }
     }
 
-    private fun applyFilter() {
-        val q = query.lowercase()
-        for (s in sections) {
-            var any = false
-            for (r in s.rows) {
-                val show = q.isEmpty() || r.chat.name.lowercase().contains(q)
-                r.view.visibility = if (show) View.VISIBLE else View.GONE
-                any = any || show
-            }
-            s.header.visibility = if (any || q.isEmpty()) View.VISIBLE else View.GONE
+    private fun filterChats() {
+        if (activeApp == null || !::emptySearch.isInitialized) return
+        val query = search.text.toString().trim()
+        var matches = 0
+        for ((chat, row) in rows) {
+            val show = chat.name.contains(query, ignoreCase = true)
+            row.visibility = if (show) View.VISIBLE else View.GONE
+            if (show) matches++
         }
+        emptySearch.visibility = if (rows.isNotEmpty() && matches == 0) View.VISIBLE else View.GONE
     }
 
     private fun save() {

@@ -248,6 +248,20 @@ interface MessagingService {
     val supportsMarkRead: Boolean get() = false
 
     /**
+     * Whether this service can send a voice note ([sendVoiceNote]) to [conversationId].
+     * Default false: opt in only when the bridge can.
+     */
+    fun sendsVoiceNotes(conversationId: String): Boolean = false
+
+    /**
+     * Send [oggOpus] (an Ogg Opus file, mono) to [conversationId] as a voice note, [seconds]
+     * long, with [waveform] (64 levels, 0 to 100, for networks that draw one). Returns the
+     * bridge's JSON response ("error" when it failed). Default throws.
+     */
+    fun sendVoiceNote(conversationId: String, oggOpus: java.io.File, seconds: Int, waveform: ByteArray): String =
+        throw UnsupportedOperationException("$id does not send voice notes")
+
+    /**
      * Send a quoted reply to [targetMessageId] within [conversationId]. Only
      * called when [supportsReplyTo] is true. [targetFromMe] is whether the message
      * being replied to was sent by us (some networks fold it into the target's

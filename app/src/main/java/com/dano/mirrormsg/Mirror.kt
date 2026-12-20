@@ -44,6 +44,18 @@ object Mirror {
     // notification chosen by the routing must ALERT regardless of watch state
     // ("new message = pebble system notification, nothing can change it").
     @Volatile var watchAppOpen: Boolean = false
+    // Watchapp opens and closes so far (PebbleListenerService's onAppOpened/onAppClosed
+    // count them). Work started for one open checks these before it sends: the list
+    // refreshes behind an open stop once the app has closed, and a force-open stops
+    // when the app it launched has closed since.
+    @Volatile var watchOpens: Int = 0
+    @Volatile var watchCloses: Int = 0
+    // Force-opens under way (launch to pushForceOpen's end), and how many lists
+    // force-opens have streamed so far. A list refresh behind an open doesn't stream
+    // once a force-open has streamed one since the open's push began: the force-open
+    // fetched the newer list.
+    val forceOpensUnderWay = java.util.concurrent.atomic.AtomicInteger(0)
+    val forceListsSent = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile var currentOpenRoute: SimRoute? = null
     // Last display width the connected watch reported (via KEY_REQ_DISPLAY_W on its
     // requests): 144 Basalt / 200 Emery. 0 until the first request carries it. Used
@@ -391,13 +403,17 @@ object Mirror {
     @Volatile var clipGen: Int = 0
     @Volatile var videoSoundLow: Boolean = false
     // The notification sound (step 89, Settings > Watch settings > Notification sound):
-    // which of the watch's sounds (step 91: TONE_NAMES, 1..6), 0 = none. Saucer at first.
+    // which of the watch's sounds, 0 = none. Saucer at first.
     // With one, the message's video also follows the watch's video sound switch; with
     // none, it starts silent. The watch's switcher has an on/off row for it (KEY_SOUND):
     // off is 0, on brings back lastTone, the one chosen last.
-    @Volatile var pushTone: Int = 1
-    @Volatile var lastTone: Int = 1
-    val TONE_NAMES = listOf("Off", "Saucer", "Chirp", "Zap", "Theremin", "Neon", "Beacon")
+    @Volatile internal var tones = NotificationTones()
+        private set
+    @Volatile internal var favoriteTones = FavoriteTones()
+        private set
+    val pushTone get() = tones.active
+    val lastTone get() = tones.last
+    val TONE_NAMES = NotificationTones.names
     // How loud it plays (step 111, Settings > Watch settings > Notification sound volume,
     // and the watch's sound row, which steps Low, Med, High, Off): TONE_VOL_NAMES, sent as
     // 1..3 (KEY_TONE_VOL). High at first: as loud as before.
@@ -544,14 +560,21 @@ object Mirror {
             prefs.getInt("nightModeSetting", NIGHT_OFF).coerceIn(NIGHT_OFF, NIGHT_AUTO)
             else if (prefs.getBoolean("nightMode", false)) NIGHT_ON else NIGHT_OFF
         watchCalls = prefs.getBoolean("watchCalls", false)
+        smartLock = prefs.getBoolean("smartLock", DEFAULT_SMART_LOCK)
         emojiSubstitution = prefs.getBoolean("emojiSubstitution", false)
         EmojiSub.enabled = emojiSubstitution
         lastWatchW = prefs.getInt("lastWatchW", 0)
         EmojiSub.watchDrawsAll = !emojiSubForWatch()
         videoSoundLow = prefs.getBoolean("videoSoundLow", false)
-        pushTone = prefs.getInt("pushTone", 1).coerceIn(0, TONE_NAMES.size - 1)
-        lastTone = prefs.getInt("lastTone", if (pushTone > 0) pushTone else 1)
-            .coerceIn(1, TONE_NAMES.size - 1)
+        synchronized(this) {
+            val savedTone = prefs.getInt("pushTone", 1)
+            tones = NotificationTones(
+                last = prefs.getInt("lastTone", if (savedTone > 0) savedTone else 1),
+                regular = prefs.getInt("regularTone", 1),
+                enabled = savedTone != 0
+            ).installed(prefs.getInt("toneMask", NotificationTones.ORIGINAL))
+            favoriteTones = FavoriteTonePrefs.decode(prefs.getString(FavoriteTonePrefs.KEY, null), tones)
+        }
         toneVol = prefs.getInt("toneVol", 2).coerceIn(0, TONE_VOL_NAMES.size - 1)
         notifyMode = prefs.getInt("notifyMode", MODE_NOTIFY)
         notifyIanWhenOpen = prefs.getBoolean("notifyIanWhenOpen", false)
@@ -697,17 +720,48 @@ object Mirror {
             .edit().putBoolean("emojiSubstitution", enabled).apply()
     }
 
+    private const val DEFAULT_SMART_LOCK = true
+    @Volatile var smartLock: Boolean = DEFAULT_SMART_LOCK
+        private set
+
+    fun setSmartLock(ctx: Context, on: Boolean) {
+        smartLock = on
+        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
+            .edit().putBoolean("smartLock", on).apply()
+    }
+
     fun setVideoSoundLow(ctx: Context, low: Boolean) {
         videoSoundLow = low
         ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
             .edit().putBoolean("videoSoundLow", low).apply()
     }
 
-    fun setPushTone(ctx: Context, tone: Int) {
-        pushTone = tone.coerceIn(0, TONE_NAMES.size - 1)
-        if (pushTone > 0) lastTone = pushTone
+    @Synchronized fun setPushTone(ctx: Context, tone: Int) = saveTones(ctx, tones.select(tone))
+
+    @Synchronized fun noteTonePack(ctx: Context, mask: Int) = saveTones(ctx, tones.installed(mask))
+
+    @Synchronized internal fun forgetFavoriteChats(ctx: Context, serviceId: String) {
+        val next = favoriteTones.withoutService(serviceId)
+        if (next != favoriteTones) saveFavorites(ctx, next)
+    }
+
+    @Synchronized internal fun saveFavorites(ctx: Context, next: FavoriteTones) {
+        favoriteTones = next.installed(tones)
         ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-            .edit().putInt("pushTone", pushTone).putInt("lastTone", lastTone).apply()
+            .edit().putString(FavoriteTonePrefs.KEY, FavoriteTonePrefs.encode(favoriteTones)).apply()
+        onSoundChanged?.invoke()
+    }
+
+    private fun saveTones(ctx: Context, next: NotificationTones) {
+        if (next == tones) return
+        val prefs = ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE).edit()
+        if (tones.mask != next.mask && favoriteTones.people.isNotEmpty()) {
+            favoriteTones = favoriteTones.installed(next)
+            prefs.putString(FavoriteTonePrefs.KEY, FavoriteTonePrefs.encode(favoriteTones))
+        }
+        tones = next
+        prefs.putInt("pushTone", next.active).putInt("lastTone", next.last)
+            .putInt("regularTone", next.regular).putInt("toneMask", next.mask).apply()
         onSoundChanged?.invoke()
     }
 
@@ -903,6 +957,8 @@ object Schema {
                                      //   a reply (KEY_REPLY_TEXT) is text, never a reaction
     const val IMGCAP_CARD_OPEN = 128 //   a card tapped on a map app opens that message's
                                      //   enhanced view (KEY_OPEN_MSG)
+    const val IMGCAP_VOICE_MSG = 256 //   voice messages: a Voice message row in its reply
+                                     //   menu (KEY_THREAD_VOICE), the sound in KEY_REC
     val KEY_GIF_TABLE: UInt = 113u   // phone->watch (GIF_START): per frame [u16 bytes]
                                      //   [u16 delay ms][u8 bit0 delta, bit1 comp]; then
                                      //   KEY_GIF_FRAME -1 chunks, KEY_IMG_SEQ = offset
@@ -1139,6 +1195,11 @@ object Schema {
                                         // each from the low end, how many in bits 12-15
     val KEY_REQ_ACTION: UInt      = 145u // watch->phone: action (v shr 16) on message
                                         // (v and 0xFFFF) of the chat on screen
+    // Calls from the watch (Calls.kt): a Call row in the watch's reply menu, under Emoji.
+    val KEY_THREAD_CALL: UInt     = 148u // phone->watch (every thread frame of a chat Calls
+                                        // can call, to a watch that says IMGCAP_CALL): 1
+    val KEY_REQ_CALL: UInt        = 149u // watch->phone: call the chat on screen; v = its
+                                        // thread token (a stale one calls no one)
     // Reactions from the watch's reply menu (its React row, and the emoji list it opens):
     // asked for outright, so a reaction never goes as a message.
     val KEY_REQ_REACT: UInt       = 150u // watch->phone (text): react with this emoji to
@@ -1152,11 +1213,13 @@ object Schema {
     val KEY_REQ_NEWCHAT: UInt     = 152u // watch->phone: the people of switcher entry v
     val KEY_PEOPLE: UInt          = 153u // phone->watch (every list frame of the people):
                                         // the screen's token, which its draft ops name
-    // Calls from the watch (Calls.kt): a Call row in the watch's reply menu, under Emoji.
-    val KEY_THREAD_CALL: UInt     = 148u // phone->watch (every thread frame of a chat Calls
-                                        // can call, to a watch that says IMGCAP_CALL): 1
-    val KEY_REQ_CALL: UInt        = 149u // watch->phone: call the chat on screen; v = its
-                                        // thread token (a stale one calls no one)
+    // Voice messages (VoiceRec.kt): recorded on the watch, streamed here while it records,
+    // sent as the network's voice note on Send. Byte layouts in VoiceRec.
+    val KEY_THREAD_VOICE: UInt    = 160u // phone->watch (every thread frame of a chat a voice
+                                        // message can go to, to a watch that says
+                                        // IMGCAP_VOICE_MSG): 1
+    val KEY_REC: UInt             = 161u // watch->phone (bytes): start, a piece of sound, end
+    val KEY_REC_DATA: UInt        = 162u // watch->phone (bytes, with a piece): the sound
     val KEY_THREAD_GREW: UInt     = 138u // phone->watch (OP_MSG of a feed, step 95): these rows
                                         // were fetched in the background and go below what
                                         // the watch holds, its view unmoved (KEY_LIST_ABS =
@@ -1172,7 +1235,7 @@ object Schema {
     // The notification sound (step 89): the Time 2 plays it with its buzz when a message
     // pops up there (never while the watch is muted or in Quiet Time). With one, the
     // message's video follows the watch's sound switch; with none, it starts silent.
-    // Mirror.pushTone.
+    // The default tone or the linked chat's choice.
     val KEY_PUSH_TONE: UInt       = 133u // phone->watch (a force-open's thread push): the sound,
                                         // 0 = none (an older phone sends none: the watch's first)
     val KEY_TONE_TEST: UInt       = 134u // phone->watch, alone (or with KEY_SOUND): play this
@@ -1185,6 +1248,10 @@ object Schema {
                                         // at that level (step 111)
     val KEY_TONE_VOL: UInt        = 147u // phone->watch, with KEY_SOUND (step 111): how loud,
                                         // 1 low, 2 medium, 3 high (Mirror.toneVol + 1)
+    val KEY_TONE_PACK: UInt       = 163u // phone->watch: low byte = preferred tone ID or 0.
+                                        // With the roster, upper bits = last known tone mask.
+                                        // watch->phone: bit i set for tone i.
+    val KEY_SMART_LOCK: UInt      = 165u // Watch requests with -1 at launch. Phone replies 0 off / 1 on.
     val KEY_PHONE_VER: UInt       = 164u // phone->watch (with KEY_SERVICES): this app's versionName,
                                         // which the watch shows beside its own version at the foot
                                         // of the account switcher. Absent: the watch says unknown.

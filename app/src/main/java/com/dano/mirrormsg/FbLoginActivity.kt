@@ -166,7 +166,7 @@ class FbLoginActivity : Activity() {
                     finish()
                 } else {
                     handled = false // allow retry
-                    LogStore.e(TAG, "FbLogin: bridge rejected cookies: $err")
+                    LogStore.e(TAG, "FbLogin: bridge rejected cookies: ${Pii.err(err)}")
                     Toast.makeText(this, "Facebook login failed: $err", Toast.LENGTH_LONG).show()
                 }
             } else {

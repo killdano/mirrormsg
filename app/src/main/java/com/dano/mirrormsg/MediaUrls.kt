@@ -156,7 +156,7 @@ object MediaUrls {
         val found = try {
             conn = open(url, "text/html,application/xhtml+xml,*/*;q=0.8")
             if (conn.responseCode !in 200..299) {
-                LogStore.w(TAG, "HTTP ${conn.responseCode} resolving ${host(url)}")
+                LogStore.w(TAG, "HTTP ${Pii.num(conn.responseCode)} resolving ${Pii.url(host(url))}")
                 null
             } else {
                 val head = conn.inputStream.use { ins ->
@@ -179,13 +179,13 @@ object MediaUrls {
                     ?: hits.firstOrNull()
             }
         } catch (e: Throwable) {
-            LogStore.w(TAG, "resolve failed for $url: ${e.message}")
+            LogStore.w(TAG, "resolve failed for ${Pii.url(url)}: ${Pii.err(e.message)}")
             null
         } finally {
             conn?.disconnect()
         }
         if (found == null) return url
-        LogStore.i(TAG, "resolved ${host(url)} -> ${host(found)}${if (found.substringBefore('?').endsWith(".gif", true)) " (.gif)" else ""}")
+        LogStore.i(TAG, "resolved ${Pii.url(host(url))} -> ${Pii.url(host(found))}${if (found.substringBefore('?').endsWith(".gif", true)) " (.gif)" else ""}")
         resolvedCache[url] = found
         return found
     }
@@ -218,7 +218,7 @@ object MediaUrls {
                 fpsFloor.toLong(), 0L, gifBytes.toLong(), startRung.toLong()
             )
         } catch (e: Throwable) {
-            LogStore.w(TAG, "encode failed for ${host(url)}: ${e.message}")
+            LogStore.w(TAG, "encode failed for ${Pii.url(host(url))}: ${Pii.err(e.message)}")
             ""
         }
     }
@@ -258,7 +258,7 @@ object MediaUrls {
                 0L, 0L, 0L, 0L
             )
         } catch (e: Throwable) {
-            LogStore.w(TAG, "still encode failed: ${e.message}")
+            LogStore.w(TAG, "still encode failed: ${Pii.err(e.message)}")
             ""
         }
     }
@@ -291,7 +291,7 @@ object MediaUrls {
     fun downloadToFile(url: String, path: String): Long = try {
         if (url.contains(LinkMedia.DASH_AUDIO)) downloadPieces(url, path) else downloadOne(url, path)
     } catch (e: Throwable) {
-        LogStore.w(TAG, "download failed for ${host(url)}: ${e.message}")
+        LogStore.w(TAG, "download failed for ${Pii.url(host(url))}: ${Pii.err(e.message)}")
         -1L
     }
 
@@ -391,7 +391,7 @@ object MediaUrls {
             if (again != from) saveTo(unwrapProxy(resolve(again)), path).second else r.second
         } else r.second
     } catch (e: Throwable) {
-        LogStore.w(TAG, "download failed for ${host(url)}: ${e.message}")
+        LogStore.w(TAG, "download failed for ${Pii.url(host(url))}: ${Pii.err(e.message)}")
         -1L
     }
 
@@ -403,7 +403,7 @@ object MediaUrls {
             conn = open(url, "video/*,*/*;q=0.8")
             code = conn.responseCode
             if (code !in 200..299) {
-                LogStore.w(TAG, "HTTP $code for ${host(url)}")
+                LogStore.w(TAG, "HTTP ${Pii.num(code)} for ${Pii.url(host(url))}")
                 return code to -1L
             }
             val out = File(path)
@@ -417,17 +417,17 @@ object MediaUrls {
                         if (n <= 0) break
                         total += n
                         if (total > MAX_BYTES) {
-                            LogStore.w(TAG, "aborting ${host(url)} — over ${MAX_BYTES / (1024 * 1024)} MB")
+                            LogStore.w(TAG, "aborting ${Pii.url(host(url))} — over ${MAX_BYTES / (1024 * 1024)} MB")
                             return code to -1L
                         }
                         os.write(buf, 0, n)
                     }
                 }
             }
-            LogStore.i(TAG, "downloaded ${total / 1024} KB from ${host(url)}")
+            LogStore.i(TAG, "downloaded ${total / 1024} KB from ${Pii.url(host(url))}")
             code to total
         } catch (e: Throwable) {
-            LogStore.w(TAG, "download failed for ${host(url)}: ${e.message}")
+            LogStore.w(TAG, "download failed for ${Pii.url(host(url))}: ${Pii.err(e.message)}")
             code to -1L
         } finally {
             conn?.disconnect()
@@ -500,7 +500,7 @@ object MediaUrls {
         }
         val bytes = got.second
         if (bytes != null && bytes.isNotEmpty()) {
-            LogStore.i(TAG, "fetched ${bytes.size / 1024} KB from ${host(url)}")
+            LogStore.i(TAG, "fetched ${bytes.size / 1024} KB from ${Pii.url(host(url))}")
             if (hit != null) {
                 runCatching { hit.writeBytes(bytes) }
                 runCatching { hit.parentFile?.let { trimCache(it) } }
@@ -517,7 +517,7 @@ object MediaUrls {
             conn = open(url, "image/gif,image/*,video/*;q=0.8,*/*;q=0.5")
             code = conn.responseCode
             if (code !in 200..299) {
-                LogStore.w(TAG, "HTTP $code for ${host(url)}")
+                LogStore.w(TAG, "HTTP ${Pii.num(code)} for ${Pii.url(host(url))}")
                 return code to null
             }
             val acc = java.io.ByteArrayOutputStream()
@@ -528,14 +528,14 @@ object MediaUrls {
                     if (n <= 0) break
                     acc.write(buf, 0, n)
                     if (acc.size() > MAX_BYTES) {
-                        LogStore.w(TAG, "aborting ${host(url)} — over ${MAX_BYTES / (1024 * 1024)} MB")
+                        LogStore.w(TAG, "aborting ${Pii.url(host(url))} — over ${MAX_BYTES / (1024 * 1024)} MB")
                         return code to null
                     }
                 }
             }
             code to acc.toByteArray()
         } catch (e: Throwable) {
-            LogStore.w(TAG, "fetch failed for ${host(url)}: ${e.message}")
+            LogStore.w(TAG, "fetch failed for ${Pii.url(host(url))}: ${Pii.err(e.message)}")
             code to null
         } finally {
             conn?.disconnect()

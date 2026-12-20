@@ -154,7 +154,7 @@ abstract class BeeperServiceBase : MessagingService {
         if (observer == null) {
             primeLastSeen()
             registerObserver()
-            LogStore.i(TAG, "$logPrefix $displayName connected, observing chats")
+            LogStore.i(TAG, "$logPrefix ${Pii.name(displayName)} connected, observing chats")
         }
         return true
     }
@@ -177,10 +177,10 @@ abstract class BeeperServiceBase : MessagingService {
                     val p = if (idProto >= 0) c.getString(idProto) else null
                     if (!p.isNullOrEmpty()) seen.add(p)
                 }
-                LogStore.i(TAG, "$logPrefix provider protocols seen = ${seen.joinToString()}")
+                LogStore.i(TAG, "$logPrefix provider protocols seen = ${Pii.err(seen.joinToString())}")
             }
         } catch (e: Exception) {
-            LogStore.w(TAG, "$logPrefix protocol dump failed: ${e.message}")
+            LogStore.w(TAG, "$logPrefix protocol dump failed: ${Pii.err(e.message)}")
         }
     }
 
@@ -209,7 +209,7 @@ abstract class BeeperServiceBase : MessagingService {
             activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
         if (need.isNotEmpty()) {
-            LogStore.i(TAG, "$logPrefix requesting permissions ${need.joinToString()}")
+            LogStore.i(TAG, "$logPrefix requesting permissions ${Pii.err(need.joinToString())}")
             activity.requestPermissions(need.toTypedArray(), 9110)
         } else {
             connectIfPossible()
@@ -527,7 +527,7 @@ abstract class BeeperServiceBase : MessagingService {
         val now = isLoggedIn()
         if (lastLoggedIn != now) {
             lastLoggedIn = now
-            LogStore.i(TAG, "$logPrefix logged-in -> $now; refreshing watch switcher")
+            LogStore.i(TAG, "$logPrefix logged-in -> ${Pii.bool(now)}; refreshing watch switcher")
             PebbleListenerService.instance?.refreshSwitcher()
         }
     }
@@ -578,7 +578,7 @@ abstract class BeeperServiceBase : MessagingService {
                     val prev = lastSeenTs[rid] ?: 0L
                     if (tsMs > prev) {
                         advanced++  // BEEPER-OBS-DIAG
-                        LogStore.i(TAG, "$logPrefix $rid advanced ts=$tsMs prev=$prev — pumping")
+                        LogStore.i(TAG, "$logPrefix $rid advanced ts=$tsMs prev=${Pii.num(prev)} — pumping")
                         lastSeenTs[rid] = tsMs
                         pumpRoom(rid, prev)
                     }

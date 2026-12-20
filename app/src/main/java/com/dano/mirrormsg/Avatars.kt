@@ -169,7 +169,7 @@ object Avatars {
                 svc.avatarBytes(id)
             } catch (e: Throwable) {
                 failedAt[id] = t
-                LogStore.w(TAG, "Contact photo: ${svc.id} couldn't fetch one (${e.message})")
+                LogStore.w(TAG, "Contact photo: ${svc.id} couldn't fetch one (${Pii.err(e.message)})")
                 return cached(ctx, id)
             }
             if (bytes == null || bytes.isEmpty()) {
@@ -297,7 +297,7 @@ object Avatars {
                 if (p.size == dd * dd) px = p
             }
         } catch (e: Throwable) {
-            LogStore.w(TAG, "Contact photo: the encoder failed (${e.message}), scaling here")
+            LogStore.w(TAG, "Contact photo: the encoder failed (${Pii.err(e.message)}), scaling here")
         }
         if (px == null) {
             val s = Bitmap.createScaledBitmap(sq, dd, dd, true)
@@ -372,7 +372,7 @@ object Avatars {
         dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(24)?.forEach { it.delete() }
         androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
     } catch (e: Throwable) {
-        LogStore.w(TAG, "Notification picture: no URI (${e.message})")
+        LogStore.w(TAG, "Notification picture: no URI (${Pii.err(e.message)})")
         null
     }
 
@@ -438,7 +438,7 @@ object Avatars {
             val all = dir(ctx).listFiles() ?: return
             if (all.size > MAX_FILES) all.sortedBy { it.lastModified() }.take(all.size - MAX_FILES).forEach { it.delete() }
         } catch (e: Throwable) {
-            LogStore.w(TAG, "Contact photo: not kept (${e.message})")
+            LogStore.w(TAG, "Contact photo: not kept (${Pii.err(e.message)})")
         }
     }
 
