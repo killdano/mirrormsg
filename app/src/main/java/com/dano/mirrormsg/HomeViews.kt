@@ -17,6 +17,7 @@ import android.widget.LinearLayout.LayoutParams
 import android.widget.Switch
 import android.widget.TextView
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 
 /** Shared phone/tablet controls. The chat also uses this exact navigation bar. */
@@ -256,6 +257,7 @@ internal class HomeViews(private val host: Activity) {
     }
 
     fun insets(root: View) {
+        WindowCompat.getInsetsController(host.window, host.window.decorView).isAppearanceLightStatusBars = !dark
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
                 WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
