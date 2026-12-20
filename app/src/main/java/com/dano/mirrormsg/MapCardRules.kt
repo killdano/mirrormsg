@@ -140,14 +140,11 @@ object MapCardRules {
     }
 
     /**
-     * The card's colour for a network (its ServiceRegistry id), as a GColor8 argb byte
-     * (0b11rrggbb, 2 bits per channel), or 0 for any other network: the watch then
-     * draws its default, Vivid Violet. The watch fills the whole card with it and
-     * picks white or black text, whichever reads better on it (black on Malachite,
-     * Vivid Cerulean, Baby Blue Eyes and Brilliant Rose). Each colour is the one
-     * nearest the network's own that still reads well on the watch. Native and Beeper
-     * paths to one network share its colour. X is 0xC0 (black), never 0x00, which
-     * means "none".
+     * Each network has a stable, distinct GColor8 value. MirrorMap and MirrorMov
+     * use that same byte to select the service icon on Time 2. Keep these in
+     * sync with the shared map engine's badge table. Older watches show the
+     * colour alone. Native and Beeper accounts for a service share one icon.
+     * Zero means unknown and must stay distinct from X (opaque black).
      */
     fun colorFor(serviceId: String?): Int = when (serviceId) {
         "google" -> 0xE3                         // VividViolet, white text
@@ -158,6 +155,11 @@ object MapCardRules {
         "signalnative", "signal" -> 0xC3         // Blue, white text
         "instagram", "igbeeper" -> 0xF6          // BrilliantRose, black text
         "xnative", "x" -> 0xC0                   // Black, white text
+        "googlechat" -> 0xC5
+        "linkedin" -> 0xC6
+        "line" -> 0xC8
+        "slack" -> 0xD1
+        "imessage" -> 0xC9
         else -> 0
     }
 }

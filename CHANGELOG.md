@@ -4,33 +4,40 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+- Map cards now identify Google Chat, LinkedIn, LINE, Slack and iMessage on Pebble Time 2 and Round 2.
 - Dash Cam can text a person you picked when you post a photo, if they haven't opened your Dash Cam page on that trip.
-- Google Messages texts reach the watch within seconds, not up to minutes, when Google slows its delivery.
 - Give up to five people their own watch notification sounds and link their chats across apps in Settings.
 - Choose from three new UFO sounds and two seasonal Christmas tones after updating MirrorMsg on your watch. Chirp and Theremin switch to Saucer.
 - Smart lock is on by default on Time 2 and Round 2 to prevent accidental touches. Press any button to unlock, or turn it off under Watch display.
-- Your watch can show which version of this app is connected, at the bottom of its account list.
 - On larger screens, quick replies, notification sound and picture quality expand right in Settings.
-- Look for the pinned note on your home screen. Discord and WhatsApp logos are visible again, and tablet network selection stays beside the list.
 - MirrorMsg no longer checks Google Messages again and again when the Messages app updates a notification without a new text, which saves battery overnight.
-- Open networks, status and settings from the bottom bar, manage accounts in their own screens and see details side by side on larger displays.
-- Google Messages texts that arrive while the phone has been idle for a long time no longer reach the watch late, when MirrorMsg has notification access.
 - A new Google Messages message in the chat you have open on the watch shows up in about a second, without waiting for the chat list. A slow chat list no longer holds up a message that opens the watch app.
 - Automatic Dash Cam links reach a chat at most once an hour across trips and workouts. You can still send a link yourself.
 - Dash Cam links from MirrorMap trips can be sent to a picked chat.
 - In the Dash Cam chat picker, tap a messaging app to see and search its chats. You can pick chats from several apps before tapping Done.
-- While the watch app is open, busy group chats (muted ones too) no longer make the phone send the chat list to the watch again and again; it is sent when it has really changed, at most every few seconds.
-- The Google Messages sign-in and pairing screens close with an X at the top right, in place of the Start over and Cancel buttons. Signing in again starts a new pairing.
-- A reply sent from the watch shows up in the chat once, without the chat being sent to the watch again two more times right after.
 - Starting a new chat from the watch with someone you already text opens your conversation with its messages, instead of an empty chat first.
 - When a new message opens the watch app, the phone sends the chat list once instead of several times, so the message and its pictures arrive sooner. Two quick messages in one chat open the watch once, and nothing more is sent after you close the watch app.
 - Voice messages from the watch: record one on a Pebble Time 2 or Round 2 and it goes as a voice note, in chats that take them. The watch shows whether it went.
 - Tapping a message card in a map app on a Pebble Time 2 opens that message on the watch, not just its chat.
+
+## 1.5.0 (2026-12-20)
+
+- Look for the purple pinned note on your home screen. Switch between Networks, Status and Settings from the bottom bar, manage accounts on their own screens and edit quick replies, notification sounds and picture quality side by side on larger screens.
 - After you sign back in to Google Messages, the watch shows your Google chats instead of an empty list, and opening the watch app brings its chat list up to date.
-- Signing in to Google Messages no longer stops with "Pairing didn't finish" while you are still entering your password or confirming the sign-in on your phone.
-- Pairing Google Messages can always be cancelled or started over, and a pairing that runs out no longer leaves the app stuck on the confirm screen.
-- Google Messages pairing asks your phone the way the Google Messages website does, and if your Google account uses Google Messages on more than one phone, signing in again asks the next one.
 - Google Messages pairing no longer stops with "Pairing didn't finish" right after the emoji appears.
+- Google Messages texts that arrive while the phone has been idle for a long time no longer reach the watch late, when MirrorMsg has notification access.
+- Google Messages texts reach the watch within seconds, not up to minutes, when Google slows its delivery.
+- Your watch can show which version of this app is connected, at the bottom of its account list.
+- Pairing Google Messages can no longer leave you stuck on the confirm screen: the sign-in and pairing screens close with an X at the top right, and a pairing that runs out says so, or starts a new one when you come back to the app.
+- Google Messages pairing asks your phone the way the Google Messages website does, and if your Google account uses Google Messages on more than one phone, signing in again asks the next one.
+
+## 1.4.0 (2026-12-17)
+
+- While the watch app is open, busy group chats (muted ones too) no longer make the phone send the chat list to the watch again and again; it is sent when it has really changed, at most every few seconds.
+- A reply sent from the watch shows up in the chat once, without the chat being sent to the watch again two more times right after.
+
+## 1.3.0 (2026-12-11)
+
 - A reply typed on the watch keyboard to one message stays a reply to that message when a new text opens another chat meanwhile.
 
 ## 1.2.1 (2026-12-06)
