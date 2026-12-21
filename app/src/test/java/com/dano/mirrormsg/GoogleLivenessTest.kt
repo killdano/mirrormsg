@@ -64,6 +64,28 @@ class GoogleLivenessTest {
     }
 
     @Test
+    fun onlyFirstSeenMessagesPredatingARecentConnectionNeedAStoreLookup() {
+        val judge = NotifJudge()
+        val old = facts(newestAt = now - 90_000L)
+        assertNull(judge.verdict(old, now))
+        assertTrue(GoogleLiveness.mayBeRestartRepost(old, 0L))
+        assertTrue(GoogleLiveness.mayBeRestartRepost(old, 59_999L))
+        assertFalse(GoogleLiveness.mayBeRestartRepost(old, 60_000L))
+        assertFalse(GoogleLiveness.mayBeRestartRepost(old, -1L))
+
+        val extra = facts(msgCount = 2, newestAt = old.newestAt)
+        assertNull(judge.verdict(extra, now))
+        assertFalse(GoogleLiveness.mayBeRestartRepost(extra, 10_000L))
+
+        val fresh = facts(key = "new")
+        assertNull(judge.verdict(fresh, now))
+        assertFalse(GoogleLiveness.mayBeRestartRepost(fresh, 10_000L))
+        val unknown = facts(key = "unknown", newestAt = 0L)
+        assertNull(judge.verdict(unknown, now))
+        assertFalse(GoogleLiveness.mayBeRestartRepost(unknown, 0L))
+    }
+
+    @Test
     fun theJudgeForgetsTheOldestKeys() {
         val j = NotifJudge(cap = 2)
         assertNull(j.verdict(facts(key = "a"), now))
@@ -105,6 +127,12 @@ class GoogleLivenessTest {
         assertTrue(GoogleLiveness.delivered(now - GoogleLiveness.MATCH_MS, now))
         assertFalse(GoogleLiveness.delivered(now - GoogleLiveness.MATCH_MS - 1, now))
         assertFalse(GoogleLiveness.delivered(0L, 0L))   // nothing delivered yet
+    }
+
+    @Test
+    fun bridgeLagIsUnknownUntilAnIncomingMessageArrives() {
+        assertEquals(-1L, GoogleLiveness.bridgeLagMs(0L, now))
+        assertEquals(7_000L, GoogleLiveness.bridgeLagMs(now - 7_000L, now))
     }
 
     @Test
