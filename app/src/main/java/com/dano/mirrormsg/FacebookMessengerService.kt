@@ -305,7 +305,7 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
                 if (!Mirror.watchAppOpen || Mirror.activeServiceId != id || Mirror.navStack.isNotEmpty()) return@launch
                 LogStore.i(logTag, "Chat names learned: refreshing the watch's list")
                 Mirror.invalidateConvoList()
-                svc.refreshConversationList()
+                svc.requestLiveListRefresh()
             }
         }
     }

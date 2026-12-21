@@ -691,8 +691,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             // 0) The watchapp is open in this very chat, of the active account, in the
             //    list context a force-open would stream: the watch already holds the
             //    list and the row. Send the thread first, as pushForceOpenAgain does,
-            //    and let the list follow as a live refresh: it no longer waits behind a
-            //    list fetch (Google's is a network round trip on every message).
+            //    and refresh the list when the user returns to it.
             if (threadFirst && Mirror.watchAppOpen && Mirror.activeServiceId == ownerServiceId &&
                     !People.active()) {
                 val cur = Mirror.activeService()
@@ -700,7 +699,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 if (cur != null && row >= 0 && Mirror.navStack.toList() == cur.forceOpenNavContext(convoId)) {
                     pushThreadUpdate(convoId, openView, row, openMsgId = openMsgId, ownerServiceId = ownerServiceId)
                     pushDraft(convoId)
-                    LogStore.i(TAG, "pushForceOpen: thread first for convo $convoId (open in it, abs=$row view=$openView); list follows as a live refresh")
+                    LogStore.i(TAG, "pushForceOpen: thread first for convo $convoId (open in it, abs=$row view=$openView); list refresh requested for list view")
                     requestLiveListRefresh()
                     return
                 }
@@ -797,31 +796,13 @@ class PebbleListenerService : BasePebbleListenerService() {
         }
     }
 
-    /** Re-fetch the conversation list and re-stream it so the watch's list
-     *  updates live (new message bumps that convo to the top). */
-    // Live list refresh coalescing (requestLiveListRefresh), guarded by listRefreshLock.
-    private val listRefreshLock = Any()
-    private var listRefreshJob: kotlinx.coroutines.Job? = null
-    private var listRefreshLastAt = 0L
+    private val liveList = LiveListRefresh(
+        scope, LIST_REFRESH_GAP_MS, android.os.SystemClock::elapsedRealtime,
+        openSession = { if (Mirror.watchAppOpen) Mirror.watchOpens else null },
+        inThread = { Mirror.currentOpenConvoId != null }
+    ) { maySend -> refreshConversationList(skipIfUnchanged = true, maySend = maySend) }
 
-    /**
-     * A live message or reaction may have moved the active account's list: refresh
-     * it, at most once per LIST_REFRESH_GAP_MS. The first runs at once; any asked
-     * for inside the window become one refresh at its end. A refresh that comes out
-     * the same as what the watch already has isn't sent.
-     */
-    fun requestLiveListRefresh() {
-        synchronized(listRefreshLock) {
-            if (listRefreshJob?.isActive == true) return   // one is waiting: it covers this
-            val wait = (listRefreshLastAt + LIST_REFRESH_GAP_MS - System.currentTimeMillis())
-                .coerceIn(0L, LIST_REFRESH_GAP_MS)
-            listRefreshJob = scope.launch {
-                if (wait > 0) delay(wait)
-                synchronized(listRefreshLock) { listRefreshLastAt = System.currentTimeMillis() }
-                refreshConversationList(skipIfUnchanged = true)
-            }
-        }
-    }
+    fun requestLiveListRefresh() = liveList.request()
 
     // What the watch's list holds from the last span sent (context, start, total and
     // the packed rows), or null when unknown. Set only by a send the watch took.
@@ -836,7 +817,10 @@ class PebbleListenerService : BasePebbleListenerService() {
     private val reactsSent = HashMap<String, String>()
     private var reactsSentConvo: String? = null
 
-    suspend fun refreshConversationList(skipIfUnchanged: Boolean = false) {
+    suspend fun refreshConversationList(skipIfUnchanged: Boolean = false) =
+        refreshConversationList(skipIfUnchanged) { true }
+
+    private suspend fun refreshConversationList(skipIfUnchanged: Boolean, maySend: () -> Boolean) {
         try {
             if (People.active()) return   // New chat's people on the watch: no chats to refresh
             val svc = Mirror.activeService() ?: return
@@ -857,6 +841,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             // Only the account root is cached (the fast open path); a drilled context
             // must not later be served as root.
             if (isRoot) Mirror.putCachedConvoJson(json, pinnedKey)
+            if (!maySend()) return   // Still in the same open, with the list visible?
             if (!streamConvos(json, skipIfUnchanged)) {
                 LogStore.i(TAG, "Live conversation list unchanged on the watch; not sent")
                 return
@@ -1321,6 +1306,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             forgetReactsSent()
             // A chat opened from a message card on a map app: Back brings that app back.
             MapCard.onThreadClosed(applicationContext, closedConvoId)
+            liveList.resume()
             return ReceiveResult.Ack
         }
 
@@ -1386,7 +1372,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 val msgs = JSONObject(json).optJSONArray("messages") ?: JSONArray()
                 val changed = mergeForWatch(convoId, msgs)
                 Mirror.invalidateConvoList()
-                refreshConversationList()
+                requestLiveListRefresh()
                 pushAfterSend(convoId, changed, "Reply refresh")
             } catch (e: Exception) {
                 LogStore.e(TAG, "refreshAfterReply failed", e)
