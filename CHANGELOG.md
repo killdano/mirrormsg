@@ -4,6 +4,8 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+- While you read a chat on your watch, new messages update the chat and the conversation list refreshes when you go back.
+
 ## 1.5.1 (2026-12-20)
 
 - Map cards now identify Google Chat, LinkedIn, LINE, Slack and iMessage on Pebble Time 2 and Round 2.

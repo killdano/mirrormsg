@@ -1150,7 +1150,7 @@ class InstagramService : MessagingService, ReplySource, ReactionRemover {
                 if (!Mirror.watchAppOpen || Mirror.activeServiceId != ID || Mirror.navStack.toList() != listOf(DMS)) return
                 val svc = PebbleListenerService.instance ?: return
                 Mirror.invalidateConvoList()
-                svc.scope.launch { svc.refreshConversationList() }
+                svc.requestLiveListRefresh()
             } catch (t: Throwable) {
                 LogStore.w(TAG, "Instagram list refresh failed: ${Pii.err(t.message)}")
             }
