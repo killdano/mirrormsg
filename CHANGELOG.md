@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Message cards in map apps no longer wait for the phone to download a contact photo.
+
 <!-- One line per user-visible change, in plain words. -->
 
 ## 1.5.1 (2026-12-20)
