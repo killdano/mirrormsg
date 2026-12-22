@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -28,8 +29,8 @@ const multiDeviceLogMsg = "Found multiple primary-looking devices for gaia pairi
 //     only counts, timings, versions and errors kept (see pairTap).
 //   - PAIR_EMOJI {"emoji"}: a phone answered; the user taps this emoji in
 //     Google Messages.
-//   - PAIR_FAILED {"reason","stage","multiDevice"} when it returns an error
-//     (reasons: pairFailReason).
+//   - PAIR_FAILED {"reason","stage","multiDevice","googleCode"} when it returns
+//     an error (reasons: pairFailReason; googleCode: googleErrorCode, 0 if none).
 //
 // On success the session is paired: call ExportSession to persist, then
 // Connect. Requires SetCookies first.
@@ -64,7 +65,8 @@ func (b *Bridge) StartGaiaPairing() error {
 			stage = "confirm"
 		}
 		b.emit("PAIR_FAILED", map[string]any{"reason": pairFailReason(err),
-			"stage": stage, "multiDevice": b.tap.multi.Load()})
+			"stage": stage, "multiDevice": b.tap.multi.Load(),
+			"googleCode": googleErrorCode(err)})
 	}
 	return err
 }
@@ -80,6 +82,9 @@ func pairFailReason(err error) string {
 	case errors.Is(err, libgm.ErrPairingInitTimeout):
 		return "phone_not_responding"
 	case errors.Is(err, events.ErrCallerNoPermission):
+		if googleErrorCode(err) == googleCodeAttestationRequired {
+			return "attestation_required"
+		}
 		return "no_permission"
 	case errors.Is(err, libgm.ErrIncorrectEmoji):
 		return "wrong_emoji"
@@ -92,6 +97,48 @@ func pairFailReason(err error) string {
 	default:
 		return "other"
 	}
+}
+
+// googleCodeAttestationRequired is the detail code of a "caller does not have
+// permission" refusal that means Google wants a client attestation with the
+// sign-in. Without the code, the same refusal is about the account itself (some
+// work, school and supervised accounts can't pair).
+const googleCodeAttestationRequired = 49
+
+const tachyonErrorType = "type.googleapis.com/google.internal.communications.instantmessaging.v1.TachyonError"
+
+// googleErrorCode is the detail code Google put in the refusal err carries, or
+// 0. This libgm's gmproto has no field for it, so it is read from the response
+// body: [type, message, [[class, [code]], ...]].
+func googleErrorCode(err error) int64 {
+	var re events.RequestError
+	if !errors.As(err, &re) || re.HTTP == nil {
+		return 0
+	}
+	var body []json.RawMessage
+	if json.Unmarshal(re.HTTP.Body, &body) != nil || len(body) < 3 {
+		return 0
+	}
+	var details [][]json.RawMessage
+	if json.Unmarshal(body[2], &details) != nil {
+		return 0
+	}
+	for _, d := range details {
+		var class string
+		var data []any
+		if len(d) < 2 || json.Unmarshal(d[0], &class) != nil || class != tachyonErrorType ||
+			json.Unmarshal(d[1], &data) != nil || len(data) == 0 {
+			continue
+		}
+		switch code := data[0].(type) { // an int64 can be sent as a number or a string
+		case float64:
+			return int64(code)
+		case string:
+			n, _ := strconv.ParseInt(code, 10, 64)
+			return n
+		}
+	}
+	return 0
 }
 
 // SetPairingTarget picks which phone the next StartGaiaPairing asks when the

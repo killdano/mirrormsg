@@ -4,6 +4,8 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+- When Google turns down a Google Messages sign-in, MirrorMsg now says why.
+
 ## 1.5.1 (2026-12-20)
 
 - Map cards now identify Google Chat, LinkedIn, LINE, Slack and iMessage on Pebble Time 2 and Round 2.

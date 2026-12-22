@@ -418,6 +418,7 @@ class MainActivity : Activity() {
         @Volatile var bridge: Bridge? = null
         var emojiAt = 0L   // elapsedRealtime when its emoji appeared; 0 = not yet
         @Volatile var multiDevice = false   // the account has several phones that could take it
+        @Volatile var refusal: String? = null   // what to say when Google refused it (PAIR_FAILED)
         val stopped get() = state.get() == STOPPED
         companion object { const val WAITING = 0; const val PAIRED = 1; const val STOPPED = 2 }
     }
@@ -457,6 +458,12 @@ class MainActivity : Activity() {
     private fun onPairingDiag(a: PairAttempt, type: String, payload: String) {
         if (type == "PAIR_FAILED") LogStore.w(TAG, "Pairing stopped: ${Pii.err(payload)}")
         else LogStore.i(TAG, "Pairing: $type ${Pii.err(payload)}")
+        if (type == "PAIR_FAILED") try {
+            val j = JSONObject(payload)
+            a.refusal = GoogleSignIn.refusalText(j.optString("reason"))
+            // On its own: the payload above is error text, which bug reports redact.
+            if (a.refusal != null) LogStore.w(TAG, "Pairing: Google refused the sign-in, code ${Pii.num(j.optInt("googleCode"))}")
+        } catch (_: Exception) {}
         val several = try {
             val j = JSONObject(payload)
             j.optInt("devices", 0) > 1 || j.optBoolean("multiDevice", false)
@@ -534,7 +541,9 @@ class MainActivity : Activity() {
             "requires cookies" in m -> "The Google sign-in didn't finish."
             else -> "Something went wrong while pairing."
         }
-        showPairingScreen(PAIR_FAILED, detail = reason)
+        // Google's refusal: signing in again right away gets the same answer.
+        showPairingScreen(PAIR_FAILED, detail = a.refusal
+            ?: "$reason Close it and sign in again to try again.")
     }
 
     /** A new pairing: with the Google sign-in already in the cookies, else from the sign-in page. */
@@ -618,7 +627,7 @@ class MainActivity : Activity() {
             PAIR_FAILED -> {
                 title = "Pairing didn't finish"
                 icon = "\u26A0\uFE0F"
-                body = "$detail Close it and sign in again to try again."
+                body = detail
             }
             else -> {
                 title = "Starting pairing\u2026"
