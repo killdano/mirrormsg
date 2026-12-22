@@ -4,6 +4,7 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+- Google Messages sign-in now handles an extra security check before showing the pairing emoji.
 - When Google turns down a Google Messages sign-in, MirrorMsg now says why.
 
 ## 1.5.1 (2026-12-20)

@@ -1,6 +1,6 @@
 // Package mirrorbridge is a thin, gomobile-friendly wrapper around libgm
 // (go.mau.fi/mautrix-gmessages/pkg/libgm). It exposes a FLAT API — only
-// strings, []byte, ints, bools, and a single callback interface — so it can be
+// strings, []byte, ints, bools, and callback interfaces — so it can be
 // compiled into an Android AAR with `gomobile bind` and called from Kotlin.
 //
 // The reason this wrapper has to exist: libgm's real API is protobuf-heavy
@@ -9,10 +9,9 @@
 // JNI boundary cleanly. So everything that touches gmproto / libgm internals
 // stays on the Go side of this file; Kotlin only ever sees JSON strings.
 //
-// Pinned against libgm v0.2605.0 (May 2026), with one Google-account pairing fix
-// backported (third_party/mautrix-gmessages/MIRRORMSG-PATCH.md). If Google
-// changes the protocol and libgm bumps, re-check the spots marked "VERIFY" below
-// against the new source.
+// The pinned upstream libgm includes both the pairing confirmation and the
+// new-format ID handling previously backported here. Check the spots marked
+// "VERIFY" when upgrading.
 package mirrorbridge
 
 import (
@@ -23,13 +22,12 @@ import (
 	"fmt"
 	"image"
 	png_pkg "image/png"
-	"io"
-	"os"
 	"sync"
 	"time"
 
 	"fi.mirrormsg/watchimage"
 	"github.com/rs/zerolog"
+	"go.mau.fi/util/exhttp"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
@@ -66,13 +64,9 @@ type Bridge struct {
 }
 
 func newLogger(tap *pairTap) zerolog.Logger {
-	// Logs go to stderr, which shows up in Logcat under the process. Drop the
-	// level to Debug while spiking; raise it later. The tap forwards a filtered
-	// copy to the app's own log while a pairing runs (see pairTap).
-	return zerolog.New(io.MultiWriter(
-		zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.RFC3339}, tap)).
-		Level(zerolog.DebugLevel).
-		With().Timestamp().Logger()
+	// Only forward the allowlisted diagnostics. The complete libgm log can
+	// contain private account and device information and must not go to Logcat.
+	return zerolog.New(tap).Level(zerolog.DebugLevel)
 }
 
 // NewBridge creates a bridge. If sessionJSON is non-empty it is treated as a
@@ -124,7 +118,7 @@ func NewBridge(sessionJSON string, sink EventSink) (*Bridge, error) {
 	}
 	tap := &pairTap{sink: sink}
 	logger := newLogger(tap)
-	client := libgm.NewClient(authData, nil, logger)
+	client := libgm.NewClient(authData, nil, logger, exhttp.ClientSettings{})
 	ctx, cancel := context.WithCancel(context.Background())
 	b := &Bridge{
 		client: client,
@@ -176,9 +170,8 @@ func emitTo(sink EventSink, eventType string, payload any) {
 // unrecognized is forwarded under "UNKNOWN" with its Go type name, so you can
 // see it in Logcat and decide whether to handle it.
 //
-// The event types here are taken straight from libgm's event_handler.go
-// (v0.2605.0): incoming messages arrive as *libgm.WrappedMessage, conversation
-// updates as *gmproto.Conversation, etc.
+// libgm's event_handler.go delivers incoming messages as *libgm.WrappedMessage
+// and conversation updates as *gmproto.Conversation.
 func (b *Bridge) handleEvent(evt any) {
 	switch e := evt.(type) {
 	case *libgm.WrappedMessage:
@@ -238,7 +231,7 @@ func (b *Bridge) StartQRPairing() (string, error) {
 		b.emit("PAIRED", data)
 	}
 	b.client.PairCallback.Store(&cb)
-	return b.client.StartLogin()
+	return b.client.StartLogin(b.ctx)
 }
 
 // ---- Connection ------------------------------------------------------------
@@ -247,7 +240,7 @@ func (b *Bridge) StartQRPairing() (string, error) {
 // arriving as MESSAGE events on the sink. Blocking network call — keep it off
 // the main thread.
 func (b *Bridge) Connect() error {
-	return b.client.Connect()
+	return b.client.Connect(b.ctx)
 }
 
 // Disconnect stops the long-poll and cancels in-flight pairing.
@@ -280,7 +273,9 @@ func (b *Bridge) ExportSession() (string, error) {
 func (b *Bridge) ListConversations(count int) (string, error) {
 	// VERIFY: ListConversationsRequest_INBOX is the expected inbox folder enum;
 	// confirm the enum value name if this fails to compile.
-	resp, err := b.client.ListConversations(count, gmproto.ListConversationsRequest_INBOX)
+	resp, err := b.client.ListConversations(b.ctx, &gmproto.ListConversationsRequest{
+		Count: int64(count), Folder: gmproto.ListConversationsRequest_INBOX,
+	})
 	if err != nil {
 		return "", err
 	}
@@ -303,7 +298,7 @@ func (b *Bridge) FetchMessages(conversationID string, count int64, cursorJSON st
 			return "", fmt.Errorf("invalid cursor JSON: %w", err)
 		}
 	}
-	resp, err := b.client.FetchMessages(conversationID, count, cursor)
+	resp, err := b.client.FetchMessages(b.ctx, conversationID, count, cursor)
 	if err != nil {
 		return "", err
 	}
@@ -317,7 +312,7 @@ func (b *Bridge) FetchMessages(conversationID string, count int64, cursorJSON st
 // ListContacts returns the contact list as JSON (used to label conversations
 // and to power a contact picker on the watch).
 func (b *Bridge) ListContacts() (string, error) {
-	resp, err := b.client.ListContacts()
+	resp, err := b.client.ListContacts(b.ctx, "")
 	if err != nil {
 		return "", err
 	}
@@ -367,7 +362,7 @@ func (b *Bridge) SendMessage(conversationID, text, participantID string, simTwo,
 			}},
 		},
 	}
-	resp, err := b.client.SendMessage(req)
+	resp, err := b.client.SendMessage(b.ctx, req)
 	if err != nil {
 		return "", err
 	}
@@ -403,7 +398,7 @@ func (b *Bridge) SendReply(conversationID, text, participantID, targetMsgID stri
 		},
 		Reply: &gmproto.ReplyPayload{MessageID: targetMsgID},
 	}
-	resp, err := b.client.SendMessage(req)
+	resp, err := b.client.SendMessage(b.ctx, req)
 	if err != nil {
 		return "", err
 	}
@@ -428,7 +423,7 @@ func (b *Bridge) SendReaction(targetMsgID, emoji string, remove bool) (string, e
 	if remove {
 		action = gmproto.SendReactionRequest_REMOVE
 	}
-	resp, err := b.client.SendReaction(&gmproto.SendReactionRequest{
+	resp, err := b.client.SendReaction(b.ctx, &gmproto.SendReactionRequest{
 		MessageID:    targetMsgID,
 		ReactionData: gmproto.MakeReactionData(emoji),
 		Action:       action,
@@ -448,7 +443,7 @@ func (b *Bridge) SendReaction(targetMsgID, emoji string, remove bool) (string, e
 // (not just dismissing a local notification). Mirrors the SendReaction shape:
 // returns a small ok-JSON, or an error the caller surfaces.
 func (b *Bridge) MarkRead(conversationID, messageID string) (string, error) {
-	if err := b.client.MarkRead(conversationID, messageID); err != nil {
+	if err := b.client.MarkRead(b.ctx, conversationID, messageID); err != nil {
 		return "", err
 	}
 	out, _ := json.Marshal(map[string]string{"conversationId": conversationID, "messageId": messageID})
@@ -466,7 +461,7 @@ func (b *Bridge) StartNewConversation(phoneNumber string) (string, error) {
 			Number2:       phoneNumber,
 		}},
 	}
-	resp, err := b.client.GetOrCreateConversation(req)
+	resp, err := b.client.GetOrCreateConversation(b.ctx, req)
 	if err != nil {
 		return "", err
 	}
@@ -507,10 +502,10 @@ func (b *Bridge) ListPeople() (string, error) {
 			out = append(out, p)
 		}
 	}
-	if top, err := b.client.ListTopContacts(); err == nil {
+	if top, err := b.client.ListTopContacts(b.ctx); err == nil {
 		add(top.GetContacts(), true)
 	}
-	all, err := b.client.ListContacts()
+	all, err := b.client.ListContacts(b.ctx, "")
 	if err != nil && len(out) == 0 {
 		return "", err
 	}
@@ -528,7 +523,7 @@ func (b *Bridge) OpenPerson(number string) (string, error) {
 	req := &gmproto.GetOrCreateConversationRequest{
 		Numbers: []*gmproto.ContactNumber{{MysteriousInt: 2, Number: number, Number2: number}},
 	}
-	resp, err := b.client.GetOrCreateConversation(req)
+	resp, err := b.client.GetOrCreateConversation(b.ctx, req)
 	if err != nil {
 		return "", err
 	}
@@ -568,7 +563,7 @@ func (b *Bridge) DownloadImageForWatch(mediaID, decryptionKeyB64 string, maxW, m
 	}
 
 	// Download and decrypt.
-	rawBytes, err := b.client.DownloadMedia(mediaID, key)
+	rawBytes, err := b.downloadMedia(mediaID, key)
 	if err != nil {
 		return "", fmt.Errorf("DownloadMedia: %w", err)
 	}

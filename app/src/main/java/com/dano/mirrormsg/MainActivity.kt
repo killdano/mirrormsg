@@ -33,12 +33,15 @@ import android.view.WindowInsets
 import android.provider.Settings
 import fi.mirrormsg.mirrorbridge.Bridge
 import fi.mirrormsg.mirrorbridge.EventSink
+import fi.mirrormsg.mirrorbridge.GoogleVerification
 import fi.mirrormsg.mirrorbridge.Mirrorbridge
 import io.rebble.pebblekit2.common.model.PebbleDictionaryItem
 import io.rebble.pebblekit2.client.PebbleSender
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -107,6 +110,7 @@ class MainActivity : Activity() {
         private const val PAIR_CONFIRM = 2    // the emoji, to tap in Google Messages
         private const val PAIR_EXPIRED = 3    // the emoji ran out before it was tapped
         private const val PAIR_FAILED = 4     // Google said no, or the attempt broke
+        private const val PAIR_VERIFYING = 5  // Google requested an extra security check
     }
 
     private val sink = object : EventSink {
@@ -114,11 +118,6 @@ class MainActivity : Activity() {
             ConnDiag.bridgeEvent("google", eventType, jsonPayload)   // diagnostic logs: connection
             GoogleLiveness.onBridgeEvent(eventType, jsonPayload)
             when (eventType) {
-                "PAIR_EMOJI" -> {
-                    LogStore.w(TAG, ">>> Confirm THIS emoji on your phone: ${Pii.err(jsonPayload)}")
-                    val emoji = try { JSONObject(jsonPayload).optString("emoji") } catch (e: Exception) { "" }
-                    runOnUiThread { onPairingEmoji(emoji) }
-                }
                 "MESSAGE"      -> {
                     LogStore.i(TAG, "MESSAGE ${Pii.msg(jsonPayload)}")
                     // Google's native long-poll: owner is always "google".
@@ -415,6 +414,7 @@ class MainActivity : Activity() {
         // WAITING -> PAIRED (the pairing thread) or WAITING -> STOPPED (the UI);
         // whichever gets there first wins.
         val state = java.util.concurrent.atomic.AtomicInteger(WAITING)
+        val verification = Job()
         @Volatile var bridge: Bridge? = null
         var emojiAt = 0L   // elapsedRealtime when its emoji appeared; 0 = not yet
         @Volatile var multiDevice = false   // the account has several phones that could take it
@@ -444,6 +444,10 @@ class MainActivity : Activity() {
         override fun onEvent(eventType: String, jsonPayload: String) {
             if (a.stopped) return
             when (eventType) {
+                "PAIR_EMOJI" -> {
+                    val emoji = try { JSONObject(jsonPayload).optString("emoji") } catch (_: Exception) { "" }
+                    runOnUiThread { if (pairing === a) onPairingEmoji(emoji) }
+                }
                 "PAIR_STEP", "PAIR_LOG", "PAIR_FAILED" -> onPairingDiag(a, eventType, jsonPayload)
                 else -> sink.onEvent(eventType, jsonPayload)
             }
@@ -481,6 +485,7 @@ class MainActivity : Activity() {
         pairing = null
         pairHandler.removeCallbacks(pairExpiry)
         if (!a.state.compareAndSet(PairAttempt.WAITING, PairAttempt.STOPPED)) return
+        a.verification.cancel()
         val b = a.bridge ?: return   // not built yet: the pairing thread stops it itself
         if (Mirror.bridge === b) Mirror.bridge = null
         thread(name = "bridge-unpair") { try { b.disconnect() } catch (_: Exception) {} }
@@ -568,6 +573,7 @@ class MainActivity : Activity() {
         paired = false
         val wv = webView
         webView = null
+        harvesting = null
         showHome(statusMsg)
         reportConnectionStatus()
         try { wv?.destroy() } catch (_: Exception) {}
@@ -614,6 +620,11 @@ class MainActivity : Activity() {
         val icon: String
         val body: String
         when (kind) {
+            PAIR_VERIFYING -> {
+                title = "Checking sign-in…"
+                icon = "\uD83D\uDD12"
+                body = "Google Messages needs an extra security check before it can show the emoji."
+            }
             PAIR_CONFIRM -> {
                 title = "Confirm pairing"
                 icon = if (emoji.isNotEmpty()) emoji else "\uD83D\uDD17"
@@ -2382,11 +2393,6 @@ class MainActivity : Activity() {
         paired = false          // a new sign-in always pairs once its page loads
         pairKind = PAIR_NONE
         setPairingBack(true)    // back steps back through the page, then cancels
-        thread(name = "bridge-init") {
-            try { Mirror.bridge = Mirrorbridge.newBridge("", sink) }
-            catch (e: Exception) { LogStore.e(TAG, "Bridge init failed", e) }
-        }
-
         val wv = WebView(this)
         webView = wv
 
@@ -2512,6 +2518,7 @@ class MainActivity : Activity() {
         // inside its onPageFinished, so destroy it after that callback returns.
         webView?.let { wv ->
             webView = null
+            harvesting = null
             Handler(Looper.getMainLooper()).post { try { wv.destroy() } catch (_: Exception) {} }
         }
         thread(name = "bridge-pair") {
@@ -2520,30 +2527,47 @@ class MainActivity : Activity() {
                 val b = Mirrorbridge.newBridge("", attemptSink(a))
                 a.bridge = b
                 if (a.stopped) { try { b.disconnect() } catch (_: Exception) {}; return@thread }
-                Mirror.bridge = b
                 b.setCookies(cookiesJson)
                 b.setPairingTarget(target.toLong())
                 LogStore.i(TAG, "Gaia pairing — confirm the emoji on your phone… (phone ${Pii.num(target)})")
-                b.startGaiaPairing()
+                b.startGaiaPairing(object : GoogleVerification {
+                    // libgm calls on bridge-pair only when Google requests the check.
+                    // Wait on that worker while the UI stays responsive to Back.
+                    override fun verify(script: String): String = try {
+                        runBlocking(Dispatchers.Main + a.verification) {
+                            if (pairing !== a || a.stopped) return@runBlocking ""
+                            showPairingScreen(PAIR_VERIFYING)
+                            val reply = GooglePairingCheck.run(this@MainActivity, script)
+                            if (pairing === a && reply.isNotEmpty()) showPairingScreen(PAIR_STARTING)
+                            reply
+                        }
+                    } catch (_: Exception) {
+                        // No WebView error or response belongs in diagnostics.
+                        ""
+                    }
+                })
                 if (!a.state.compareAndSet(PairAttempt.WAITING, PairAttempt.PAIRED)) {
                     LogStore.w(TAG, "Pairing went through after it was stopped; dropping it.")
                     try { b.disconnect() } catch (_: Exception) {}
                     return@thread
                 }
                 pairMultiDevice = false   // this phone answered: keep asking it
-                val s = b.exportSession()
-                Vault.putString(prefs, PREF_SESSION, s)   // sealed in the Keystore
-                LogStore.i(TAG, "Paired and session saved (${s.length} chars).")
-                b.connect()
-                LogStore.i(TAG, "Connected.")
+                synchronized(MirrorConnections.googleLock) {
+                    // Retain the pairing if the first live connection is interrupted.
+                    Vault.putString(prefs, PREF_SESSION, b.exportSession())
+                    b.connect()
+                    Mirror.bridge = b
+                }
+                LogStore.i(TAG, "Paired, session saved and connected.")
                 // A new sign-in: drop any Google list cached while signed out (it
                 // was empty) or from the last account, so the watch fetches this
                 // one's, and tell an open watchapp Google is back on its switcher.
                 Mirror.dropCachedConvoLists(this@MainActivity, "google")
                 PebbleListenerService.instance?.refreshSwitcher()
                 runOnUiThread {
-                    if (pairing === a) { pairing = null; pairHandler.removeCallbacks(pairExpiry) }
-                    webView = null
+                    if (pairing !== a) return@runOnUiThread
+                    pairing = null
+                    pairHandler.removeCallbacks(pairExpiry)
                     detail = ""
                     showHome("Connected. Mirroring live.")
                 }
@@ -2551,6 +2575,9 @@ class MainActivity : Activity() {
                 if (a.stopped) {
                     LogStore.i(TAG, "Stopped pairing attempt ended (${Pii.err(e.message)}).")
                     return@thread
+                }
+                if (a.state.get() == PairAttempt.PAIRED && Mirror.bridge !== a.bridge) {
+                    try { a.bridge?.disconnect() } catch (_: Exception) {}
                 }
                 LogStore.e(TAG, "Pairing failed", e)
                 runOnUiThread { pairingFailed(a, e.message ?: "") }
@@ -2562,6 +2589,7 @@ class MainActivity : Activity() {
         updateDetailBack(false)
         Mirror.onSoundChanged = null   // the Settings picker goes with this screen
         Mirror.onWatchWidthChanged = null
+        stopPairAttempt()
         pairHandler.removeCallbacksAndMessages(null)
         webView?.destroy()
         // Leave Mirror.bridge alive — PebbleListenerService may still need it.
