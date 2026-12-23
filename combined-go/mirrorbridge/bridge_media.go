@@ -3,6 +3,7 @@ package mirrorbridge
 import (
 	"encoding/base64"
 	"fmt"
+	"io"
 
 	"fi.mirrormsg/mediaroute"
 )
@@ -12,6 +13,16 @@ import (
 // These download once and hand the bytes to mediaroute, which encodes them and
 // wraps the reply. Only the fetch is Google-specific and lives here; every other
 // bridge has the same pair of methods over its own client.
+
+// The watch encoders need a complete buffer. Newer libgm returns a stream.
+func (b *Bridge) downloadMedia(mediaID string, key []byte) ([]byte, error) {
+	stream, _, err := b.client.DownloadMedia(b.ctx, mediaID, key)
+	if err != nil {
+		return nil, err
+	}
+	defer stream.Close()
+	return io.ReadAll(stream)
+}
 
 // DownloadMediaForWatch downloads and decrypts once, then encodes for the watch.
 func (b *Bridge) DownloadMediaForWatch(mediaID, decryptionKeyB64 string,
@@ -23,7 +34,7 @@ func (b *Bridge) DownloadMediaForWatch(mediaID, decryptionKeyB64 string,
 			return "", fmt.Errorf("bad decryptionKey base64: %w", err)
 		}
 	}
-	raw, err := b.client.DownloadMedia(mediaID, key)
+	raw, err := b.downloadMedia(mediaID, key)
 	if err != nil {
 		return "", fmt.Errorf("DownloadMedia: %w", err)
 	}
