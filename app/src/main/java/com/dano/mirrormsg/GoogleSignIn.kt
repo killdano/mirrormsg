@@ -28,8 +28,8 @@ object GoogleSignIn {
      */
     fun refusalText(reason: String?): String? = when (reason) {
         "attestation_required" ->
-            "Google asked for a security check that MirrorMsg can't do, so it turned this " +
-                "sign-in down. Nothing is wrong with your password or your phone."
+            "Google couldn't complete the security check. Open Google Messages on " +
+                "your phone, then close this screen and try signing in again."
         "no_permission" ->
             "Google didn't allow this account to pair with Google Messages for web. This can " +
                 "happen with work, school and supervised accounts."
