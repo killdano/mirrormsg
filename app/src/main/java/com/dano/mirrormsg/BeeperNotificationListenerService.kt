@@ -46,6 +46,7 @@ class BeeperNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
+        GoogleLiveness.onListenerConnected()
         connected = true
         instance = this
         LogStore.i(TAG, "Beeper-Notif: listener connected")

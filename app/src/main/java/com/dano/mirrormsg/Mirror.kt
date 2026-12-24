@@ -807,9 +807,8 @@ object Mirror {
         return java.io.File(ctx.filesDir, "convo_list_$safe.json")
     }
 
-    /** Cached root list for the ACTIVE context (memory, then disk). Never expires. */
-    fun getCachedConvoJson(): String? {
-        val key = convoCacheKey()
+    /** Cached root list for this context (the active one by default), from memory or disk. */
+    fun getCachedConvoJson(key: String = convoCacheKey()): String? {
         convoListMem[key]?.let { return it }
         val ctx = appContext ?: return null
         val f = convoListFile(ctx, key)

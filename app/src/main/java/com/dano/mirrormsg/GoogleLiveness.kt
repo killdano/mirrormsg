@@ -9,6 +9,9 @@ import android.service.notification.StatusBarNotification
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Is the Google session still hearing anything?
@@ -70,7 +73,7 @@ object GoogleLiveness {
     val WORDS: List<String> = listOf("gwake", "reconnect", "active", "failed", "waitedMs",
         "silentMs", "wakeMs", "delivered", "fetched", "added", "skipped", "unstored", "gapMs",
         "empty", "gnotif", "why", "channel", "category", "flags", "update", "msgs", "ageS",
-        "none", "throttled", "had", "lagMs", "foundLate", "glate", "ageMs", "texts")
+        "none", "throttled", "had", "lagMs", "foundLate", "glate", "ageMs", "texts", "restart")
 
     @Volatile private var lastEventAt = 0L     // elapsedRealtime of the bridge's last event
     /** Wall-clock ms of the newest incoming message the bridge delivered. */
@@ -93,6 +96,7 @@ object GoogleLiveness {
     private var pendingCount = 0
     private var pendingFacts: NotifFacts? = null
 
+    @Volatile private var listenerConnectedAt = -1L
     private val judge = NotifJudge()
     /** Per chat, the list's last-message time already fetched by a check. */
     private val fetchedAt = ConcurrentHashMap<String, Long>()
@@ -153,6 +157,10 @@ object GoogleLiveness {
         else -> null
     }
 
+    fun onListenerConnected() {
+        listenerConnectedAt = SystemClock.elapsedRealtime()
+    }
+
     /** Every notification the listener sees; only Google Messages' own new-message ones count. */
     fun onNotificationPosted(sbn: StatusBarNotification) {
         try {
@@ -165,30 +173,84 @@ object GoogleLiveness {
             val nowWall = System.currentTimeMillis()
             val what = judge.verdict(f, nowWall)
             if (what != null) {
-                // Not a new text: said once per notification, so the next review names it.
-                val channelId = f.channelId
-                val kind = f.category ?: "none"
-                LogStore.i(TAG, "Messages notification not counted ($what): channel $channelId, " +
-                    "category $kind, flags 0x${Integer.toHexString(f.flags)}, update=${f.isUpdate}, " +
-                    "messages ${f.msgCount}, newest ${f.ageMs / 1000} s old")
-                Diag.event("gnotif", "why" to what, *f.fields())
+                logNotCounted(f, what)
                 return
             }
-            val now = SystemClock.elapsedRealtime()
-            val newestAt = if (f.newestAt > 0L) f.newestAt else nowWall
-            synchronized(this) {
-                if (pendingCount == 0) pendingPostedAt = now
-                pendingCount++
-                if (newestAt > pendingNewestAt) pendingNewestAt = newestAt
-                pendingFacts = f
-                // A check already waiting covers this one too; a check running
-                // now schedules the next one when it ends.
-                if (checkPending || waking) return
-                checkPending = true
+            val postedAt = SystemClock.elapsedRealtime()
+            val connectedAt = listenerConnectedAt
+            if (connectedAt >= 0 && mayBeRestartRepost(f, postedAt - connectedAt)) {
+                // Reading a stored thread can take time. Keep it off the listener
+                // thread, then update the pending check on the same looper as check().
+                CoroutineScope(Dispatchers.IO).launch {
+                    val stored = try { hasStoredGoogleText(f.newestAt) } catch (_: Exception) { false }
+                    handler.post {
+                        if (stored) logNotCounted(f, "restart")
+                        else countNotification(f, nowWall, postedAt)
+                    }
+                }
+            } else {
+                countNotification(f, nowWall, postedAt)
             }
-            handler.postDelayed({ check() }, graceMs(throttled(now), now < hotUntil))
         } catch (_: Throwable) {
         }
+    }
+
+    /** Only a first-seen message that predates this connection can be its replay. */
+    internal fun mayBeRestartRepost(f: NotifFacts, sinceConnectMs: Long): Boolean =
+        sinceConnectMs in 0L until 60_000L && !f.isUpdate && f.msgCount > 0 &&
+            f.newestAt > 0L && f.ageMs >= sinceConnectMs
+
+    /** Look in the same recent Google chats as the wake, using only local data.
+     * An unrelated newer chat is no proof that a delayed text was delivered:
+     * match an incoming message's actual timestamp at Android's millisecond precision.
+     */
+    private fun hasStoredGoogleText(newestAt: Long): Boolean {
+        val ctx = Mirror.appContext ?: return false
+        val cached = Mirror.getCachedConvoJson("google|0|") ?: return false
+        val chats = JSONObject(cached).optJSONArray("conversations") ?: return false
+        for (i in 0 until chats.length()) {
+            val chat = chats.optJSONObject(i) ?: continue
+            // Older chats need a store read only if the list identifies this timestamp.
+            val last = chat.optString("lastMessageTimestamp").toLongOrNull() ?: 0L
+            if (i >= FETCH_CHATS && toMs(last) != newestAt) continue
+            val id = chat.optString("conversationID")
+            if (id.isEmpty()) continue
+            val messages = MessageStore.load(ctx, id)
+            for (j in messages.length() - 1 downTo 0) {
+                val m = messages.optJSONObject(j) ?: continue
+                val ts = m.optString("timestamp").toLongOrNull() ?: continue
+                if (toMs(ts) == newestAt && !isMine(m)) return true
+            }
+        }
+        return false
+    }
+
+    private fun logNotCounted(f: NotifFacts, what: String) {
+        val channelId = f.channelId
+        val kind = f.category ?: "none"
+        LogStore.i(TAG, "Messages notification not counted ($what): channel $channelId, " +
+            "category $kind, flags 0x${Integer.toHexString(f.flags)}, update=${f.isUpdate}, " +
+            "messages ${f.msgCount}, newest ${f.ageMs / 1000} s old")
+        Diag.event("gnotif", "why" to what, *f.fields())
+    }
+
+    private fun countNotification(f: NotifFacts, nowWall: Long, postedAt: Long) {
+        val newestAt = if (f.newestAt > 0L) f.newestAt else nowWall
+        synchronized(this) {
+            if (pendingCount == 0 || postedAt < pendingPostedAt) pendingPostedAt = postedAt
+            pendingCount++
+            if (newestAt >= pendingNewestAt) {
+                pendingNewestAt = newestAt
+                pendingFacts = f
+            }
+            // A check already waiting covers this one too; a check running
+            // now schedules the next one when it ends.
+            if (checkPending || waking) return
+            checkPending = true
+        }
+        val now = SystemClock.elapsedRealtime()
+        val grace = graceMs(throttled(now), now < hotUntil)
+        handler.postDelayed({ check() }, maxOf(0L, grace - (now - postedAt)))
     }
 
     /** The facts of one Messages notification: never its text or who it's from. */
@@ -235,6 +297,10 @@ object GoogleLiveness {
     internal fun delivered(newestIn: Long, notifNewestAt: Long): Boolean =
         newestIn > 0L && newestIn >= notifNewestAt - MATCH_MS
 
+    /** Milliseconds behind the notification, or -1 until a bridge text has arrived. */
+    internal fun bridgeLagMs(newestIn: Long, notifNewestAt: Long): Long =
+        if (newestIn > 0L) notifNewestAt - newestIn else -1L
+
     /** libgm's microseconds (or ms) to ms. */
     internal fun toMs(ts: Long): Long = if (ts > 1_000_000_000_000_000L) ts / 1000 else ts
 
@@ -252,7 +318,7 @@ object GoogleLiveness {
         val f = p.facts
         val waitedMs = now - postedAt
         val newestIn = newestInAt
-        val lagMs = newestAt - newestIn
+        val lagMs = bridgeLagMs(newestIn, newestAt)
         if (delivered(newestIn, newestAt)) {
             // The bridge delivered: nothing to do, and the alarm was a real text.
             // Logged so a review can see the check ran.
@@ -331,8 +397,9 @@ object GoogleLiveness {
         val quiet = !connected || listenDown || silentMs < 0 || silentMs >= QUIET_MS
         val what = if (quiet) "waking the session and fetching" else "fetching"
         LogStore.w(TAG, "Messages notification but no Google message in ${waitedMs / 1000} s " +
-            "(bridge silent ${silentMs / 1000} s, throttled=$isThrottled, newest bridge text " +
-            "${lagMs / 1000} s older): $what " +
+            "(bridge silent ${silentMs / 1000} s, throttled=$isThrottled, " +
+            (if (lagMs == -1L) "no bridge text yet" else "newest bridge text ${lagMs / 1000} s older") +
+            "): $what " +
             "(notifications $count, channel $channelId, category $kind, " +
             "flags 0x${Integer.toHexString(f.flags)}, update=${f.isUpdate}, messages ${f.msgCount}, " +
             "newest ${f.ageMs / 1000} s old)")
