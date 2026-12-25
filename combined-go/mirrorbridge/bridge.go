@@ -184,6 +184,8 @@ func (b *Bridge) handleEvent(evt any) {
 		b.emit("CONVERSATION", e)
 	case *gmproto.UserAlertEvent:
 		b.emit("USER_ALERT", e)
+	case *gmproto.TypingData:
+		b.emit("TYPING", typingEvent(e))
 	case *events.GaiaLoggedOut:
 		// Pairing/session died — Kotlin should prompt a re-pair.
 		b.emit("LOGGED_OUT", `{"reason":"gaia_logged_out"}`)
@@ -197,6 +199,24 @@ func (b *Bridge) handleEvent(evt any) {
 		b.emit("EVENT", fmt.Sprintf(`{"goType":%q,"detail":%q}`,
 			fmt.Sprintf("%T", evt), fmt.Sprintf("%+v", evt)))
 	}
+}
+
+// typingData is the TYPING event: the chat, and whether typing started or
+// stopped. Never who.
+type typingData struct {
+	ConversationID string `json:"conversationID"`
+	Started        bool   `json:"started"`
+}
+
+// typingEvent reads the chat from either field Google puts it in. libgm fills a
+// blank conversationID from the other one for messages and conversations
+// (fillMissingIDs), but not for typing events. VERIFY on a libgm bump.
+func typingEvent(e *gmproto.TypingData) typingData {
+	id := e.GetConversationID()
+	if id == "" {
+		id = e.GetSomeKindOfGroupID().GetConversationID()
+	}
+	return typingData{ConversationID: id, Started: e.GetType() == gmproto.TypingTypes_STARTED_TYPING}
 }
 
 // ---- Pairing: Google-account (Gaia) path -----------------------------------

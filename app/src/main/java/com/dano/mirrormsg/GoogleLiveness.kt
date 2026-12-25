@@ -19,8 +19,8 @@ import kotlin.concurrent.thread
  *    logs' `conn` events for the same changes come from ConnDiag.)
  * 2. The phone's own Messages app is the alarm: when it posts a message
  *    notification and the bridge hasn't delivered that message within the
- *    grace ([graceMs]: [GRACE_MS], or [FAST_MS] while Google throttles its
- *    pushes or just after a check found missed texts), the newest chats are
+ *    grace ([graceMs]: [GRACE_MS], [FAST_MS] just after a check found missed
+ *    texts, none while Google throttles its pushes), the newest chats are
  *    fetched, so a message the session missed still reaches the watch. The
  *    session is woken ([fi.mirrormsg.mirrorbridge.Bridge.wake]) first only
  *    when it is really quiet: the long-poll is down, or nothing came from it
@@ -39,6 +39,12 @@ import kotlin.concurrent.thread
  *    isn't a text (a reaction, [explained]).
  *    A chat already fetched at its current last-message time isn't fetched
  *    again ([fetchNewest]).
+ * 5. While Google throttles its pushes, "stopped typing" still comes at once,
+ *    seconds before the phone's notification. It names the chat, so that chat
+ *    alone is fetched ([ChatChecks], [fetchChat]). The notification's check
+ *    still runs after it, for the chats that send no typing events and for a
+ *    text that wasn't there yet. The two never wait for each other: a request
+ *    the phone doesn't answer takes a minute to give up.
  *
  * Every call is safe from any thread and never throws.
  */
@@ -48,7 +54,7 @@ object GoogleLiveness {
 
     /** How long after the phone's notification the bridge has to deliver. */
     private const val GRACE_MS = 10_000L
-    /** The same while Google throttles its pushes, or just after a check found missed texts. */
+    /** The same just after a check found missed texts. While Google throttles there is none. */
     internal const val FAST_MS = 2_000L
     /** How long after a check that found missed texts the grace stays short. */
     private const val HOT_MS = 5 * 60_000L
@@ -68,11 +74,15 @@ object GoogleLiveness {
     private const val FETCH_CHATS = 3
     private const val FETCH_MESSAGES = 5L
 
+    /** The status of a picture the phone hasn't finished downloading. */
+    private const val DOWNLOADING = "INCOMING_AUTO_DOWNLOADING"
+
     /** Code words the `gwake` event carries, for the diagnostic logs' word list. */
     val WORDS: List<String> = listOf("gwake", "reconnect", "active", "failed", "waitedMs",
         "silentMs", "wakeMs", "delivered", "fetched", "added", "skipped", "unstored", "gapMs",
         "empty", "gnotif", "why", "channel", "category", "flags", "update", "msgs", "ageS",
-        "none", "throttled", "had", "lagMs", "foundLate", "glate", "ageMs", "texts")
+        "none", "throttled", "had", "lagMs", "foundLate", "glate", "ageMs", "texts",
+        "notif", "fetchMs", "waiting", ChatChecks.TYPING, ChatChecks.PICTURE)
 
     @Volatile private var lastEventAt = 0L     // elapsedRealtime of the bridge's last event
     /** Wall-clock ms of the newest incoming message the bridge delivered. */
@@ -99,7 +109,13 @@ object GoogleLiveness {
     /** Per chat, the list's last-message time already fetched by a check. */
     private val fetchedAt = ConcurrentHashMap<String, Long>()
 
+    /** The chats to fetch by name; [fetchingChats] while a thread does it (guarded by `this`). */
+    private val chats = ChatChecks()
+    private var fetchingChats = false
+
     private val handler by lazy { Handler(Looper.getMainLooper()) }
+    private val checkRun = Runnable { check() }
+    private val chatsRun = Runnable { fetchDueChats() }
 
     // libgm events (forwarded as EVENT with their Go type) that are state changes.
     private val STATES = setOf(
@@ -119,9 +135,16 @@ object GoogleLiveness {
                 noteMessage(jsonPayload)
                 return
             }
+            if (eventType == "TYPING") {
+                noteTyping(jsonPayload, now)
+                return
+            }
             val state = stateOf(eventType, jsonPayload) ?: return
             when (state) {
-                "Alert_PUSH_THROTTLE_STARTED" -> throttledUntil = now + THROTTLE_MAX_MS
+                "Alert_PUSH_THROTTLE_STARTED" -> {
+                    if (!throttled(now)) chats.unpause()
+                    throttledUntil = now + THROTTLE_MAX_MS
+                }
                 "Alert_PUSH_THROTTLE_ENDED" -> throttledUntil = 0L
                 in DOWN -> listenDown = true
                 in UP -> listenDown = false
@@ -136,7 +159,17 @@ object GoogleLiveness {
         val m = JSONObject(jsonPayload)
         if (isMine(m)) return
         val at = toMs(m.optString("timestamp").toLongOrNull() ?: 0L)
-        if (at > newestInAt) newestInAt = at
+        if (at > newestInAt) {
+            newestInAt = at
+            chats.unpause()
+        }
+    }
+
+    /** Someone started or stopped typing. Only "stopped" during a throttle does anything. */
+    private fun noteTyping(jsonPayload: String, now: Long) {
+        if (!throttled(now)) return
+        val t = JSONObject(jsonPayload)
+        if (chats.typing(t.optString("conversationID"), t.optBoolean("started"), true, now)) armChats()
     }
 
     private fun stateOf(eventType: String, jsonPayload: String): String? = when (eventType) {
@@ -188,7 +221,7 @@ object GoogleLiveness {
                 if (checkPending || waking) return
                 checkPending = true
             }
-            handler.postDelayed({ check() }, graceMs(throttled(now), now < hotUntil))
+            handler.postDelayed(checkRun, graceMs(throttled(now), now < hotUntil))
         } catch (_: Throwable) {
         }
     }
@@ -220,7 +253,7 @@ object GoogleLiveness {
 
     /** How long the bridge gets after a notification before the check. */
     internal fun graceMs(throttled: Boolean, hot: Boolean): Long =
-        if (throttled || hot) FAST_MS else GRACE_MS
+        if (throttled) 0L else if (hot) FAST_MS else GRACE_MS
 
     /** The gap a wake keeps from the last one: doubles with each wake in a row that found nothing. */
     internal fun wakeGapMs(empty: Int): Long =
@@ -288,7 +321,7 @@ object GoogleLiveness {
             }
             LogStore.i(TAG, "Messages notification with no bridge message; checked ${sinceWake / 1000} s ago, " +
                 "checking again in ${(left + 999) / 1000} s")
-            handler.postDelayed({ check() }, left)
+            handler.postDelayed(checkRun, left)
             return
         }
         val b = Mirror.bridge ?: run { clearPending(); return }
@@ -323,14 +356,14 @@ object GoogleLiveness {
     private fun afterWake() {
         val now = SystemClock.elapsedRealtime()
         val waited = synchronized(this) {
-            if (pendingCount == 0 || checkPending) null
+            if (pendingCount == 0 || checkPending || waking) null
             else {
                 checkPending = true
                 now - pendingPostedAt
             }
         } ?: return
         val grace = graceMs(throttled(now), now < hotUntil)
-        handler.postDelayed({ check() }, maxOf(0L, grace - waited))
+        handler.postDelayed(checkRun, maxOf(0L, grace - waited))
     }
 
     private fun wake(
@@ -370,7 +403,10 @@ object GoogleLiveness {
         // the next text would wait for it.
         val found = wasDelivered || r.wasStored || added > 0 || r.wasExplained
         emptyWakes = emptyAfter(emptyWakes, found)
-        if (added > 0) hotUntil = SystemClock.elapsedRealtime() + HOT_MS
+        if (added > 0) {
+            hotUntil = SystemClock.elapsedRealtime() + HOT_MS
+            chats.unpause()
+        }
         val emptyCount = emptyWakes
         LogStore.i(TAG, "Google wake: $how in $wakeMs ms; delivered meanwhile=$wasDelivered, " +
             "chats fetched=$fetchedCount, messages new=$added, already had it=${r.wasStored}, " +
@@ -378,12 +414,94 @@ object GoogleLiveness {
             "notification was for it=${r.wasExplained}, " +
             "found late=${r.lateCount}; empty checks in a row=$emptyCount, " +
             "next gap ${gapMs(emptyCount) / 1000} s")
-        Diag.event("gwake", "how" to how, "waitedMs" to waitedMs, "silentMs" to silentMs,
+        Diag.event("gwake", "why" to "notif", "how" to how, "waitedMs" to waitedMs, "silentMs" to silentMs,
             "wakeMs" to wakeMs, "delivered" to wasDelivered, "fetched" to fetchedCount,
             "added" to added, "skipped" to r.skippedCount, "unstored" to r.unstoredCount,
             "gapMs" to gapMs, "empty" to emptyCount, "throttled" to isThrottled, "had" to r.wasStored,
             "lagMs" to lagMs, "texts" to count, "foundLate" to r.lateCount, *f.fields(),
             worthy = true)
+    }
+
+    /** Runs [fetchDueChats] when the next chat is due. */
+    private fun armChats() {
+        synchronized(this) {
+            if (fetchingChats) return      // armed again when that ends
+            val at = chats.nextAt() ?: return
+            handler.removeCallbacks(chatsRun)
+            handler.postDelayed(chatsRun, maxOf(0L, at - SystemClock.elapsedRealtime()))
+        }
+    }
+
+    private fun fetchDueChats() {
+        val due = synchronized(this) {
+            if (fetchingChats) return
+            chats.take(SystemClock.elapsedRealtime()).also { fetchingChats = it.isNotEmpty() }
+        }
+        if (due.isEmpty()) {
+            armChats()
+            return
+        }
+        thread(name = "google-chats") {
+            try {
+                for (d in due) fetchChat(d)
+            } catch (e: Throwable) {
+                LogStore.e(TAG, "Google chat check failed", e)
+            } finally {
+                synchronized(this) { fetchingChats = false }
+                armChats()
+            }
+        }
+    }
+
+    /**
+     * One chat's newest messages, for [d]'s reason. One that finds nothing leaves
+     * the notification checks' back-off as it is; one that finds a text ends it.
+     */
+    private fun fetchChat(d: ChatChecks.Due) {
+        val ctx: Context = Mirror.appContext ?: return
+        val b = Mirror.bridge ?: return
+        val kind = d.why
+        val stored = MessageStore.newestTimestamp(ctx, d.chat)
+        // Nothing stored to compare with: older texts would alert as new ones.
+        // The notification's check fetches the chat once a text really came.
+        if (stored == 0L) return
+        val isThrottled = throttled(SystemClock.elapsedRealtime())
+        val t0 = SystemClock.elapsedRealtime()
+        val got = try {
+            ingest(d.chat, stored, b.fetchMessages(d.chat, FETCH_MESSAGES, ""))
+        } catch (e: Exception) {
+            LogStore.w(TAG, "Google $kind check: fetch failed: ${Pii.err(e.message)}")
+            null
+        }
+        val waitedMs = t0 - d.askedAt
+        val fetchMs = SystemClock.elapsedRealtime() - t0
+        val added = got?.added ?: 0
+        val ageMs = got?.newestAgeMs ?: -1L
+        val isWaiting = got?.waiting ?: false
+        // By what the store kept: an item it never keeps is "new" in every fetch.
+        val wasFound = got != null && MessageStore.newestTimestamp(ctx, d.chat) > stored
+        if (wasFound) {
+            chats.unpause()
+            synchronized(this) {
+                emptyWakes = 0
+                hotUntil = SystemClock.elapsedRealtime() + HOT_MS
+                // A notification's check the back-off put off doesn't wait for it now.
+                if (checkPending) {
+                    checkPending = false
+                    handler.removeCallbacks(checkRun)
+                }
+            }
+            afterWake()
+        } else if (kind == ChatChecks.TYPING) {
+            chats.typingFoundNothing()
+        }
+        LogStore.i(TAG, "Google $kind check: fetched after $waitedMs ms in $fetchMs ms " +
+            "(throttled=$isThrottled); messages new=$added, stored=$wasFound, " +
+            "newest $ageMs ms old, picture still downloading=$isWaiting")
+        Diag.event("gwake", "why" to kind, "waitedMs" to waitedMs, "fetchMs" to fetchMs,
+            "fetched" to if (got == null) 0 else 1, "added" to added, "ageMs" to ageMs,
+            "waiting" to isWaiting, "foundLate" to (got?.lateCount ?: 0), "throttled" to isThrottled,
+            worthy = wasFound, carry = !wasFound)
     }
 
     /** What a check's fetch did. */
@@ -438,37 +556,22 @@ object GoogleLiveness {
             if (last != 0L && last <= stored) {
                 // The newest chat already holds the notification's text: the app had it.
                 if (i == 0 && delivered(toMs(last), notifNewestAt)) had = true
-                continue
-            }
-            if (last != 0L && fetchedAt[id] == last) {
+                // Unless what it holds is a picture's first stage: look again now.
+                if (!chats.takePicture(id)) continue
+            } else if (last != 0L && fetchedAt[id] == last) {
                 skipped++
                 if (explained(last, stored, notifNewestAt)) forLastItem = true
                 continue
             }
-            val msgs = try {
-                JSONObject(b.fetchMessages(id, FETCH_MESSAGES, "")).optJSONArray("messages")
+            val got = try {
+                ingest(id, stored, b.fetchMessages(id, FETCH_MESSAGES, ""))
             } catch (e: Exception) {
                 LogStore.w(TAG, "Google wake: fetch failed: ${Pii.err(e.message)}")
                 null
             } ?: continue
             fetched++
-            val list = (0 until msgs.length()).mapNotNull { msgs.optJSONObject(it) }
-                .sortedBy { it.optString("timestamp").toLongOrNull() ?: 0L }
-            val nowWall = System.currentTimeMillis()
-            for (m in list) {
-                val ts = m.optString("timestamp").toLongOrNull() ?: 0L
-                if (ts > stored) {
-                    added++
-                    val ageMs = nowWall - toMs(ts)
-                    if (ageMs > FOUND_LATE_MS && !isMine(m)) {
-                        foundLate++
-                        LogStore.w(TAG, "Google wake: missed, found late: a text ${ageMs / 60_000} min " +
-                            "old that the session never delivered (too old to alert)")
-                        Diag.event("glate", "ageMs" to ageMs, worthy = true)
-                    }
-                }
-                LiveRouter.ingestLiveMessage("google", m.toString())
-            }
+            added += got.added
+            foundLate += got.lateCount
             if (last != 0L) {
                 fetchedAt[id] = last
                 val kept = MessageStore.newestTimestamp(ctx, id)
@@ -478,6 +581,53 @@ object GoogleLiveness {
         }
         if (fetchedAt.size > 64) fetchedAt.clear()   // only the newest few chats matter
         return Fetch(fetched, added, skipped, unstored, had, forLastItem, foundLate)
+    }
+
+    /** What a chat's fetched messages held. */
+    private class Got(
+        val added: Int,          // messages newer than the stored newest
+        val lateCount: Int,      // incoming ones among them too old to alert
+        val newestAgeMs: Long,   // how old the newest incoming one among them was; -1 none
+        val waiting: Boolean,    // a picture is still downloading: the chat is fetched again
+    )
+
+    /**
+     * Hands a chat's fetched messages ([json], libgm's answer) to the live path,
+     * oldest first. [stored] is the chat's newest stored time before the fetch.
+     * Null when the answer has no messages.
+     */
+    private fun ingest(chat: String, stored: Long, json: String): Got? {
+        val msgs = JSONObject(json).optJSONArray("messages") ?: return null
+        val list = (0 until msgs.length()).mapNotNull { msgs.optJSONObject(it) }
+            .sortedBy { it.optString("timestamp").toLongOrNull() ?: 0L }
+        val nowWall = System.currentTimeMillis()
+        var added = 0
+        var late = 0
+        var newestAgeMs = -1L
+        var waiting = false
+        for (m in list) {
+            val ts = m.optString("timestamp").toLongOrNull() ?: 0L
+            if (ts > stored) {
+                added++
+                val ageMs = nowWall - toMs(ts)
+                if (!isMine(m)) {
+                    newestAgeMs = maxOf(0L, ageMs)
+                    if (ageMs > FOUND_LATE_MS) {
+                        late++
+                        LogStore.w(TAG, "Google wake: missed, found late: a text ${ageMs / 60_000} min " +
+                            "old that the session never delivered (too old to alert)")
+                        Diag.event("glate", "ageMs" to ageMs, worthy = true)
+                    }
+                }
+            }
+            LiveRouter.ingestLiveMessage("google", m.toString())
+            if (m.optJSONObject("messageStatus")?.optString("status") == DOWNLOADING &&
+                chats.pictureWaiting(chat, m.optString("messageID"), SystemClock.elapsedRealtime())) {
+                waiting = true
+            }
+        }
+        if (waiting) armChats()
+        return Got(added, late, newestAgeMs, waiting)
     }
 
     /** LiveRouter's tolerant read of a message's direction. */
