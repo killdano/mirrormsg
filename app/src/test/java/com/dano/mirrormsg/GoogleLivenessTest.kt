@@ -116,9 +116,10 @@ class GoogleLivenessTest {
     }
 
     @Test
-    fun theGraceIsShortWhileGoogleThrottles() {
+    fun thereIsNoGraceWhileGoogleThrottles() {
         assertEquals(10_000L, GoogleLiveness.graceMs(throttled = false, hot = false))
-        assertEquals(GoogleLiveness.FAST_MS, GoogleLiveness.graceMs(throttled = true, hot = false))
+        assertEquals(0L, GoogleLiveness.graceMs(throttled = true, hot = false))
+        assertEquals(0L, GoogleLiveness.graceMs(throttled = true, hot = true))
         assertEquals(GoogleLiveness.FAST_MS, GoogleLiveness.graceMs(throttled = false, hot = true))
     }
 

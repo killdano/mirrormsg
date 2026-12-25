@@ -94,9 +94,9 @@ object LiveRouter {
             // Only store messages that are complete (have content or media).
             val infos = m.optJSONArray("messageInfo")
             if (infos == null || infos.length() == 0) return
-            MessageStore.mergeOne(ctx, convoId, m)
-            val changed = MessageStore.lastMergeChanged
-            val added = MessageStore.lastMergeAdded
+            val merged = MessageStore.mergeOne(ctx, convoId, m)
+            val changed = merged.changed
+            val added = merged.added
 
             // Google Messages embeds the full current reaction set (RCS tapbacks) on
             // every message update. Apply it to the source-agnostic ReactionStore as
