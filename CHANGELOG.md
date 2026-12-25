@@ -4,6 +4,8 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+- A reaction in a Google Messages chat no longer makes the next text wait up to two minutes when Google slows its delivery.
+
 ## 1.5.2 (2026-12-23)
 
 - Google Messages sign-in now handles an extra security check before showing the pairing emoji.

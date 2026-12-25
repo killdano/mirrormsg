@@ -90,6 +90,32 @@ class GoogleLivenessTest {
     }
 
     @Test
+    fun aReactionsNotificationIsExplainedByTheChatsLastItem() {
+        val reactedAt = now * 1000             // libgm's microseconds
+        val lastText = reactedAt - 600_000_000L
+        // The fetch leaves the store at the last text: the newest item isn't one.
+        assertTrue(GoogleLiveness.explained(reactedAt, lastText, now))
+        assertTrue(GoogleLiveness.explained(reactedAt, lastText, now + GoogleLiveness.MATCH_MS))
+        // A text the fetch stored is counted as found, not as this.
+        assertFalse(GoogleLiveness.explained(reactedAt, reactedAt, now))
+        // An older reaction doesn't account for a newer notification.
+        assertFalse(GoogleLiveness.explained(reactedAt, lastText, now + GoogleLiveness.MATCH_MS + 1))
+        // A chat with no last-message time says nothing.
+        assertFalse(GoogleLiveness.explained(0L, 0L, now))
+    }
+
+    @Test
+    fun aReactionsNotificationLeavesNoGapForTheNextText() {
+        val reaction = GoogleLiveness.explained(now * 1000, (now - 600_000L) * 1000, now)
+        assertEquals(0L, GoogleLiveness.gapMs(GoogleLiveness.emptyAfter(0, reaction)))
+        // Nor does one that comes during the back-off of an earlier empty check.
+        assertEquals(0L, GoogleLiveness.gapMs(GoogleLiveness.emptyAfter(2, reaction)))
+        // A check nothing accounts for still backs off.
+        assertEquals(120_000L, GoogleLiveness.gapMs(GoogleLiveness.emptyAfter(0, found = false)))
+        assertEquals(240_000L, GoogleLiveness.gapMs(GoogleLiveness.emptyAfter(1, found = false)))
+    }
+
+    @Test
     fun theGraceIsShortWhileGoogleThrottles() {
         assertEquals(10_000L, GoogleLiveness.graceMs(throttled = false, hot = false))
         assertEquals(GoogleLiveness.FAST_MS, GoogleLiveness.graceMs(throttled = true, hot = false))

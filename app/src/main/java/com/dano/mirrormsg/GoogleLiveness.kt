@@ -34,7 +34,9 @@ import kotlin.concurrent.thread
  * 4. A counted notification is never dropped: one that comes while a check is
  *    waiting or running is folded into the next check, and one inside the
  *    back-off gap is checked when the gap ends. Only checks that found nothing
- *    keep a gap from the last one ([gapMs]); one that found messages keeps none.
+ *    keep a gap from the last one ([gapMs]); one that found messages keeps none,
+ *    and neither does one whose notification was for a chat's newest item that
+ *    isn't a text (a reaction, [explained]).
  *    A chat already fetched at its current last-message time isn't fetched
  *    again ([fetchNewest]).
  *
@@ -235,6 +237,19 @@ object GoogleLiveness {
     internal fun delivered(newestIn: Long, notifNewestAt: Long): Boolean =
         newestIn > 0L && newestIn >= notifNewestAt - MATCH_MS
 
+    /**
+     * Was the notification for a chat's last item that the store doesn't keep?
+     * A reaction posts a notification like a text's and moves the chat's
+     * last-message time, but brings no new message. Only an item as new as the
+     * notification counts ([delivered]). [last] (the chat list's) and [stored]
+     * (the store's newest, after the chat was fetched at [last]) are libgm's times.
+     */
+    internal fun explained(last: Long, stored: Long, notifNewestAt: Long): Boolean =
+        last > stored && delivered(toMs(last), notifNewestAt)
+
+    /** Checks in a row that found nothing, after one more check. */
+    internal fun emptyAfter(before: Int, found: Boolean): Int = if (found) 0 else before + 1
+
     /** libgm's microseconds (or ms) to ms. */
     internal fun toMs(ts: Long): Long = if (ts > 1_000_000_000_000_000L) ts / 1000 else ts
 
@@ -351,13 +366,16 @@ object GoogleLiveness {
         val wasDelivered = deliveredFirst || delivered(newestInAt, newestAt)
         val fetchedCount = r.fetched
         val added = r.added
-        val found = wasDelivered || r.wasStored || added > 0
-        emptyWakes = if (found) 0 else emptyWakes + 1
+        // A notification the fetch accounts for (a reaction) starts no back-off:
+        // the next text would wait for it.
+        val found = wasDelivered || r.wasStored || added > 0 || r.wasExplained
+        emptyWakes = emptyAfter(emptyWakes, found)
         if (added > 0) hotUntil = SystemClock.elapsedRealtime() + HOT_MS
         val emptyCount = emptyWakes
         LogStore.i(TAG, "Google wake: $how in $wakeMs ms; delivered meanwhile=$wasDelivered, " +
             "chats fetched=$fetchedCount, messages new=$added, already had it=${r.wasStored}, " +
             "chats already fetched=${r.skippedCount}, last item not kept=${r.unstoredCount}, " +
+            "notification was for it=${r.wasExplained}, " +
             "found late=${r.lateCount}; empty checks in a row=$emptyCount, " +
             "next gap ${gapMs(emptyCount) / 1000} s")
         Diag.event("gwake", "how" to how, "waitedMs" to waitedMs, "silentMs" to silentMs,
@@ -375,6 +393,7 @@ object GoogleLiveness {
         val skippedCount: Int = 0,   // chats skipped: already fetched at this last-message time
         val unstoredCount: Int = 0,  // chats whose last item the store still doesn't have after the fetch
         val wasStored: Boolean = false, // the newest chat was already stored up to the notification's text
+        val wasExplained: Boolean = false, // the notification was for a last item the store doesn't keep
         val lateCount: Int = 0,      // incoming messages new to the store but too old to alert
     )
 
@@ -388,6 +407,8 @@ object GoogleLiveness {
      * a re-sync the live path skips), so its stored newest can stay older than
      * the list's last-message time for good: a chat already fetched at that same
      * time is skipped until the time changes, and counted as `unstored` once.
+     * When such an item is as new as the notification, it's what the
+     * notification was for ([explained]).
      *
      * A fetched incoming message new to the store but older than LiveRouter's
      * recency gate (a text the session missed for hours) doesn't alert; it is
@@ -406,6 +427,7 @@ object GoogleLiveness {
         var skipped = 0
         var unstored = 0
         var had = false
+        var forLastItem = false
         var foundLate = 0
         for (i in 0 until minOf(convos.length(), FETCH_CHATS)) {
             val c = convos.optJSONObject(i) ?: continue
@@ -420,6 +442,7 @@ object GoogleLiveness {
             }
             if (last != 0L && fetchedAt[id] == last) {
                 skipped++
+                if (explained(last, stored, notifNewestAt)) forLastItem = true
                 continue
             }
             val msgs = try {
@@ -448,11 +471,13 @@ object GoogleLiveness {
             }
             if (last != 0L) {
                 fetchedAt[id] = last
-                if (MessageStore.newestTimestamp(ctx, id) < last) unstored++
+                val kept = MessageStore.newestTimestamp(ctx, id)
+                if (kept < last) unstored++
+                if (explained(last, kept, notifNewestAt)) forLastItem = true
             }
         }
         if (fetchedAt.size > 64) fetchedAt.clear()   // only the newest few chats matter
-        return Fetch(fetched, added, skipped, unstored, had, foundLate)
+        return Fetch(fetched, added, skipped, unstored, had, forLastItem, foundLate)
     }
 
     /** LiveRouter's tolerant read of a message's direction. */
