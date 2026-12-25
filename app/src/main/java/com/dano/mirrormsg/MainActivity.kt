@@ -144,6 +144,7 @@ class MainActivity : Activity() {
                     LogStore.e(TAG, "Session died — clearing saved session.")
                     prefs.edit().remove(PREF_SESSION).apply()
                 }
+                "TYPING" -> { /* GoogleLiveness took it; never logged */ }
                 else -> {
                     LogStore.d(TAG, "$eventType ${Pii.msg(jsonPayload)}")
                     // The Settings event (gmproto.Settings) fires on every connect
