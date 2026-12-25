@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Message cards in map apps no longer wait for the phone to download a contact photo.
+
 <!-- One line per user-visible change, in plain words. -->
 
 - A reaction in a Google Messages chat no longer makes the next text wait up to two minutes when Google slows its delivery.
