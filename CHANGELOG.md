@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- One line per user-visible change, in plain words. -->
+- Older WhatsApp pictures and clips can load again when the original link expires.
 
 - A reaction in a Google Messages chat no longer makes the next text wait up to two minutes when Google slows its delivery.
 - Google Messages texts reach the watch sooner while Google slows its delivery.

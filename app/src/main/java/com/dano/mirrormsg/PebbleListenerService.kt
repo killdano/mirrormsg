@@ -4150,11 +4150,24 @@ class PebbleListenerService : BasePebbleListenerService() {
         } else if (mediaID.startsWith(CLIP_PREFIX)) {
             LogStore.i(TAG, "Still of a clip for msg $msgIdx (full=$full w=${Pii.num(maxW)})")
             val id = mediaID.removePrefix(CLIP_PREFIX)
-            val bytes = Clips.clipBytes(applicationContext, id) { f -> mediaToFile(svc, id, decryptionKeyB64, f) }
-            val env = if (bytes != null)
-                MediaUrls.stillFromBytes(applicationContext, bytes, maxW, maxH, maxBytes, q) else ""
-            val d = if (env.isNotEmpty()) JSONObject(env).optJSONObject("data") else null
-            d?.toString() ?: ""
+            var reason = "Clip download failed"
+            val bytes = Clips.clipBytes(applicationContext, id) { file ->
+                if (svc is WhatsAppService && !MediaUrls.isHttp(id)) {
+                    try {
+                        svc.downloadClipToFile(id, file.path)
+                    } catch (e: Exception) {
+                        reason = e.message ?: "Clip download failed"
+                        false
+                    }
+                } else mediaToFile(svc, id, decryptionKeyB64, file)
+            }
+            if (bytes == null) {
+                JSONObject().put("error", reason).toString()
+            } else {
+                val env = MediaUrls.stillFromBytes(applicationContext, bytes, maxW, maxH, maxBytes, q)
+                val data = if (env.isNotEmpty()) JSONObject(env).optJSONObject("data") else null
+                data?.toString() ?: JSONObject().put("error", "Clip preview could not be decoded").toString()
+            }
         } else if (mediaID.isNotEmpty()) {
             LogStore.i(TAG, "Downloading image for msg $msgIdx, mediaID=$mediaID (full=$full w=${Pii.num(maxW)} cur=$curBudget max=$maxBudget)")
             val r = svc.downloadImage(
@@ -4662,23 +4675,12 @@ class PebbleListenerService : BasePebbleListenerService() {
                         true, maxW, maxH, maxBytes, q, curBudget, maxBudget)
                 }
             }
-            // DIAGNOSTIC: capture the raw scaler return BEFORE parsing, so an
-            // empty/null/non-JSON return is visible too (JSONObject() would
-            // otherwise throw before we could log what came back).
-            if (resultJson.isEmpty() || !resultJson.trimStart().startsWith("{")) {
-                LogStore.e(TAG, "IMG SCALER returned non-JSON for msg $msgIdx — len=${resultJson.length} raw='${Pii.err(resultJson.take(200))}'")
-            }
-            val result = JSONObject(resultJson)
-            // DIAGNOSTIC: the scaler is expected to return {w,h,pixels,fmt,palette}.
-            // When it instead returns an error object (or empty), the getInt("w")
-            // below throws a cryptic "No value for w". Surface what the bridge
-            // actually returned, and the error field if present, so the real cause
-            // (download/decode/decrypt failure vs. account issue) is visible in the
-            // exported log. Truncated so base64 pixel data can't flood the log.
-            if (!result.has("w")) {
-                val errField = result.optString("error", "")
-                val preview = if (resultJson.length > 300) resultJson.substring(0, 300) + "…(${resultJson.length} chars)" else resultJson
-                LogStore.e(TAG, "IMG SCALER returned no 'w' for msg $msgIdx — error='${Pii.err(errField)}' raw=${Pii.err(preview)}")
+            val result = if (resultJson.trimStart().startsWith("{")) JSONObject(resultJson) else null
+            if (result == null || !result.has("w")) {
+                val reason = result?.optString("error")?.takeIf { it.isNotBlank() } ?: "No image returned"
+                LogStore.w(TAG, "Preview unavailable for msg $msgIdx: ${Pii.err(reason)}")
+                sendImgNone(convoId, msgIdx, full, item)
+                return@withLock
             }
             val w = result.getInt("w"); val h = result.getInt("h")
             val pixels = Base64.decode(result.getString("pixels"), Base64.DEFAULT)
