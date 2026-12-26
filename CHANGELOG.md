@@ -6,6 +6,7 @@
 
 - Pictures from Reddit links reach the watch about a second sooner when Reddit keeps turning the phone down.
 - Google Messages texts reach the watch sooner while Google slows its delivery.
+- Marking a chat read from the watch is more dependable: it always marks the chat you're in, covers every unread WhatsApp message and encrypted Messenger chats, and tries again when the network was still reconnecting.
 
 ## 1.5.3 (2026-12-27)
 
