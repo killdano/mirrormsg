@@ -1292,6 +1292,10 @@ object Schema {
                                        // viewed) stays honest after a back-out.
                                        // Fire-and-forget + idempotent; a drop self-heals
                                        // on the next thread open or watchapp close.
+    val KEY_THREAD_BACK: UInt = 166u   // watch->phone: the app is in front again with a chat
+                                       // still up: that chat's thread token. The watch kept
+                                       // the app behind another one, which is a close and an
+                                       // open here, so no chat is open: this one is again.
 
     val KEY_IMG_START: UInt  = 30u
     val KEY_IMG_SEQ: UInt    = 31u
