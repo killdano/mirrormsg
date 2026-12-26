@@ -3951,41 +3951,89 @@ func (b *Bridge) SendReaction(threadKey, targetMsgId string, targetFromMe bool, 
 	return string(out), nil
 }
 
-// MarkThreadRead marks a thread read on Facebook up to its latest activity.
-// Messenger marks read by a WATERMARK TIMESTAMP (ms), not by message id, so the
-// messageID the caller passes is intentionally unused here — we mark the whole
-// thread read as of its newest known activity. That timestamp is the same
-// LastActivityTimestampMs we already capture per thread (threadActivity); if we
-// have no entry yet, "now" is a safe watermark (you're looking at the thread, so
-// everything up to now is read). Runs the messagix ThreadMarkReadTask through the
-// same ExecuteTasks path sendCookieText/sendCookieReaction use.
-func (b *Bridge) MarkThreadRead(threadKey, messageID string) (string, error) {
+// fbReadMsg is one message a read mark covers: its id, time (ms) and sender's id.
+type fbReadMsg struct {
+	ID     string `json:"id"`
+	Ts     int64  `json:"ts"`
+	Sender string `json:"sender"`
+}
+
+// readTargets splits what a read mark covers by how Messenger takes it, as upstream
+// (mautrix-meta) does. Ordinary messages (mid. ids) are marked by one time for the
+// whole thread: watermark, the newest one's (0: none here). Encrypted messages take a
+// receipt naming each message, one per sender in a group; a 1:1 chat's go under the
+// empty JID. A group message whose sender isn't known can't be named and is left out.
+// The phone's own ids (seed_…, fb_…: no id came) only have a time, so they count for an
+// ordinary chat (e2ee false) and not for an encrypted one.
+func readTargets(msgs []fbReadMsg, e2ee, group bool) (watermark int64, receipts map[waTypes.JID][]waTypes.MessageID) {
+	receipts = make(map[waTypes.JID][]waTypes.MessageID)
+	for _, m := range msgs {
+		own := strings.HasPrefix(m.ID, "fb_") || strings.HasPrefix(m.ID, "seed_")
+		if strings.HasPrefix(m.ID, "mid.") || (own && !e2ee) {
+			watermark = max(watermark, m.Ts)
+			continue
+		}
+		if own || m.ID == "" {
+			continue
+		}
+		var sender waTypes.JID
+		if group {
+			if m.Sender == "" {
+				continue
+			}
+			sender = waTypes.NewJID(m.Sender, waTypes.MessengerServer)
+		}
+		receipts[sender] = append(receipts[sender], waTypes.MessageID(m.ID))
+	}
+	return watermark, receipts
+}
+
+// MarkMessagesRead marks a thread read on Messenger. msgsJSON is the other people's
+// messages the mark covers, oldest first: [{"id","ts","sender"}]. Returns {"ok":true},
+// also when there was nothing to mark.
+func (b *Bridge) MarkMessagesRead(threadKey, msgsJSON string) (string, error) {
 	tk, err := parseInt64(threadKey)
 	if err != nil {
 		return "", fmt.Errorf("bad thread key %q: %w", threadKey, err)
 	}
-	b.mu.Lock()
-	client := b.client
-	b.mu.Unlock()
-	if client == nil {
-		return "", fmt.Errorf("messagix client not connected")
+	var msgs []fbReadMsg
+	if err := json.Unmarshal([]byte(msgsJSON), &msgs); err != nil {
+		return "", fmt.Errorf("bad messages: %w", err)
 	}
-	b.taMu.Lock()
-	watermark := b.threadActivity[tk]
-	b.taMu.Unlock()
-	if watermark == 0 {
-		watermark = time.Now().UnixMilli()
+	jid, isE2EE := b.e2eeJIDFor(tk)
+	watermark, receipts := readTargets(msgs, isE2EE, isE2EE && jid.Server == waTypes.GroupServer)
+	if watermark > 0 {
+		b.mu.Lock()
+		client := b.client
+		b.mu.Unlock()
+		if client == nil {
+			return "", fmt.Errorf("messagix client not connected")
+		}
+		if _, err := client.ExecuteTasks(b.ctx, &socket.ThreadMarkReadTask{
+			ThreadId:            tk,
+			LastReadWatermarkTs: watermark,
+			SyncGroup:           1,
+		}); err != nil {
+			return "", fmt.Errorf("ExecuteTasks(markRead): %w", err)
+		}
 	}
-	_, err = client.ExecuteTasks(b.ctx, &socket.ThreadMarkReadTask{
-		ThreadId:            tk,
-		LastReadWatermarkTs: watermark,
-		SyncGroup:           1,
-	})
-	if err != nil {
-		return "", fmt.Errorf("ExecuteTasks(markRead): %w", err)
+	if len(receipts) > 0 {
+		if !isE2EE {
+			return "", fmt.Errorf("encrypted messages in a thread with no encrypted address")
+		}
+		b.e2eeMu.Lock()
+		client := b.e2eeClient
+		b.e2eeMu.Unlock()
+		if client == nil {
+			return "", fmt.Errorf("e2ee client not connected")
+		}
+		for sender, ids := range receipts {
+			if err := client.MarkRead(b.ctx, ids, time.Now(), jid, sender); err != nil {
+				return "", fmt.Errorf("MarkRead: %w", err)
+			}
+		}
 	}
-	out, _ := json.Marshal(map[string]int64{"threadId": tk, "watermarkTs": watermark})
-	return string(out), nil
+	return `{"ok":true}`, nil
 }
 
 // SendReply sends a text message that quotes (replies to) a specific target message

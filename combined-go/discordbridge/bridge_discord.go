@@ -1150,8 +1150,8 @@ func (b *Bridge) OpenPerson(userID string) string {
 // via ChannelMessageAck. A Discord "conversation" is a channel — DM, group DM, or
 // guild text channel — all acked the same way, so no guild/DM split is needed.
 // Read state is per-channel with the ack'd message as the high-water mark, so
-// acking the newest message clears the channel's unread + mention badge. The
-// empty lastToken is the standard one-shot ack (no continuation).
+// acking the newest message clears the channel's unread + mention badge. Without
+// an ack token (null, not ""), as Discord's own client and upstream send it.
 func (b *Bridge) MarkThreadRead(conversationID, messageID string) string {
 	channelID := strings.TrimPrefix(conversationID, convoIDPrefix)
 	if channelID == conversationID || channelID == "" {
@@ -1166,7 +1166,7 @@ func (b *Bridge) MarkThreadRead(conversationID, messageID string) string {
 	if s == nil {
 		return b.fail("not started")
 	}
-	if _, err := s.ChannelMessageAck(channelID, messageID, ""); err != nil {
+	if _, err := s.ChannelMessageAckNoToken(channelID, messageID); err != nil {
 		return b.fail(err.Error())
 	}
 	bs, _ := json.Marshal(map[string]interface{}{"ok": true, "channelID": channelID, "messageID": messageID})

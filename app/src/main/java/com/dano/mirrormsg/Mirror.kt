@@ -1277,10 +1277,11 @@ object Schema {
     val KEY_MSG_PAGE: UInt        = 72u // phone->watch (OP_MSG): which page this push is;
                                         // the watch syncs its page authoritatively from it.
     val KEY_MSG_MORE_OLDER: UInt  = 73u // phone->watch (OP_MSG): 1 if older messages exist
+                                        // before this page (drives the watch's up-arrow).
     // 74 is NOT free: the watch defines it as KEY_LICENSED (PKJS->watch entitlement
     // status on the watch/PKJS side). Never assign 74 phone-side.
-    val KEY_MARK_THREAD_READ: UInt = 75u // watch->phone: mark this convo read
-                                        // before this page (drives the watch's up-arrow).
+    val KEY_MARK_THREAD_READ: UInt = 75u // watch->phone: its chat is on screen: mark it read
+                                        // (its row; a newer watch adds KEY_DRAFT_TOK, its token)
     val KEY_THREAD_CLOSED: UInt = 90u  // watch->phone: the message-list window left the
                                        // watch's window stack (back to the convo list,
                                        // account switch, or app exit). Payload always 0.

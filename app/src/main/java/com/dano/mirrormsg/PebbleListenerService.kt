@@ -61,15 +61,6 @@ class PebbleListenerService : BasePebbleListenerService() {
     private val thumbWarmGate = Semaphore(THUMB_WARM_PARALLEL)
     private val thumbWarmJobs = java.util.Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
 
-    // Idempotency guard for KEY_MARK_THREAD_READ. The watch fires that key on
-    // EVERY appearance of a thread (including reply-overlay close onto an already-
-    // visible thread), so we get duplicates by design. markRead is itself a no-op
-    // on an already-read thread, but this skips the redundant network round-trip:
-    // remember the last "convoId:newestMsgId" we marked and ignore an identical
-    // repeat. Cleared implicitly whenever a genuinely newer message arrives (the
-    // newestMsgId changes), so a new message in an open thread still re-marks.
-    @Volatile private var lastMarkedRead: String? = null
-
     internal val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     companion object {
@@ -791,6 +782,9 @@ class PebbleListenerService : BasePebbleListenerService() {
             // 4) Push the enhanced frame with the resolved row index.
             pushThreadUpdate(convoId, openView, pnRow, openMsgId = openMsgId, ownerServiceId = ownerServiceId)
             pushDraft(convoId)   // the chat's draft, if it has one, in its bar
+            // Asked for as a chat ("Open on watch", a tapped notification): it's open now.
+            // A new message's card isn't: its chat is marked when Back shows it.
+            if (openView == Schema.VIEW_CHAT) markRead(convoId, "open")
             LogStore.i(TAG, "pushForceOpen: convo $convoId owner=$ownerServiceId abs=$abs pnRow=$pnRow view=$openView")
         } catch (e: Exception) {
             LogStore.e(TAG, "pushForceOpen failed", e)
@@ -1324,37 +1318,18 @@ class PebbleListenerService : BasePebbleListenerService() {
             return ReceiveResult.Ack
         }
 
-        // Mark-thread-read: the watch fires this whenever a chat thread becomes the
-        // visible top of screen — manual nav, a force-open, OR backing out of a PN's
-        // detail view into the thread beneath (a case KEY_REQ_OPEN does NOT cover).
-        // Contract: receive it => mark that convo read. Fire-and-forget + duplicated,
-        // so the op is idempotent and guarded against redundant network calls.
+        // Mark-thread-read: the watch's chat is on screen again (back from a message's own
+        // view, the reply menu or the keyboard), or was just picked in the list. Which
+        // chat that is, ReadRules.chatFor decides: the row alone may be another chat's by now.
         val markRow = (data[Schema.KEY_MARK_THREAD_READ] as? PebbleDictionaryItem.Int32)?.value
         if (markRow != null) {
-            // ENTER rows (buckets/servers) aren't threads — never mark those.
-            if (Mirror.navKinds.getOrNull(markRow) == 1) return ReceiveResult.Ack
-            val convoId = Mirror.convoOrder.getOrNull(markRow)
-            if (convoId != null) {
-                // The watch shows the ACTIVE account's list, so the convo at this
-                // index belongs to the active service (same basis openThread uses).
-                val svc = Mirror.activeService()
-                if (svc != null && svc.supportsMarkRead) {
-                    scope.launch {
-                        try {
-                            val newestId = MessageStore.newestMessageId(
-                                this@PebbleListenerService, convoId)
-                            if (newestId.isEmpty()) return@launch
-                            val token = "$convoId:$newestId"
-                            if (token == lastMarkedRead) return@launch  // idempotent skip
-                            val res = svc.markRead(convoId, newestId)
-                            lastMarkedRead = token
-                            LogStore.i(TAG, "Thread-read: markRead($convoId) -> ${Pii.err(res)}")
-                        } catch (e: Exception) {
-                            LogStore.e(TAG, "KEY_MARK_THREAD_READ handling failed", e)
-                        }
-                    }
-                }
-            }
+            val open = Mirror.currentOpenConvoId
+            val tok = (data[Schema.KEY_DRAFT_TOK] as? PebbleDictionaryItem.Int32)?.value
+            val rowChat = if (Mirror.navKinds.getOrNull(markRow) == 1) null else Mirror.convoOrder.getOrNull(markRow)
+            val convoId = ReadRules.chatFor(open, tok, rowChat,
+                synchronized(Mirror.convoOrder) { Mirror.convoOrder.toList() }, ::threadToken)
+            if (convoId != null) markRead(convoId, "shown")
+            else if (open != null) LogStore.i(TAG, "Read mark for row $markRow isn't the open chat: none marked")
             return ReceiveResult.Ack
         }
 
@@ -2198,6 +2173,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             if (hasStored) {
                 streamMessages(convoId, MessageStore.loadAsThreadJson(this, convoId), pnRow = pnRow)
                 pushDraft(convoId)
+                markRead(convoId, "open")
             }
             val t1 = System.currentTimeMillis()
             val added = try {
@@ -2212,10 +2188,17 @@ class PebbleListenerService : BasePebbleListenerService() {
             if ((added > 0 || !hasStored) && Mirror.currentOpenConvoId == convoId) {
                 streamMessages(convoId, MessageStore.loadAsThreadJson(this, convoId), pnRow = pnRow)
                 if (!hasStored) pushDraft(convoId)
+                markRead(convoId, "open")
             }
         } catch (e: Exception) {
             LogStore.w(TAG, "New chat: the chat's messages didn't come (${Pii.err(e.message?.take(120))})")
         }
+    }
+
+    /** The chat on the watch's screen was read: mark it on its network ([ReadMarks]). */
+    private fun markRead(convoId: String, how: String) {
+        val svc = Mirror.activeService() ?: return
+        ReadMarks.mark(this, scope, svc, convoId, how)
     }
 
     // ---- Open thread: store-first, then catch-up ---------------------------
@@ -2252,6 +2235,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             LogStore.i(TAG, "Serving stored thread for convo $convoId")
             streamMessages(convoId, stored)
             pushDraft(convoId)   // after the thread: the watch takes it for this chat's token
+            markRead(convoId, "open")   // now: the catch-up below can take a while
         }
 
         // 2. Catch-up fetch and re-push only if changed.
@@ -2266,6 +2250,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 if (Mirror.currentOpenConvoId == convoId) {
                     streamMessages(convoId, MessageStore.loadAsThreadJson(this, convoId))
                     if (!hasStored || catchUpFirst) pushDraft(convoId)
+                    markRead(convoId, "open")   // with what the catch-up brought
                 }
             }
         } catch (e: Exception) {
