@@ -33,6 +33,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
+	"regexp"
 	"runtime/debug"
 	"sort"
 	"strconv"
@@ -1708,15 +1710,23 @@ func pictures(m *discordgo.Message) (as []*discordgo.MessageAttachment, ids []st
 }
 
 // embedMedia returns the media Discord itself resolved for a LINK in the message,
-// and whether it is a video. A GIF picked from a picker is a link, not an upload:
-// Discord's own picker sends klipy.com/gifs/..., others tenor.com/view/... . The
-// real client shows the GIF because Discord unfurls the link and hands back the
-// file in the embed — so this reads the same embed rather than guessing from the
-// url. Only embeds that actually carry a GIF or a short clip qualify; an article
-// preview keeps its link text.
-func embedMedia(m *discordgo.Message) (url string, isVideo bool) {
+// and the link it stands for, so the message can drop it: the watch shows the
+// media, not a url nobody can read. A GIF picked from a picker is a link, not an
+// upload: Discord's own picker sends klipy.com/gifs/..., others tenor.com/view/... .
+// The real client shows the GIF because Discord unfurls the link and hands back the
+// file in the embed, so this reads the same embed rather than guessing from the
+// url. Only embeds that actually carry a GIF or a clip qualify; an article preview
+// keeps its link text.
+//
+// A video embed doesn't always hold a video: for a site with a player of its own
+// (YouTube, Vimeo, Twitch) its "video" is the player's web page, which nothing here
+// can play. That one is the thumbnail, a picture, and the link stays in the text (no
+// link is returned) to say what the picture is of. A YouTube link is left alone: the
+// phone's own link lookup shows its thumbnail with the video's title, as on every
+// other network.
+func embedMedia(m *discordgo.Message) (mc *outMediaContent, link string) {
 	if m == nil {
-		return "", false
+		return nil, ""
 	}
 	for _, e := range m.Embeds {
 		if e == nil {
@@ -1726,14 +1736,16 @@ func embedMedia(m *discordgo.Message) (url string, isVideo bool) {
 		if kind != "gifv" && kind != "image" && kind != "video" {
 			continue
 		}
+		image, thumb := "", ""
 		if e.Image != nil {
-			if u := firstURL(e.Image.URL, e.Image.ProxyURL); isGifURL(u) {
-				return u, false
-			}
+			image = firstURL(e.Image.URL, e.Image.ProxyURL)
 		}
 		if e.Thumbnail != nil {
-			if u := firstURL(e.Thumbnail.URL, e.Thumbnail.ProxyURL); isGifURL(u) {
-				return u, false
+			thumb = firstURL(e.Thumbnail.URL, e.Thumbnail.ProxyURL)
+		}
+		for _, u := range []string{image, thumb} {
+			if isGifURL(u) {
+				return &outMediaContent{Format: "IMAGE", MimeType: "image/gif", MediaID: u}, e.URL
 			}
 		}
 		if e.Video != nil {
@@ -1741,40 +1753,52 @@ func embedMedia(m *discordgo.Message) (url string, isVideo bool) {
 				// A picker's "GIF" is a short mp4 loop (kind "gifv", or any clip
 				// from a GIF host). It reads as a GIF, so the phone loops it
 				// instead of handing it to the video player.
-				return u, !(kind == "gifv" || isGifHost(u))
+				if kind == "gifv" || isGifHost(u) {
+					return &outMediaContent{Format: "IMAGE", MimeType: "image/gif", MediaID: u}, e.URL
+				}
+				if isVideoFile(e.Video) {
+					return &outMediaContent{Format: "VIDEO", MimeType: "video/mp4", MediaID: u,
+						PosterMediaID: thumb}, e.URL
+				}
+				if youTubeVideo.MatchString(u) && youTubeVideo.MatchString(m.Content) {
+					continue
+				}
+				if thumb != "" {
+					return &outMediaContent{Format: "IMAGE", MimeType: "image/jpeg", MediaID: thumb}, ""
+				}
 			}
 		}
-		if e.Image != nil {
-			if u := firstURL(e.Image.URL, e.Image.ProxyURL); u != "" {
-				return u, false
-			}
+		if image != "" {
+			return &outMediaContent{Format: "IMAGE", MimeType: "image/gif", MediaID: image}, e.URL
 		}
 	}
-	return "", false
+	return nil, ""
 }
 
-// embedPoster is the still Discord already made for a linked video (the embed's
-// thumbnail), or "".
-func embedPoster(m *discordgo.Message) string {
-	for _, e := range m.Embeds {
-		if e != nil && e.Thumbnail != nil {
-			if u := firstURL(e.Thumbnail.URL, e.Thumbnail.ProxyURL); u != "" {
-				return u
-			}
-		}
-	}
-	return ""
-}
+// youTubeVideo matches the YouTube links the phone looks up itself (LinkMedia.ytId),
+// the player page Discord's embed names among them.
+var youTubeVideo = regexp.MustCompile(`(?i)https?://(?:(?:www|m|mobile|music)\.)?` +
+	`(?:youtu\.be/|youtube(?:-nocookie)?\.com/(?:(?:shorts|live|embed|v)/|watch/?\?(?:\S*&)?v=))[\w-]{11}`)
 
-// embedSourceURL is the link the embed came from, so the message can drop it: the
-// watch shows the picture, not a url nobody can read.
-func embedSourceURL(m *discordgo.Message) string {
-	for _, e := range m.Embeds {
-		if e != nil && e.URL != "" {
-			return e.URL
-		}
+// isVideoFile says whether an embed's video is a file the phone can play, not a
+// site's player page. Discord proxies files, never player pages; a file it didn't
+// proxy still shows by its name.
+func isVideoFile(v *discordgo.MessageEmbedVideo) bool {
+	if youTubeVideo.MatchString(v.URL) {
+		return false
 	}
-	return ""
+	if v.ProxyURL != "" {
+		return true
+	}
+	u := v.URL
+	if i := strings.IndexAny(u, "?#"); i >= 0 {
+		u = u[:i]
+	}
+	switch strings.ToLower(path.Ext(u)) {
+	case ".mp4", ".m4v", ".webm", ".mov":
+		return true
+	}
+	return false
 }
 
 func firstURL(a, b string) string {
@@ -1969,16 +1993,11 @@ func (b *Bridge) buildOutMsg(m *discordgo.Message) outMsg {
 			if content == "" {
 				content = mediaLabelOf(m)
 			}
-		} else if u, isVideo := embedMedia(m); u != "" {
+		} else if mc, link := embedMedia(m); mc != nil {
 			// A linked GIF / clip: the url is the media id, and the phone fetches it.
-			if isVideo {
-				mcs = append(mcs, &outMediaContent{Format: "VIDEO", MimeType: "video/mp4", MediaID: u,
-					PosterMediaID: embedPoster(m)})
-			} else {
-				mcs = append(mcs, &outMediaContent{Format: "IMAGE", MimeType: "image/gif", MediaID: u})
-			}
-			if src := embedSourceURL(m); src != "" {
-				content = strings.TrimSpace(strings.Replace(content, src, "", 1))
+			mcs = append(mcs, mc)
+			if link != "" {
+				content = strings.TrimSpace(strings.Replace(content, link, "", 1))
 			}
 		}
 	}
