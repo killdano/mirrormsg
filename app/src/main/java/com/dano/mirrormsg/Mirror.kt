@@ -1188,7 +1188,8 @@ object Schema {
     val KEY_ROOM_DEPTH: UInt      = 142u // phone->watch (every thread frame of a room, and the
                                         // feed's after a Back: 0): how deep it is
     val KEY_LAND_ABS: UInt        = 143u // phone->watch (a room's or the feed's push): land on
-                                        // this message (the post a Back came from, a reply sent)
+                                        // this message (the post a Back came from, a reply sent).
+                                        // With no KEY_ROOM_DEPTH: a resync, of rows that are behind
     // Emoji actions (step 100, FeedActions in Rooms.kt): a feed's own actions on a post (a
     // like, a vote), rows of their own at the top of the watch's reply menu, sent at once.
     val KEY_THREAD_ACTIONS: UInt  = 144u // phone->watch (every thread frame of a feed or room
