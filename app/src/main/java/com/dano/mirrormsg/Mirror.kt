@@ -1188,7 +1188,8 @@ object Schema {
     val KEY_ROOM_DEPTH: UInt      = 142u // phone->watch (every thread frame of a room, and the
                                         // feed's after a Back: 0): how deep it is
     val KEY_LAND_ABS: UInt        = 143u // phone->watch (a room's or the feed's push): land on
-                                        // this message (the post a Back came from, a reply sent)
+                                        // this message (the post a Back came from, a reply sent).
+                                        // With no KEY_ROOM_DEPTH: a resync, of rows that are behind
     // Emoji actions (step 100, FeedActions in Rooms.kt): a feed's own actions on a post (a
     // like, a vote), rows of their own at the top of the watch's reply menu, sent at once.
     val KEY_THREAD_ACTIONS: UInt  = 144u // phone->watch (every thread frame of a feed or room
@@ -1277,10 +1278,11 @@ object Schema {
     val KEY_MSG_PAGE: UInt        = 72u // phone->watch (OP_MSG): which page this push is;
                                         // the watch syncs its page authoritatively from it.
     val KEY_MSG_MORE_OLDER: UInt  = 73u // phone->watch (OP_MSG): 1 if older messages exist
+                                        // before this page (drives the watch's up-arrow).
     // 74 is NOT free: the watch defines it as KEY_LICENSED (PKJS->watch entitlement
     // status on the watch/PKJS side). Never assign 74 phone-side.
-    val KEY_MARK_THREAD_READ: UInt = 75u // watch->phone: mark this convo read
-                                        // before this page (drives the watch's up-arrow).
+    val KEY_MARK_THREAD_READ: UInt = 75u // watch->phone: its chat is on screen: mark it read
+                                        // (its row; a newer watch adds KEY_DRAFT_TOK, its token)
     val KEY_THREAD_CLOSED: UInt = 90u  // watch->phone: the message-list window left the
                                        // watch's window stack (back to the convo list,
                                        // account switch, or app exit). Payload always 0.

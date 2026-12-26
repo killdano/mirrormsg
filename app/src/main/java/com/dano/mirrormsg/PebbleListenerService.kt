@@ -61,15 +61,6 @@ class PebbleListenerService : BasePebbleListenerService() {
     private val thumbWarmGate = Semaphore(THUMB_WARM_PARALLEL)
     private val thumbWarmJobs = java.util.Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
 
-    // Idempotency guard for KEY_MARK_THREAD_READ. The watch fires that key on
-    // EVERY appearance of a thread (including reply-overlay close onto an already-
-    // visible thread), so we get duplicates by design. markRead is itself a no-op
-    // on an already-read thread, but this skips the redundant network round-trip:
-    // remember the last "convoId:newestMsgId" we marked and ignore an identical
-    // repeat. Cleared implicitly whenever a genuinely newer message arrives (the
-    // newestMsgId changes), so a new message in an open thread still re-marks.
-    @Volatile private var lastMarkedRead: String? = null
-
     internal val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     companion object {
@@ -563,7 +554,8 @@ class PebbleListenerService : BasePebbleListenerService() {
     }
 
     suspend fun pushThreadUpdate(convoId: String, openView: Int = Schema.VIEW_CHAT, pnRow: Int = -1, reactionOnly: Boolean = false,
-                                 openMsgId: String? = null, ownerServiceId: String = Mirror.activeServiceId) {
+                                 openMsgId: String? = null, ownerServiceId: String = Mirror.activeServiceId,
+                                 landAbs: Int = -1) {
         try {
             // Taken before the load: a message stored in between makes the next
             // comparison see a change and send again, never miss one.
@@ -574,7 +566,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             // reactionOnly rides along (the watch keeps its scroll position and just
             // repaints reaction badges for resident rows). No page concept anymore —
             // streamMessages defaults spanStart=-1 to the newest window.
-            val sent = streamMessages(convoId, json, openView, pnRow, reactionOnly,
+            val sent = streamMessages(convoId, json, openView, pnRow, reactionOnly, landAbs = landAbs,
                 openMsgId = openMsgId, ownerServiceId = ownerServiceId)
             threadSent[convoId] = ver
             LogStore.i(TAG, "Live thread update pushed for convo $convoId (view=$openView${if (reactionOnly) " reactOnly" else ""})")
@@ -791,6 +783,9 @@ class PebbleListenerService : BasePebbleListenerService() {
             // 4) Push the enhanced frame with the resolved row index.
             pushThreadUpdate(convoId, openView, pnRow, openMsgId = openMsgId, ownerServiceId = ownerServiceId)
             pushDraft(convoId)   // the chat's draft, if it has one, in its bar
+            // Asked for as a chat ("Open on watch", a tapped notification): it's open now.
+            // A new message's card isn't: its chat is marked when Back shows it.
+            if (openView == Schema.VIEW_CHAT) markRead(convoId, "open")
             LogStore.i(TAG, "pushForceOpen: convo $convoId owner=$ownerServiceId abs=$abs pnRow=$pnRow view=$openView")
         } catch (e: Exception) {
             LogStore.e(TAG, "pushForceOpen failed", e)
@@ -1270,7 +1265,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 LogStore.i(TAG, "Watch requested image msg ${Pii.num(reqImg)}${if (item >= 0) " item $item" else ""} (convo $convoId, full=$full, budget=$budget, max=$budgetMax, dispW=${Pii.num(dispW)}, q=$quality, prio=$priority)")
                 // Step 110: the message the watch means, by its id; this row may hold
                 // another one here when the watch's rows are behind.
-                val at = rowByHash(convoId, reqImg, reqHash, "Picture")
+                val at = rowByHash(convoId, reqImg, reqHash, "Picture", inChat = !full)
                 if (at < 0) {
                     scope.launch {
                         imgMutex.withLock { sendImgNone(convoId, reqImg, full, item) }
@@ -1324,37 +1319,18 @@ class PebbleListenerService : BasePebbleListenerService() {
             return ReceiveResult.Ack
         }
 
-        // Mark-thread-read: the watch fires this whenever a chat thread becomes the
-        // visible top of screen — manual nav, a force-open, OR backing out of a PN's
-        // detail view into the thread beneath (a case KEY_REQ_OPEN does NOT cover).
-        // Contract: receive it => mark that convo read. Fire-and-forget + duplicated,
-        // so the op is idempotent and guarded against redundant network calls.
+        // Mark-thread-read: the watch's chat is on screen again (back from a message's own
+        // view, the reply menu or the keyboard), or was just picked in the list. Which
+        // chat that is, ReadRules.chatFor decides: the row alone may be another chat's by now.
         val markRow = (data[Schema.KEY_MARK_THREAD_READ] as? PebbleDictionaryItem.Int32)?.value
         if (markRow != null) {
-            // ENTER rows (buckets/servers) aren't threads — never mark those.
-            if (Mirror.navKinds.getOrNull(markRow) == 1) return ReceiveResult.Ack
-            val convoId = Mirror.convoOrder.getOrNull(markRow)
-            if (convoId != null) {
-                // The watch shows the ACTIVE account's list, so the convo at this
-                // index belongs to the active service (same basis openThread uses).
-                val svc = Mirror.activeService()
-                if (svc != null && svc.supportsMarkRead) {
-                    scope.launch {
-                        try {
-                            val newestId = MessageStore.newestMessageId(
-                                this@PebbleListenerService, convoId)
-                            if (newestId.isEmpty()) return@launch
-                            val token = "$convoId:$newestId"
-                            if (token == lastMarkedRead) return@launch  // idempotent skip
-                            val res = svc.markRead(convoId, newestId)
-                            lastMarkedRead = token
-                            LogStore.i(TAG, "Thread-read: markRead($convoId) -> ${Pii.err(res)}")
-                        } catch (e: Exception) {
-                            LogStore.e(TAG, "KEY_MARK_THREAD_READ handling failed", e)
-                        }
-                    }
-                }
-            }
+            val open = Mirror.currentOpenConvoId
+            val tok = (data[Schema.KEY_DRAFT_TOK] as? PebbleDictionaryItem.Int32)?.value
+            val rowChat = if (Mirror.navKinds.getOrNull(markRow) == 1) null else Mirror.convoOrder.getOrNull(markRow)
+            val convoId = ReadRules.chatFor(open, tok, rowChat,
+                synchronized(Mirror.convoOrder) { Mirror.convoOrder.toList() }, ::threadToken)
+            if (convoId != null) markRead(convoId, "shown")
+            else if (open != null) LogStore.i(TAG, "Read mark for row $markRow isn't the open chat: none marked")
             return ReceiveResult.Ack
         }
 
@@ -1563,6 +1539,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         val prev = if (emojiOnly && svc.supportsReactionSend) ReactionStore.sentMine(mid) else null
         val remover = svc as? ReactionRemover
         val undo = prev != null && remover != null && emojiKey(prev) == emojiKey(text)
+        ReadMarks.answering(this, scope, svc, convoId)   // answered, so read
         val t0 = System.currentTimeMillis()
         val result: String = when {
             undo -> remover!!.removeReaction(net, mid, targetFromMe, prev!!)
@@ -1808,6 +1785,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             val replyToken = JSONObject().apply {
                 put("p", route.participantID); put("t", route.simTwo); put("n", route.simNumber)
             }.toString()
+            ReadMarks.answering(this, scope, svc, convoId)   // answered, so read
             val t0 = System.currentTimeMillis()
             val result = svc.sendMessage(convoId, text, replyToken)
             LogStore.i(TAG, "Reply sent. Response: ${Pii.err(result)}")
@@ -2198,6 +2176,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             if (hasStored) {
                 streamMessages(convoId, MessageStore.loadAsThreadJson(this, convoId), pnRow = pnRow)
                 pushDraft(convoId)
+                markRead(convoId, "open")
             }
             val t1 = System.currentTimeMillis()
             val added = try {
@@ -2212,10 +2191,17 @@ class PebbleListenerService : BasePebbleListenerService() {
             if ((added > 0 || !hasStored) && Mirror.currentOpenConvoId == convoId) {
                 streamMessages(convoId, MessageStore.loadAsThreadJson(this, convoId), pnRow = pnRow)
                 if (!hasStored) pushDraft(convoId)
+                markRead(convoId, "open")
             }
         } catch (e: Exception) {
             LogStore.w(TAG, "New chat: the chat's messages didn't come (${Pii.err(e.message?.take(120))})")
         }
+    }
+
+    /** The chat on the watch's screen was read: mark it on its network ([ReadMarks]). */
+    private fun markRead(convoId: String, how: String) {
+        val svc = Mirror.activeService() ?: return
+        ReadMarks.mark(this, scope, svc, convoId, how)
     }
 
     // ---- Open thread: store-first, then catch-up ---------------------------
@@ -2252,6 +2238,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             LogStore.i(TAG, "Serving stored thread for convo $convoId")
             streamMessages(convoId, stored)
             pushDraft(convoId)   // after the thread: the watch takes it for this chat's token
+            markRead(convoId, "open")   // now: the catch-up below can take a while
         }
 
         // 2. Catch-up fetch and re-push only if changed.
@@ -2266,6 +2253,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 if (Mirror.currentOpenConvoId == convoId) {
                     streamMessages(convoId, MessageStore.loadAsThreadJson(this, convoId))
                     if (!hasStored || catchUpFirst) pushDraft(convoId)
+                    markRead(convoId, "open")   // with what the catch-up brought
                 }
             }
         } catch (e: Exception) {
@@ -3653,14 +3641,15 @@ class PebbleListenerService : BasePebbleListenerService() {
      * Where the watch's row [idx] (its message hashing to [hash]) is here: [idx] when
      * it matches or there's no hash (an older watch), its row here when the watch's
      * rows are behind (the chat is then pushed again, gently), -1 when it isn't here.
+     * [inChat]: asked for from the chat itself, never an open message (a preview).
      */
-    internal fun rowByHash(convoId: String, idx: Int, hash: Int, what: String): Int {
+    internal fun rowByHash(convoId: String, idx: Int, hash: Int, what: String, inChat: Boolean = false): Int {
         if (hash == 0) return idx
         val at = ReplyTarget.locate(buildTrimmedCached(convoId), idx, hash, ::hashMatches)
         if (at == idx) return idx
         if (at >= 0) {
             LogStore.i(TAG, "$what: the watch's row $idx is row ${Pii.num(at)} here (its rows are behind)")
-            resyncGently(convoId)
+            resyncGently(convoId, if (inChat) hash else 0)
         } else {
             LogStore.w(TAG, "$what: the watch's row $idx isn't in this chat here")
         }
@@ -3683,14 +3672,28 @@ class PebbleListenerService : BasePebbleListenerService() {
     /**
      * The open chat pushed again as a new message would push it: the watch's live
      * hold keeps an open message and the reader's place, and its rows catch up. At
-     * most once per 5 s per chat.
+     * most once per 5 s per chat. A watch scrolled up can take that push for nothing
+     * new and drop it (the count hasn't changed), so when the rows are still behind
+     * after one, the next lands on the message the watch asked for ([landHash], its id's
+     * hash; 0 when it may have a message open, which a landing push would blank).
      */
-    private fun resyncGently(convoId: String) {
+    private fun resyncGently(convoId: String, landHash: Int) {
         if (Mirror.currentOpenConvoId != convoId) return
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - (lastGentleAt[convoId] ?: 0L) < 5_000L) return
+        when (RowRepair.next(lastGentleAt[convoId], now, landHash != 0)) {
+            RowRepair.WAIT -> return
+            RowRepair.PUSH -> onLiveMessage(convoId)
+            RowRepair.LAND -> scope.launch {
+                // (A force-open under way carries the chat itself.)
+                if (Mirror.currentOpenConvoId != convoId ||
+                    System.currentTimeMillis() < (Mirror.forceOpenQuietUntil[convoId] ?: 0L)) return@launch
+                val at = ReplyTarget.locate(buildTrimmedCached(convoId), 0, landHash, ::hashMatches)
+                if (at < 0) return@launch
+                LogStore.i(TAG, "Rows still behind: pushing the chat around row ${Pii.num(at)}")
+                pushThreadUpdate(convoId, landAbs = at)
+            }
+        }
         lastGentleAt[convoId] = now
-        onLiveMessage(convoId)
     }
 
     private fun resyncAfterMiss(convoId: String, full: Boolean, why: String) {

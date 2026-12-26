@@ -313,12 +313,20 @@ object MessageStore {
         }
     }
 
-    /** Merge a single message object (from a live MESSAGE event). */
+    /** What one merge did: [lastMergeAdded] and [lastMergeChanged] as it left them. */
+    class Merged(val added: Int, val changed: Int)
+
+    /**
+     * Merge a single message object (from a live MESSAGE event). The counts are this
+     * merge's own: read after it returned, the shared ones may be another thread's,
+     * and a new message would alert twice or not at all.
+     */
     @Synchronized
-    fun mergeOne(ctx: Context, convoId: String, message: JSONObject): Int {
+    fun mergeOne(ctx: Context, convoId: String, message: JSONObject): Merged {
         val arr = JSONArray()
         arr.put(message)
-        return merge(ctx, convoId, arr)
+        merge(ctx, convoId, arr)
+        return Merged(lastMergeAdded, lastMergeChanged)
     }
 
     /** Bytes of a conversation's stored file (0 when none): what a thread push reads. */
