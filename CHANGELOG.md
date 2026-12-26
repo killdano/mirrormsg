@@ -6,6 +6,7 @@
 
 - A reaction in a Google Messages chat no longer makes the next text wait up to two minutes when Google slows its delivery.
 - Google Messages texts reach the watch sooner while Google slows its delivery.
+- Marking a chat read from the watch is more dependable: it always marks the chat you're in, covers every unread WhatsApp message and encrypted Messenger chats, and tries again when the network was still reconnecting.
 
 ## 1.5.2 (2026-12-23)
 

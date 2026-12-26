@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -146,6 +147,8 @@ type chatEntry struct {
 	Number   string      `json:"number"`
 	FromMe   bool        `json:"fromMe"`
 	Messages []*msgEntry `json:"msgs"`
+	// ReadUpTo is the time of the newest message a read mark of ours covered.
+	ReadUpTo int64 `json:"read,omitempty"`
 }
 
 // msgEntry is one stored message (compact; the watch-schema JSON is built on read).
@@ -1816,14 +1819,75 @@ func (b *Bridge) SendReaction(convoID, targetMsgID, emoji string, targetFromMe b
 	return string(out), nil
 }
 
-// MarkThreadRead marks a thread read on WhatsApp up through msgID. WhatsApp read
-// state is a per-chat high-water mark, so sending a read receipt for the newest
-// message clears the chat's unread state (on the phone and other linked devices).
-// whatsmeow needs the message's SENDER in group chats; we resolve it via the same
-// quotedFor lookup the reaction/reply paths use. In a 1:1 the sender is the chat
-// itself (an empty sender is fine — whatsmeow only requires it for groups). The
-// read-at time is now (when the user actually viewed it), not the message's own
-// timestamp. Mirrors SendReaction's shape/return.
+// How many messages one read mark covers at most: WhatsApp takes up to 256 in a
+// receipt, and the first mark in a chat (how far it was read isn't known) fewer.
+const (
+	readMax      = 250
+	readMaxFirst = 50
+)
+
+// readRun is what a read mark up to msgID covers in msgs (oldest first): the ids of
+// other people's messages from since (micros) on, by sender, and the newest one's time.
+// (From, not after: times are whole seconds, so one more can share the last mark's.)
+// With no earlier mark (since 0) it's the last run of theirs: what came before our own
+// newest message was read when we answered. A msgID that isn't stored means the newest.
+//
+// WhatsApp takes a receipt for each message, and in a group a separate one for each
+// sender (as upstream, mautrix-whatsapp, sends them); one for the newest alone left the
+// messages before it unread. In a 1:1 chat they go under the empty JID.
+func readRun(msgs []*msgEntry, msgID string, since int64, group bool) (map[types.JID][]types.MessageID, int64) {
+	most := readMaxFirst
+	if since > 0 {
+		most = readMax
+	}
+	end := len(msgs) - 1
+	for i := end; i >= 0; i-- {
+		if msgs[i] != nil && msgs[i].ID == msgID {
+			end = i
+			break
+		}
+	}
+	bySender := make(map[types.JID][]types.MessageID)
+	var newest int64
+	n := 0
+	for i := end; i >= 0 && n < most; i-- {
+		m := msgs[i]
+		if m == nil || m.ID == "" {
+			continue
+		}
+		if since > 0 && m.TsMicros < since {
+			break
+		}
+		if m.FromMe {
+			if since <= 0 && newest > 0 {
+				break
+			}
+			continue
+		}
+		var sender types.JID
+		if group {
+			if sj, err := types.ParseJID(m.Sender); err == nil && m.Sender != "" {
+				sender = sj.ToNonAD()
+			} else if m.Number != "" {
+				sender = types.NewJID(m.Number, types.DefaultUserServer)
+			} else {
+				continue // a group receipt has to name the sender
+			}
+		}
+		bySender[sender] = append(bySender[sender], types.MessageID(m.ID))
+		newest = max(newest, m.TsMicros)
+		n++
+	}
+	for _, ids := range bySender {
+		slices.Reverse(ids) // oldest first
+	}
+	return bySender, newest
+}
+
+// MarkThreadRead marks a thread read on WhatsApp up through msgID (readRun says which
+// messages that is), as of now: when the user actually saw them. With read receipts
+// turned off in WhatsApp's own privacy settings, whatsmeow clears the chat on the
+// user's own devices without telling the sender.
 func (b *Bridge) MarkThreadRead(convoID, msgID string) (string, error) {
 	if b.client == nil {
 		return "", fmt.Errorf("whatsapp not connected")
@@ -1835,24 +1899,35 @@ func (b *Bridge) MarkThreadRead(convoID, msgID string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("bad jid %q: %w", convoID, err)
 	}
-	// Resolve the sender of msgID (required for groups). quotedFor returns the
-	// sender JID for a known message, or empty if it isn't cached.
-	sender, _ := b.quotedFor(convoID, msgID, to)
-	if to.Server == types.GroupServer && sender.IsEmpty() {
-		// Can't send a valid group read receipt without naming the sender; skip
-		// rather than fire a malformed one. Self-heals when the message re-caches.
-		return "", fmt.Errorf("no sender for group message %q", msgID)
+	b.chatsMu.Lock()
+	var bySender map[types.JID][]types.MessageID
+	var newest int64
+	stored := false
+	if ent := b.chats[convoID]; ent != nil && len(ent.Messages) > 0 {
+		stored = true
+		bySender, newest = readRun(ent.Messages, msgID, ent.ReadUpTo, to.Server == types.GroupServer)
 	}
-	if err := b.client.MarkRead(
-		b.ctx,
-		[]types.MessageID{types.MessageID(msgID)},
-		time.Now(),
-		to,
-		sender,
-	); err != nil {
-		return "", fmt.Errorf("MarkRead: %w", err)
+	b.chatsMu.Unlock()
+	if !stored && to.Server != types.GroupServer {
+		// Nothing stored here: the one message named.
+		bySender = map[types.JID][]types.MessageID{{}: {types.MessageID(msgID)}}
 	}
-	out, _ := json.Marshal(map[string]string{"convoId": convoID, "messageId": msgID})
+	now, n := time.Now(), 0
+	for sender, ids := range bySender {
+		if err := b.client.MarkRead(b.ctx, ids, now, to, sender); err != nil {
+			return "", fmt.Errorf("MarkRead: %w", err)
+		}
+		n += len(ids)
+	}
+	if newest > 0 {
+		b.chatsMu.Lock()
+		if ent := b.chats[convoID]; ent != nil && ent.ReadUpTo < newest {
+			ent.ReadUpTo = newest
+			b.saveIndexLocked()
+		}
+		b.chatsMu.Unlock()
+	}
+	out, _ := json.Marshal(map[string]any{"convoId": convoID, "messageId": msgID, "marked": n})
 	return string(out), nil
 }
 
