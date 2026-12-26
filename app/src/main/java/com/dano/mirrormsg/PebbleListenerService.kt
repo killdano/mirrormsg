@@ -1538,6 +1538,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         val prev = if (emojiOnly && svc.supportsReactionSend) ReactionStore.sentMine(mid) else null
         val remover = svc as? ReactionRemover
         val undo = prev != null && remover != null && emojiKey(prev) == emojiKey(text)
+        ReadMarks.answering(this, scope, svc, convoId)   // answered, so read
         val t0 = System.currentTimeMillis()
         val result: String = when {
             undo -> remover!!.removeReaction(net, mid, targetFromMe, prev!!)
@@ -1783,6 +1784,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             val replyToken = JSONObject().apply {
                 put("p", route.participantID); put("t", route.simTwo); put("n", route.simNumber)
             }.toString()
+            ReadMarks.answering(this, scope, svc, convoId)   // answered, so read
             val t0 = System.currentTimeMillis()
             val result = svc.sendMessage(convoId, text, replyToken)
             LogStore.i(TAG, "Reply sent. Response: ${Pii.err(result)}")
