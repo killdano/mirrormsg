@@ -1,6 +1,7 @@
 package com.dano.mirrormsg
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -163,7 +164,7 @@ object VoiceRec {
                 synchronized(lock) { if (clip === c) clip = null }
                 watchdog?.cancel()
                 release()
-                svc.scope.launch { send(ctx, c, ms) }
+                svc.scope.launch { send(ctx, svc.scope, c, ms) }
             }
             HOW_FAILED -> {
                 finish(c)
@@ -188,7 +189,7 @@ object VoiceRec {
         else -> "Try again"
     }
 
-    private suspend fun send(ctx: Context, c: Clip, ms: Int) {
+    private suspend fun send(ctx: Context, scope: CoroutineScope, c: Clip, ms: Int) {
         val serviceId = c.serviceId
         val msvc = serviceId?.let { ServiceRegistry.byId(ctx, it) }
         val convoId = c.convoId ?: return
@@ -196,7 +197,10 @@ object VoiceRec {
             when {
                 msvc == null -> "The account isn't signed in"
                 !Media.engine.sendsVoice(msvc, convoId) -> "Voice messages can't be sent to this chat"
-                else -> Media.engine.sendVoice(ctx, msvc, convoId, c.file, ms)
+                else -> {
+                    ReadMarks.answering(ctx, scope, msvc, convoId)   // answered, so read
+                    Media.engine.sendVoice(ctx, msvc, convoId, c.file, ms)
+                }
             }
         } catch (e: Exception) {
             LogStore.e(TAG, "REC send failed", e)

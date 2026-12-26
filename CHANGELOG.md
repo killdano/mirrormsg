@@ -7,6 +7,8 @@
 - A reaction in a Google Messages chat no longer makes the next text wait up to two minutes when Google slows its delivery.
 - Google Messages texts reach the watch sooner while Google slows its delivery.
 - Marking a chat read from the watch is more dependable: it always marks the chat you're in, covers every unread WhatsApp message and encrypted Messenger chats, and tries again when the network was still reconnecting.
+- A chat is marked read when you act on it: you open it, answer it (also from a notification), or press a button or touch the screen on the watch with its new message in view. A message that only pops up stays unread.
+- Signal chats are marked read too. If read receipts are off in Signal, only your own Signal apps know.
 
 ## 1.5.2 (2026-12-23)
 
