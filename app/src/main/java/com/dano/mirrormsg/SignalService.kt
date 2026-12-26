@@ -39,6 +39,7 @@ class SignalService : MessagingService, ReactionRemover {
     // "<authorACI>|<timestamp>" pair).
     override val supportsReplyTo = true
     override val supportsReactionSend = true
+    override val supportsMarkRead = true
 
     // Signal brand blues, kept under ~140 luma so the watch draws white initials.
     override val avatarPalette = listOf("#3A76F0", "#2C6BED", "#1B5FD9", "#2E5BBA")
@@ -287,6 +288,18 @@ class SignalService : MessagingService, ReactionRemover {
                 ?: "{\"error\":\"signal bridge unavailable\"}"
         } catch (e: Throwable) {
             LogStore.e(TAG, "Signal removeReaction failed", e)
+            "{\"error\":\"${e.message}\"}"
+        }
+
+    // Mark the chat read on Signal up to messageId: the bridge names each unread message to
+    // its sender and to the user's own Signal apps. With read receipts off in Signal, only
+    // the user's own apps hear of it.
+    override fun markRead(conversationId: String, messageId: String): String =
+        try {
+            ensureBridge()?.markThreadRead(conversationId, messageId)
+                ?: "{\"error\":\"signal bridge unavailable\"}"
+        } catch (e: Throwable) {
+            LogStore.e(TAG, "Signal markRead failed", e)
             "{\"error\":\"${e.message}\"}"
         }
 

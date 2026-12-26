@@ -59,6 +59,10 @@ class ReplyReceiver : BroadcastReceiver() {
                     return@launch
                 }
 
+                // Answered, so read: the chat is marked read on its network first.
+                ReadMarks.answering(appCtx, CoroutineScope(Dispatchers.IO), svc, convoId,
+                    intent.getStringExtra(Notifier.EXTRA_MESSAGE_ID).orEmpty())
+
                 // Single-emoji reply on a reaction-capable (native) account -> react
                 // to the latest incoming message rather than posting the emoji as a
                 // message. Falls through to a normal reply if there's nothing to react
