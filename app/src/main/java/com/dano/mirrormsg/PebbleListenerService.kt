@@ -554,7 +554,8 @@ class PebbleListenerService : BasePebbleListenerService() {
     }
 
     suspend fun pushThreadUpdate(convoId: String, openView: Int = Schema.VIEW_CHAT, pnRow: Int = -1, reactionOnly: Boolean = false,
-                                 openMsgId: String? = null, ownerServiceId: String = Mirror.activeServiceId) {
+                                 openMsgId: String? = null, ownerServiceId: String = Mirror.activeServiceId,
+                                 landAbs: Int = -1) {
         try {
             // Taken before the load: a message stored in between makes the next
             // comparison see a change and send again, never miss one.
@@ -565,7 +566,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             // reactionOnly rides along (the watch keeps its scroll position and just
             // repaints reaction badges for resident rows). No page concept anymore —
             // streamMessages defaults spanStart=-1 to the newest window.
-            val sent = streamMessages(convoId, json, openView, pnRow, reactionOnly,
+            val sent = streamMessages(convoId, json, openView, pnRow, reactionOnly, landAbs = landAbs,
                 openMsgId = openMsgId, ownerServiceId = ownerServiceId)
             threadSent[convoId] = ver
             LogStore.i(TAG, "Live thread update pushed for convo $convoId (view=$openView${if (reactionOnly) " reactOnly" else ""})")
@@ -1264,7 +1265,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 LogStore.i(TAG, "Watch requested image msg ${Pii.num(reqImg)}${if (item >= 0) " item $item" else ""} (convo $convoId, full=$full, budget=$budget, max=$budgetMax, dispW=${Pii.num(dispW)}, q=$quality, prio=$priority)")
                 // Step 110: the message the watch means, by its id; this row may hold
                 // another one here when the watch's rows are behind.
-                val at = rowByHash(convoId, reqImg, reqHash, "Picture")
+                val at = rowByHash(convoId, reqImg, reqHash, "Picture", inChat = !full)
                 if (at < 0) {
                     scope.launch {
                         imgMutex.withLock { sendImgNone(convoId, reqImg, full, item) }
@@ -3640,14 +3641,15 @@ class PebbleListenerService : BasePebbleListenerService() {
      * Where the watch's row [idx] (its message hashing to [hash]) is here: [idx] when
      * it matches or there's no hash (an older watch), its row here when the watch's
      * rows are behind (the chat is then pushed again, gently), -1 when it isn't here.
+     * [inChat]: asked for from the chat itself, never an open message (a preview).
      */
-    internal fun rowByHash(convoId: String, idx: Int, hash: Int, what: String): Int {
+    internal fun rowByHash(convoId: String, idx: Int, hash: Int, what: String, inChat: Boolean = false): Int {
         if (hash == 0) return idx
         val at = ReplyTarget.locate(buildTrimmedCached(convoId), idx, hash, ::hashMatches)
         if (at == idx) return idx
         if (at >= 0) {
             LogStore.i(TAG, "$what: the watch's row $idx is row ${Pii.num(at)} here (its rows are behind)")
-            resyncGently(convoId)
+            resyncGently(convoId, if (inChat) hash else 0)
         } else {
             LogStore.w(TAG, "$what: the watch's row $idx isn't in this chat here")
         }
@@ -3670,14 +3672,28 @@ class PebbleListenerService : BasePebbleListenerService() {
     /**
      * The open chat pushed again as a new message would push it: the watch's live
      * hold keeps an open message and the reader's place, and its rows catch up. At
-     * most once per 5 s per chat.
+     * most once per 5 s per chat. A watch scrolled up can take that push for nothing
+     * new and drop it (the count hasn't changed), so when the rows are still behind
+     * after one, the next lands on the message the watch asked for ([landHash], its id's
+     * hash; 0 when it may have a message open, which a landing push would blank).
      */
-    private fun resyncGently(convoId: String) {
+    private fun resyncGently(convoId: String, landHash: Int) {
         if (Mirror.currentOpenConvoId != convoId) return
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - (lastGentleAt[convoId] ?: 0L) < 5_000L) return
+        when (RowRepair.next(lastGentleAt[convoId], now, landHash != 0)) {
+            RowRepair.WAIT -> return
+            RowRepair.PUSH -> onLiveMessage(convoId)
+            RowRepair.LAND -> scope.launch {
+                // (A force-open under way carries the chat itself.)
+                if (Mirror.currentOpenConvoId != convoId ||
+                    System.currentTimeMillis() < (Mirror.forceOpenQuietUntil[convoId] ?: 0L)) return@launch
+                val at = ReplyTarget.locate(buildTrimmedCached(convoId), 0, landHash, ::hashMatches)
+                if (at < 0) return@launch
+                LogStore.i(TAG, "Rows still behind: pushing the chat around row ${Pii.num(at)}")
+                pushThreadUpdate(convoId, landAbs = at)
+            }
+        }
         lastGentleAt[convoId] = now
-        onLiveMessage(convoId)
     }
 
     private fun resyncAfterMiss(convoId: String, full: Boolean, why: String) {

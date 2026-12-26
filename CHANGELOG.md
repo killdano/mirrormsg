@@ -9,6 +9,7 @@
 - Marking a chat read from the watch is more dependable: it always marks the chat you're in, covers every unread WhatsApp message and encrypted Messenger chats, and tries again when the network was still reconnecting.
 - A chat is marked read when you act on it: you open it, answer it (also from a notification), or press a button or touch the screen on the watch with its new message in view. A message that only pops up stays unread.
 - Signal chats are marked read too. If read receipts are off in Signal, only your own Signal apps know.
+- If the messages of a chat you're scrolling through on the watch ever get out of order, they're put right within seconds.
 - A YouTube link in a Discord chat shows on the watch as the video's picture and title, without a play button that couldn't work.
 
 ## 1.5.2 (2026-12-23)
