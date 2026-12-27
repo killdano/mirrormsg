@@ -10,6 +10,7 @@ import org.junit.Test
 class ConnDiagTest {
 
     private val events = ArrayList<Map<String, Any?>>()
+    private var awake = 50_000L
     private var now = 1_000_000L
 
     private val recording = object : Diag.Sink {
@@ -24,6 +25,7 @@ class ConnDiagTest {
     fun record() {
         Diag.sink = recording
         ConnDiag.clock = { now }
+        ConnDiag.uptime = { awake }
     }
 
     @After
@@ -79,6 +81,73 @@ class ConnDiagTest {
         ConnDiag.bridgeEvent("cd-fb", "USER_ALERT", """{"alertType":"RECONNECTED"}""")
         assertEquals(ConnDiag.CONNECTED, conn("net_state").last()["state"])
         assertTrue(conn("google_alert").none { it["svc"] == "cd-fb" })
+    }
+
+    @Test
+    fun socketDropAfterTimeoutKeepsTheLoginAndOnlySafeFields() {
+        ConnDiag.bridgeEvent("whatsapp", "CONNECTED", "{}")
+        now += 20_000
+        awake += 8_000
+        ConnDiag.bridgeEvent("whatsapp", "EVENT", """{"goType":"*events.KeepAliveTimeout"}""")
+        now += 40_000
+        awake += 2_000
+        ConnDiag.bridgeEvent("whatsapp", "EVENT",
+            """{"goType":"*events.Disconnected","pingsSent":2,"pingsAnswered":1,"closeCode":1001,"reason":"private"}""")
+        val drop = conn("net_state").last()
+        assertEquals(ConnDiag.RECONNECTING, drop["state"])
+        assertEquals(60_000L, drop["sinceLoginMs"])
+        assertEquals(10_000L, drop["awakeMs"])
+        assertEquals(60_000L, drop["silentMs"])
+        assertEquals(2L, drop["pingsSent"])
+        assertEquals(1L, drop["pingsAnswered"])
+        assertEquals(1001L, drop["closeCode"])
+        assertTrue("reason" !in drop && "readError" !in drop)
+    }
+
+    @Test
+    fun aRestoredPingDoesNotStartANewLoginAndUnknownErrorsAreDropped() {
+        ConnDiag.bridgeEvent("whatsapp", "CONNECTED", "{}")
+        now += 3_000
+        ConnDiag.bridgeEvent("whatsapp", "EVENT", """{"goType":"*events.KeepAliveTimeout"}""")
+        ConnDiag.bridgeEvent("whatsapp", "EVENT", """{"goType":"*events.KeepAliveRestored"}""")
+        now += 2_000
+        val closed = """{"goType":"*events.Disconnected","readError":"private","pingsSent":"private"}"""
+        ConnDiag.bridgeEvent("whatsapp", "EVENT", closed)
+        val drop = conn("net_state").last()
+        assertEquals(5_000L, drop["sinceLoginMs"])
+        assertEquals(2_000L, drop["silentMs"])
+        assertEquals("unknown", drop["readError"])
+        assertEquals(-1L, drop["pingsSent"])
+        ConnDiag.bridgeEvent("whatsapp", "EVENT", closed)
+        assertEquals(-1L, conn("net_state").last()["sinceLoginMs"])
+        assertTrue(events.none { "private" in it.toString() })
+    }
+
+    @Test
+    fun messengerEncryptedSocketIsSeparateFromMainSocket() {
+        ConnDiag.bridgeEvent("facebook", "READY", "{}")
+        now += 1_000
+        ConnDiag.bridgeEvent("facebook", "FBE2EE", """{"step":"event","type":"Connected"}""")
+        val login = conn("net_state").last()
+        assertEquals("facebook_e2ee", login["svc"])
+        assertEquals(ConnDiag.CONNECTED, login["state"])
+        now += 5_000
+        ConnDiag.bridgeEvent("facebook", "FBE2EE", """{"step":"MESSAGE"}""")
+        now += 3_000
+        ConnDiag.bridgeEvent("facebook", "FBE2EE",
+            """{"step":"event","type":"*events.Disconnected","pingsSent":0,"pingsAnswered":0,"readError":"eof"}""")
+        val drop = conn("net_state").last()
+        assertEquals("facebook_e2ee", drop["svc"])
+        assertEquals(ConnDiag.RECONNECTING, drop["state"])
+        assertEquals("eof", drop["readError"])
+        assertEquals(8_000L, drop["sinceLoginMs"])
+        assertEquals(3_000L, drop["silentMs"])
+        assertEquals(0L, drop["pingsSent"])
+        ConnDiag.bridgeEvent("facebook", "USER_ALERT", """{"alertType":"SOCKET_ERROR"}""")
+        assertEquals(9_000L, conn("net_state").last()["silentMs"])
+        ConnDiag.bridgeEvent("facebook", "FBE2EE", """{"step":"teardown"}""")
+        assertEquals(ConnDiag.DISCONNECTED, conn("net_state").last()["state"])
+        assertTrue("facebook_e2ee" in ConnDiag.WORDS && "eof" in ConnDiag.WORDS)
     }
 
     @Test

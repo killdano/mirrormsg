@@ -19,6 +19,8 @@ import (
 )
 
 type FrameSocket struct {
+	Diagnostics Diagnostics
+
 	parentCtx context.Context
 	cancelCtx context.Context
 	cancel    context.CancelFunc
@@ -208,6 +210,7 @@ func (fs *FrameSocket) readPump(conn *websocket.Conn, ctx context.Context) {
 	for {
 		msgType, data, err := conn.Read(ctx)
 		if err != nil {
+			fs.Diagnostics.readFailed(err)
 			// Ignore the error if the context has been closed
 			if !fs.closed && !errors.Is(ctx.Err(), context.Canceled) {
 				fs.log.Errorf("Error reading from websocket: %v", err)

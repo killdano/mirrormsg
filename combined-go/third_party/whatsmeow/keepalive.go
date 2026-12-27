@@ -11,6 +11,8 @@ import (
 	"math/rand/v2"
 	"time"
 
+	waBinary "go.mau.fi/whatsmeow/binary"
+	"go.mau.fi/whatsmeow/socket"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
@@ -62,12 +64,22 @@ func (cli *Client) keepAliveLoop(ctx, connCtx context.Context) {
 	}
 }
 
+type pingStatsKey struct{}
+
 func (cli *Client) sendKeepAlive(ctx context.Context) (isSuccess, shouldContinue bool) {
 	respCh, err := cli.sendIQAsync(ctx, infoQuery{
 		Namespace: "w:p",
 		Type:      "get",
 		To:        types.ServerJID,
 	})
+	return cli.awaitKeepAlive(ctx, respCh, err)
+}
+
+func (cli *Client) awaitKeepAlive(ctx context.Context, respCh <-chan *waBinary.Node, err error) (bool, bool) {
+	stats, _ := ctx.Value(pingStatsKey{}).(*socket.Diagnostics)
+	if err == nil && stats != nil {
+		stats.Sent.Add(1)
+	}
 	if ctx.Err() != nil {
 		return false, false
 	} else if err != nil {
@@ -75,8 +87,12 @@ func (cli *Client) sendKeepAlive(ctx context.Context) (isSuccess, shouldContinue
 		return false, true
 	}
 	select {
-	case <-respCh:
-		// All good
+	case response := <-respCh:
+		// Disconnect also unblocks waiters. Keep the existing control flow,
+		// but count only real responses from the wire.
+		if stats != nil && response != nil && !isDisconnectNode(response) {
+			stats.Answered.Add(1)
+		}
 		return true, true
 	case <-time.After(KeepAliveResponseDeadline):
 		cli.Log.Warnf("Keepalive timed out")

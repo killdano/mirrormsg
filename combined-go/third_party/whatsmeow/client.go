@@ -488,7 +488,7 @@ func (cli *Client) ConnectContext(ctx context.Context) error {
 	err := cli.unlockedConnect(ctx)
 	if isRetryableConnectError(err) && cli.InitialAutoReconnect && cli.EnableAutoReconnect {
 		cli.Log.Errorf("Initial connection failed but reconnecting in background (%v)", err)
-		go cli.dispatchEvent(&events.Disconnected{})
+		go cli.dispatchEvent(&events.Disconnected{ReadError: "connect"})
 		go cli.autoReconnect(ctx)
 		return nil
 	}
@@ -537,7 +537,7 @@ func (cli *Client) unlockedConnect(ctx context.Context) error {
 		fs.Close(0)
 		return fmt.Errorf("noise handshake failed: %w", err)
 	}
-	go cli.keepAliveLoop(ctx, fs.Context())
+	go cli.keepAliveLoop(ctx, context.WithValue(fs.Context(), pingStatsKey{}, &fs.Diagnostics))
 	go cli.handlerQueueLoop(ctx, fs.Context())
 	return nil
 }
@@ -556,7 +556,10 @@ func (cli *Client) onDisconnect(ctx context.Context, ns *socket.NoiseSocket, rem
 		cli.clearResponseWaiters(xmlStreamEndNode)
 		if !cli.isExpectedDisconnect() && (cli.forceAutoReconnect.Swap(false) || remote) {
 			cli.Log.Debugf("Emitting Disconnected event")
-			go cli.dispatchEvent(&events.Disconnected{})
+			sent, answered, code, kind := ns.DisconnectStats()
+			go cli.dispatchEvent(&events.Disconnected{
+				PingsSent: sent, PingsAnswered: answered, CloseCode: code, ReadError: kind,
+			})
 			go cli.autoReconnect(ctx)
 		} else if remote {
 			cli.Log.Debugf("OnDisconnect() called, but it was expected, so not emitting event")

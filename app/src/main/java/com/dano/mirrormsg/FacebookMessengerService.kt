@@ -140,7 +140,11 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
             // for a run of them, see FbEventLog); every other event keeps its line.
             if (!eventLog.count(eventType)) {
                 if (FbEventLog.endsBurst(eventType)) logSync(eventLog.take())
-                LogStore.i(logTag, "FB EVENT ${FbEventLog.word(eventType)} ${Pii.err(logSafe(jsonPayload))}")
+                // Keep per-socket counters in opt-in diagnostics only.
+                val logPayload = if (eventType == "FBE2EE" && jsonPayload.contains("\"pingsSent\"")) {
+                    """{"step":"event","type":"*events.Disconnected"}"""
+                } else jsonPayload
+                LogStore.i(logTag, "FB EVENT ${FbEventLog.word(eventType)} ${Pii.err(logSafe(logPayload))}")
             }
             when (eventType) {
                 "READY" -> {

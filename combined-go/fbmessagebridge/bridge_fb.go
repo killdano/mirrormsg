@@ -4816,6 +4816,12 @@ func (b *Bridge) e2eeHandler(evt any) bool {
 		}
 	case *events.Connected:
 		b.emit("FBE2EE", `{"step":"event","type":"Connected"}`)
+	case *events.Disconnected:
+		b.emit("FBE2EE", struct {
+			Step string `json:"step"`
+			Type string `json:"type"`
+			*events.Disconnected
+		}{"event", "*events.Disconnected", e})
 	case *events.LoggedOut:
 		b.emit("FBE2EE", fmt.Sprintf(`{"step":"event","type":"LoggedOut","reason":%q}`,
 			fmt.Sprintf("%v", e.Reason)))
