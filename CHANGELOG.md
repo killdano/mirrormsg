@@ -4,6 +4,8 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+## 1.5.3 (2026-12-27)
+
 - A reaction in a Google Messages chat no longer makes the next text wait up to two minutes when Google slows its delivery.
 - A YouTube link in a Discord chat shows on the watch as the video's picture and title, without a play button that couldn't work.
 
