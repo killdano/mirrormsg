@@ -4,6 +4,8 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+- Pictures from Reddit links reach the watch about a second sooner when Reddit keeps turning the phone down.
+
 ## 1.5.3 (2026-12-27)
 
 - A reaction in a Google Messages chat no longer makes the next text wait up to two minutes when Google slows its delivery.
