@@ -157,6 +157,22 @@ class MissedMessagesTest {
     }
 
     @Test
+    fun oneThatFailsDoesntTakeTheOthersWithIt() = runTest {
+        val failures = ArrayList<String?>()
+        val q = MissedMessages(backgroundScope, { here }, answered = { false }, failed = { failures += it.message }) { m ->
+            if (m.msgId == "1") error("x")
+            went += m.msgId to currentTime
+            Took.SENT
+        }
+        q.add(msg("1")); q.add(msg("2"))
+        here.value = true
+        delay(first + 1)
+        assertEquals(listOf<String?>("x"), failures)
+        assertEquals(listOf("2"), went.map { it.first })
+        assertEquals(0, q.size)
+    }
+
+    @Test
     fun allReadEndsItAndTheNextOneStartsItAgain() = runTest {
         val q = missed()
         q.add(msg("1"))

@@ -43,7 +43,7 @@ enum class Took {
  * [here] tells whether a watch is connected, now and whenever that changes. When it can't
  * tell (it fails, or says nothing), a delivery is tried now and then instead. [answered]:
  * the user has answered since, so it isn't new any more. [deliver] sends one. [back]: a
- * watch is there again, with this many waiting.
+ * watch is there again, with this many waiting. [failed]: sending one threw this.
  *
  * No Android types here: the JVM unit tests cover it.
  */
@@ -52,6 +52,7 @@ internal class MissedMessages(
     private val here: () -> Flow<Boolean>,
     private val answered: (NewMsg) -> Boolean,
     private val back: (Int) -> Unit = {},
+    private val failed: (Exception) -> Unit = {},
     private val deliver: suspend (NewMsg) -> Took,
 ) {
     private val waiting = ArrayList<NewMsg>()   // by NewMsg.no; its lock guards running too
@@ -131,8 +132,15 @@ internal class MissedMessages(
                 if (n > 0) back(n)
                 continue
             }
-            if (answered(m)) { done(m); continue }
-            when (deliver(m)) {
+            val how = try {
+                if (answered(m)) Took.NOTHING else deliver(m)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed(e)   // this one is lost, not the ones after it
+                Took.NOTHING
+            }
+            when (how) {
                 Took.SENT -> { tries = 0; if (done(m) > 0) delay(GAP_MS) }
                 Took.NOTHING -> done(m)
                 Took.NO_WATCH -> { away = true; tries++ }

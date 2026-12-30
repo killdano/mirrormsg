@@ -459,6 +459,7 @@ object LiveRouter {
                 isAnswered
             },
             back = { count -> LogStore.i(TAG, "Missed messages: trying the watch again, $count to deliver") },
+            failed = { e -> LogStore.e(TAG, "Missed message: delivery failed", e) },
             deliver = { m -> deliverMissed(m) },
         )
     }
