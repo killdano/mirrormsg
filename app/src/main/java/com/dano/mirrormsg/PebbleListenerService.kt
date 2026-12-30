@@ -561,7 +561,7 @@ class PebbleListenerService : BasePebbleListenerService() {
     }
 
     suspend fun pushThreadUpdate(convoId: String, openView: Int = Schema.VIEW_CHAT, pnRow: Int = -1, reactionOnly: Boolean = false,
-                                 openMsgId: String? = null, ownerServiceId: String = Mirror.activeServiceId,
+                                 openMsg: OpenMsg? = null, ownerServiceId: String = Mirror.activeServiceId,
                                  landAbs: Int = -1): Boolean {
         try {
             // Taken before the load: a message stored in between makes the next
@@ -574,7 +574,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             // repaints reaction badges for resident rows). No page concept anymore —
             // streamMessages defaults spanStart=-1 to the newest window.
             val sent = streamMessages(convoId, json, openView, pnRow, reactionOnly, landAbs = landAbs,
-                openMsgId = openMsgId, ownerServiceId = ownerServiceId)
+                openMsg = openMsg, ownerServiceId = ownerServiceId)
             threadSent[convoId] = ver
             LogStore.i(TAG, "Live thread update pushed for convo $convoId (view=$openView${if (reactionOnly) " reactOnly" else ""})")
             // Sizes (trip-review SPEC): storedBytes is the chat's stored file, read and
@@ -642,13 +642,13 @@ class PebbleListenerService : BasePebbleListenerService() {
      * account switched or the chat gone from the list since, the full sequence.
      */
     suspend fun pushForceOpenAgain(convoId: String, openView: Int, ownerServiceId: String,
-                                   openMsgId: String?, always: Boolean, closesAtLaunch: Int, ticket: Int) {
+                                   openMsg: OpenMsg?, always: Boolean, closesAtLaunch: Int, ticket: Int) {
         try {
             val abs = Mirror.convoOrder.indexOf(convoId)
             if (Mirror.activeServiceId != ownerServiceId || abs < 0) {
                 LogStore.i(TAG, "Force-open again: list moved on since (row=$abs); full sequence for convo $convoId")
                 Mirror.currentOpenConvoId = convoId
-                pushForceOpen(convoId, openView, ownerServiceId, openMsgId, closesAtLaunch, ticket = ticket)
+                pushForceOpen(convoId, openView, ownerServiceId, openMsg, closesAtLaunch, ticket = ticket)
                 return
             }
             if (!always && !threadChangedSinceSent(convoId)) {
@@ -657,7 +657,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             }
             Mirror.currentMsgPage = 0
             Mirror.currentOpenConvoId = convoId
-            pushThreadUpdate(convoId, openView, abs, openMsgId = openMsgId, ownerServiceId = ownerServiceId)
+            pushThreadUpdate(convoId, openView, abs, openMsg = openMsg, ownerServiceId = ownerServiceId)
             LogStore.i(TAG, "Force-open again: newest span only for convo $convoId abs=$abs view=$openView")
         } catch (e: Exception) {
             LogStore.e(TAG, "pushForceOpenAgain failed", e)
@@ -683,7 +683,7 @@ class PebbleListenerService : BasePebbleListenerService() {
      * force-open (by its [ticket], KeptForceOpen.start) is kept for an open that
      * follows within seconds.
      */
-    suspend fun pushForceOpen(convoId: String, openView: Int, ownerServiceId: String, openMsgId: String? = null,
+    suspend fun pushForceOpen(convoId: String, openView: Int, ownerServiceId: String, openMsg: OpenMsg? = null,
                               closesAtLaunch: Int, threadFirst: Boolean = false, ticket: Int): ForceOpenResult {
         // Done once the message went (or this gave up): a fresh list that comes late waits for it.
         val messageDone = CompletableDeferred<Unit>()
@@ -694,7 +694,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             fun closedSince() = Mirror.watchCloses != closesAtLaunch && !Mirror.watchAppOpen
             fun dropped(what: String): ForceOpenResult {
                 val wasKept = LiveRouter.keptForceOpen.keep(
-                    KeptForceOpen.Kept(convoId, openView, ownerServiceId, openMsgId, ticket))
+                    KeptForceOpen.Kept(convoId, openView, ownerServiceId, openMsg, ticket))
                 LogStore.i(TAG, "pushForceOpen: watchapp closed since the launch; $what not sent (convo $convoId, kept for a reopen=$wasKept)")
                 // Opened again between the check and the keep: that open found nothing kept.
                 if (Mirror.watchAppOpen) LiveRouter.onWatchAppOpened()
@@ -712,7 +712,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 val cur = Mirror.activeService()
                 val row = Mirror.convoOrder.indexOf(convoId)
                 if (cur != null && row >= 0 && Mirror.navStack.toList() == cur.forceOpenNavContext(convoId)) {
-                    val sent = pushThreadUpdate(convoId, openView, row, openMsgId = openMsgId, ownerServiceId = ownerServiceId)
+                    val sent = pushThreadUpdate(convoId, openView, row, openMsg = openMsg, ownerServiceId = ownerServiceId)
                     pushDraft(convoId)
                     LogStore.i(TAG, "pushForceOpen: thread first for convo $convoId (open in it, abs=$row view=$openView); list follows as a live refresh")
                     requestLiveListRefresh()
@@ -793,7 +793,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             val pnRow = abs                                   // absolute convo row
             if (closedSince()) return dropped("thread")
             // 4) Push the enhanced frame with the resolved row index.
-            val sent = pushThreadUpdate(convoId, openView, pnRow, openMsgId = openMsgId, ownerServiceId = ownerServiceId)
+            val sent = pushThreadUpdate(convoId, openView, pnRow, openMsg = openMsg, ownerServiceId = ownerServiceId)
             pushDraft(convoId)   // the chat's draft, if it has one, in its bar
             // Asked for as a chat ("Open on watch", a tapped notification): it's open now.
             // A new message's card isn't: its chat is marked when Back shows it.
@@ -976,7 +976,8 @@ class PebbleListenerService : BasePebbleListenerService() {
         // there. Every thread open and image request carries both: one without them
         // is an older watch, which gets the plain framing and nothing made ahead.
         if (data[Schema.KEY_REQ_IMAGE] != null || data[Schema.KEY_REQ_OPEN] != null) {
-            Mirror.watchCaps = (data[Schema.KEY_REQ_CAPS] as? PebbleDictionaryItem.Int32)?.value ?: 0
+            Mirror.noteWatchCaps(applicationContext,
+                (data[Schema.KEY_REQ_CAPS] as? PebbleDictionaryItem.Int32)?.value ?: 0)
             Mirror.watchFullRoom = (data[Schema.KEY_FULL_ROOM] as? PebbleDictionaryItem.Int32)?.value ?: 0
         }
 
@@ -3862,7 +3863,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                                        spanStart: Int = -1, spanCount: Int = 0,
                                        grew: Boolean = false,
                                        landAbs: Int = -1, roomNav: Boolean = false,
-                                       openMsgId: String? = null,
+                                       openMsg: OpenMsg? = null,
                                        ownerServiceId: String = Mirror.activeServiceId): ThreadSize.Sent? {
         if (!watchSendAllowed()) return null
         try {
@@ -4060,15 +4061,19 @@ class PebbleListenerService : BasePebbleListenerService() {
                         if (trimmed[it].animated) "${it}a" else if (trimmed[it].poster) "${it}v"
                         else if (trimmed[it].voice) "${it}u" else "$it"
                     })
-            // A card tapped on a map app (openMsgId): that message's enhanced view, named by
-            // the FNV-1a of its field-10 id, as the watch hashes it. Only when it's among the
-            // rows this frame carries; otherwise the chat, as before.
+            // A card tapped on a map app, or a new message that isn't the chat's newest any
+            // more (openMsg): that message's enhanced view, named by the FNV-1a of its
+            // field-10 id, as the watch hashes it. Only when it's among the rows this frame
+            // carries; otherwise the chat as before, or for a new one the chat's newest.
             var view = openView
-            if (openMsgId != null) {
-                val row = trimmed.take(effCount).firstOrNull { it.messageId == openMsgId }
+            if (openMsg != null) {
+                val row = trimmed.take(effCount).firstOrNull { it.messageId == openMsg.id }
                 if (row != null) {
                     frame[Schema.KEY_OPEN_MSG] = PebbleDictionaryItem.Int32(
                         threadToken(rowWatchId(row).replace(RS, "").replace(US, "")))
+                    if (openMsg.isNew) frame[Schema.KEY_OPEN_NEW] = PebbleDictionaryItem.Int32(1)
+                } else if (openMsg.isNew) {
+                    LogStore.i(TAG, "Missed message not among the rows pushed: opening the chat's newest")
                 } else {
                     view = Schema.VIEW_CHAT
                     LogStore.i(TAG, "Card's message not among the rows pushed: opening the chat")

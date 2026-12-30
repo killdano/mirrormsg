@@ -2,6 +2,13 @@ package com.dano.mirrormsg
 
 import android.os.SystemClock
 
+/**
+ * The one message a force-open is for, by its [id]: a tapped card's, opened quietly, or a
+ * new one ([isNew]) that alerts as any new message does. Without one the watch opens the
+ * chat's newest.
+ */
+data class OpenMsg(val id: String, val isNew: Boolean = false)
+
 /** What became of a force-open's push to the watch: [err] is the diagnostic word, null when it went. */
 enum class ForceOpenResult(val err: String?) {
     SENT(null),
@@ -32,7 +39,7 @@ enum class ForceOpenResult(val err: String?) {
 internal class KeptForceOpen(private val clock: () -> Long = { SystemClock.elapsedRealtime() }) {
 
     class Kept(val convoId: String, val openView: Int, val serviceId: String,
-               val openMsgId: String?, val ticket: Int)
+               val openMsg: OpenMsg?, val ticket: Int)
 
     private var newest = 0
     private var kept: Kept? = null

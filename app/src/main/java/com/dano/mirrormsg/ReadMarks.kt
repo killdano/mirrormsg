@@ -48,6 +48,7 @@ object ReadMarks {
      */
     fun mark(ctx: Context, scope: CoroutineScope, svc: MessagingService, convoId: String, how: String,
              message: String = "", tried: CompletableDeferred<Unit>? = null) {
+        LiveRouter.chatRead(convoId)
         if (!svc.supportsMarkRead || Mirror.isFeed(convoId)) { tried?.complete(Unit); return }
         val key = svc.id + "|" + convoId
         scope.launch {
