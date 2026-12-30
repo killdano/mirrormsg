@@ -352,11 +352,13 @@ class MainActivity : Activity() {
             // A force-open under way: the watchapp open's own list refreshes leave the
             // list to it (PebbleListenerService.openRefreshMayStream).
             Mirror.forceOpensUnderWay.incrementAndGet()
+            val opening = owner?.let { Mirror.OpeningFor(it, convoId) }
             try {
                 val ticket = LiveRouter.keptForceOpen.start()
                 val sender = Mirror.sender(this@MainActivity)
                 // Set the open-convo target so the watch lands on this thread.
                 Mirror.currentOpenConvoId = convoId
+                if (opening != null) Mirror.openingFor = opening
                 val closes = Mirror.watchCloses
                 WatchOpens.phoneAsked()
                 val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
@@ -370,6 +372,7 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 LogStore.e(TAG, "notification watch-open failed", e)
             } finally {
+                if (opening != null) Mirror.doneOpening(opening)
                 Mirror.forceOpensUnderWay.decrementAndGet()
             }
         }

@@ -6,6 +6,7 @@
 
 - A new message that opens the watch app is no longer lost when the app closes and opens again right away: it comes up when the app is back.
 - A message that opens the watch app now shows several seconds sooner when the watch's answer to the phone gets lost.
+- A Google Messages text that opens the watch app, or comes in while another chat is open, shows about three seconds sooner: it no longer waits for Google's chat list. The watch app also opens straight on that message's account.
 
 ## 1.5.3 (2026-12-27)
 

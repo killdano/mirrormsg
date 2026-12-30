@@ -824,10 +824,14 @@ object LiveRouter {
         }
         val ticket = again?.ticket ?: keptForceOpen.start()
         Mirror.forceOpensUnderWay.incrementAndGet()
+        val opening = Mirror.OpeningFor(ownerServiceId, convoId)
+        // This one's watchapp is open already: its list is about to go (onAppOpened).
+        if (again != null) Mirror.openingFor = opening
         CoroutineScope(Dispatchers.IO).launch {
             var released = false
             try {
                 forceOpenMutex.withLock {
+                    Mirror.openingFor = opening
                     var view = openView
                     var msgId = openMsgId
                     var closes = if (again != null) closesAtOpen else Mirror.watchCloses
@@ -874,6 +878,7 @@ object LiveRouter {
                     forceOpenAgain.remove(convoId)
                     Mirror.forceOpenQuietUntil[convoId] = 0L
                 }
+                Mirror.doneOpening(opening)
                 Mirror.forceOpensUnderWay.decrementAndGet()
             }
         }
