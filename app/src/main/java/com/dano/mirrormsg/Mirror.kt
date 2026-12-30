@@ -48,7 +48,12 @@ object Mirror {
     // count them). Work started for one open checks these before it sends: the list
     // refreshes behind an open stop once the app has closed, and a force-open stops
     // when the app it launched has closed since.
-    @Volatile var watchOpens: Int = 0
+    // The open count is a flow too: a force-open waits on it for the watchapp to open (WatchLaunch).
+    private val watchOpensNow = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val watchOpensFlow: kotlinx.coroutines.flow.StateFlow<Int> get() = watchOpensNow
+    var watchOpens: Int
+        get() = watchOpensNow.value
+        set(v) { watchOpensNow.value = v }
     @Volatile var watchCloses: Int = 0
     // Force-opens under way (launch to pushForceOpen's end), and how many lists
     // force-opens have streamed so far. A list refresh behind an open doesn't stream
