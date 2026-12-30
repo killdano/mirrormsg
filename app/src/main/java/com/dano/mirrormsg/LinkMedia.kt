@@ -38,7 +38,7 @@ import java.util.concurrent.ConcurrentHashMap
  *  - Reddit: the post's .json (www, then old.reddit.com). Share links (/s/...) and
  *    v.redd.it links are followed to the post first. Galleries show their first
  *    picture; a link post shows its preview picture. Reddit refuses its JSON to
- *    some apps and networks (and then it's not asked again for a while): then the
+ *    some apps and networks (then it rests, and is asked one way: RedditJsonRest): then the
  *    post's embed page (what Reddit draws inside other sites), which has the post's
  *    pictures and its v.redd.it video in it, and last the preview card Reddit
  *    draws for link previews (share.redd.it, what Discord shows). A post with
@@ -84,7 +84,6 @@ object LinkMedia {
     private const val CAPTION_BYTES = 130       // the watch keeps 139 bytes of a row's text
     private const val POST_TEXT_BYTES = 600     // the post's words, in the opened message
     private const val RETRY_MS = 120_000L       // a link that failed is tried again after this
-    private const val JSON_REST_MS = 15 * 60_000L  // Reddit refused its JSON everywhere: not asked for this long
     private const val UA = "Mozilla/5.0 (Android) MirrorMsg"
     private const val REDDIT_UA = "android:com.dano.mirrormsg:1.0 (link previews)"
     // For the page itself: says what it is, the way link previewers do (Telegram's
@@ -173,7 +172,6 @@ object LinkMedia {
     private var lines = 0
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gate = Semaphore(3)
-    @Volatile private var jsonRefusedAt = 0L
     @Volatile private var appCtx: Context? = null
     @Volatile private var igEmbedRestUntil = 0L
     @Volatile private var igQueryRestUntil = 0L
@@ -685,6 +683,11 @@ object LinkMedia {
         return null
     }
 
+    /** The ways to a post's JSON: the host, and who asks. */
+    private val REDDIT_WAYS = listOf("https://www.reddit.com" to PREVIEW_UA, "https://www.reddit.com" to REDDIT_UA,
+                                     "https://old.reddit.com" to REDDIT_UA, "https://www.reddit.com" to BROWSER_UA)
+    private val redditJson = RedditJsonRest(REDDIT_WAYS.size)
+
     private fun resolveReddit(url: String, u: URL, depth: Int): Media? {
         var id = redditId(u)
         var post = u
@@ -702,32 +705,32 @@ object LinkMedia {
         // 1. The post's JSON: everything, the video itself included. A refusal from
         //    one address says nothing about the post (a blocked client can get a 404
         //    from old.reddit), so every miss goes on to the next way in. When every
-        //    way in refuses, the network is what's refused: the JSON rests a while.
-        if (System.currentTimeMillis() - jsonRefusedAt > JSON_REST_MS) {
-            val ways = listOf("https://www.reddit.com" to PREVIEW_UA, "https://www.reddit.com" to REDDIT_UA,
-                              "https://old.reddit.com" to REDDIT_UA, "https://www.reddit.com" to BROWSER_UA)
-            var refused = 0
-            for ((base, ua) in ways) {
-                val where = (if (base.contains("old.")) "old" else "www") +
-                    (if (ua == BROWSER_UA) " (browser)" else if (ua == PREVIEW_UA) " (preview)" else "")
-                val r = get("$base$path.json?raw_json=1&limit=1", "application/json", JSON_MAX, ua)
-                if (r == null) { LogStore.w(TAG, "reddit: $where json, no reply"); continue }
-                if (r.first !in 200..299) { refused++; LogStore.w(TAG, "reddit: $where json, HTTP ${Pii.num(r.first)}"); continue }
-                val data = try {
-                    JSONArray(r.second).optJSONObject(0)?.optJSONObject("data")?.optJSONArray("children")
-                        ?.optJSONObject(0)?.optJSONObject("data")
-                } catch (e: Throwable) { null }
-                if (data == null) { LogStore.w(TAG, "reddit: $where json, not a post (${r.second.length} bytes)"); continue }
-                val m = redditPost(data, depth)
-                val words = postText(data.optString("title").trim() +
-                    data.optString("selftext").trim().let { if (it.isEmpty()) "" else "\n$it" })
-                if (m.kind != Kind.NONE) return m.withText(words)
-                return redditCard(id)?.withText(words) ?: NONE    // a text post: its card, like Discord
-            }
-            if (refused == ways.size) {
-                jsonRefusedAt = System.currentTimeMillis()
-                LogStore.i(TAG, "reddit: json refused on this network, embed pages only for ${JSON_REST_MS / 60_000} min")
-            }
+        //    way in refuses, the network is what's refused: the JSON rests a while,
+        //    and then one way at a time is tried until a post is read again.
+        val turn = redditJson.turn(System.currentTimeMillis())
+        var refused = 0
+        for (way in turn.ways) {
+            val (base, ua) = REDDIT_WAYS[way]
+            val where = (if (base.contains("old.")) "old" else "www") +
+                (if (ua == BROWSER_UA) " (browser)" else if (ua == PREVIEW_UA) " (preview)" else "")
+            val r = get("$base$path.json?raw_json=1&limit=1", "application/json", JSON_MAX, ua)
+            if (r == null) { LogStore.w(TAG, "reddit: $where json, no reply"); continue }
+            if (r.first !in 200..299) { refused++; LogStore.w(TAG, "reddit: $where json, HTTP ${Pii.num(r.first)}"); continue }
+            val data = try {
+                JSONArray(r.second).optJSONObject(0)?.optJSONObject("data")?.optJSONArray("children")
+                    ?.optJSONObject(0)?.optJSONObject("data")
+            } catch (e: Throwable) { null }
+            if (data == null) { LogStore.w(TAG, "reddit: $where json, not a post (${r.second.length} bytes)"); continue }
+            redditJson.answered()
+            val m = redditPost(data, depth)
+            val words = postText(data.optString("title").trim() +
+                data.optString("selftext").trim().let { if (it.isEmpty()) "" else "\n$it" })
+            if (m.kind != Kind.NONE) return m.withText(words)
+            return redditCard(id)?.withText(words) ?: NONE    // a text post: its card, like Discord
+        }
+        if (refused == turn.ways.size) {
+            val restMs = redditJson.refused(turn, System.currentTimeMillis())
+            if (restMs > 0) LogStore.i(TAG, "reddit: json refused on this network, embed pages only for ${restMs / 60_000} min")
         }
         // 2. No JSON for us: the embed page (what Reddit draws inside other sites)
         //    has the post's pictures and video in it. Then the preview card.
