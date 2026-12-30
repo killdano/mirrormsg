@@ -5438,10 +5438,12 @@ class PebbleListenerService : BasePebbleListenerService() {
                 scope.launch {
                     try {
                         val got = fetch.await()
-                        // The force-open that launched this open saves and sends the fresh
-                        // list itself, after its message: saved here before that, it would
-                        // be in another order than the rows on the watch.
-                        if (opening != null && !openRefreshMayStream(open, forceLists, "Open refresh")) return@launch
+                        // A force-open (the one that launched this open, or one that has
+                        // sent its list since) saves and sends the fresh list itself, after
+                        // its message: saved here before that, it would be in another order
+                        // than the rows on the watch.
+                        if ((opening != null || Mirror.forceListsSent.get() != forceLists) &&
+                                !openRefreshMayStream(open, forceLists, "Open refresh")) return@launch
                         if (Mirror.convoCacheKey() != pinnedKey) return@launch
                         val fresh = opening?.let { withChat(got, it.convoId) } ?: got
                         Mirror.putCachedConvoJson(fresh, pinnedKey)
