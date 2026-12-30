@@ -142,6 +142,8 @@ dependencies {
     testImplementation(libs.junit)
     // Virtual time for the coroutine tests (WatchLaunchTest). Same version as above.
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    // Real JSON for the tests: the Android jar's org.json only has stubs (SavedListTest).
+    testImplementation("org.json:json:20240303")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 }

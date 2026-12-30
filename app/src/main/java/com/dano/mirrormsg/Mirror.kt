@@ -58,9 +58,19 @@ object Mirror {
     // Force-opens under way (launch to pushForceOpen's end), and how many lists
     // force-opens have streamed so far. A list refresh behind an open doesn't stream
     // once a force-open has streamed one since the open's push began: the force-open
-    // fetched the newer list.
+    // brings the newer list itself.
     val forceOpensUnderWay = java.util.concurrent.atomic.AtomicInteger(0)
     val forceListsSent = java.util.concurrent.atomic.AtomicInteger(0)
+    // The account and chat the force-open under way opens the watchapp for: the watchapp's
+    // open serves that account from its first frame, not the one the watch was last on. The
+    // account itself changes only once the watchapp has opened, so a launch no watch took
+    // changes nothing. Taken back (doneOpening) by the one that set it.
+    class OpeningFor(val serviceId: String, val convoId: String)
+    @Volatile var openingFor: OpeningFor? = null
+
+    @Synchronized
+    fun doneOpening(o: OpeningFor) { if (openingFor === o) openingFor = null }
+
     @Volatile var currentOpenRoute: SimRoute? = null
     // Last display width the connected watch reported (via KEY_REQ_DISPLAY_W on its
     // requests): 144 Basalt / 200 Emery. 0 until the first request carries it. Used

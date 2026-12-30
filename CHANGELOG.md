@@ -9,6 +9,7 @@
 - Pictures from Reddit links reach the watch about a second sooner when Reddit keeps turning the phone down.
 - Watch keyboard: suggestions and corrections now know common English and Spanish words, not only the words in your chats.
 - When the watch misses the phone's first try to open the watch app for a new message, the phone now tries once more.
+- A Google Messages text that opens the watch app, or comes in while another chat is open, shows up to three seconds sooner: it no longer waits for Google's chat list. The watch app also opens straight on that message's account.
 
 ## 1.5.3 (2026-12-27)
 
