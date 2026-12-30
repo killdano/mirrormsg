@@ -905,12 +905,15 @@ object LiveRouter {
 
     /**
      * The `forward via=ian` event: what the force-open did. The arrival's time goes with
-     * the one that sent something; a dropped one leaves it for the next.
+     * the one that sent something; a dropped one leaves it for the next. [launchErr]: the
+     * watchapp never opened for it (WatchLaunch), so nothing sent got there.
      */
-    private fun forwarded(convoId: String, ownerServiceId: String, did: ForceOpenResult, vararg more: Pair<String, Any?>) {
-        val how: Pair<String, Any?> = if (did == ForceOpenResult.SENT) "ms" to Diag.sinceArrival(convoId, "ian") else "err" to did.err
+    private fun forwarded(convoId: String, ownerServiceId: String, did: ForceOpenResult, vararg more: Pair<String, Any?>,
+                          launchErr: String? = null) {
+        val err = launchErr ?: did.err
+        val how: Pair<String, Any?> = if (err == null) "ms" to Diag.sinceArrival(convoId, "ian") else "err" to err
         Diag.event("forward", "svc" to ownerServiceId, "via" to "ian",
-            "ok" to (did == ForceOpenResult.SENT), how, *more, worthy = true)
+            "ok" to (err == null), how, *more, worthy = true)
     }
 
     /** One force-open: launch the watchapp (if closed), then the service's IAN sequence. */
@@ -923,20 +926,28 @@ object LiveRouter {
         // Open in this very chat already: the thread can go before the list.
         val sameChat = Mirror.watchAppOpen && Mirror.currentOpenConvoId == convoId
         Mirror.currentOpenConvoId = convoId
+        // Read before wasOpen, so an open landing between the two isn't missed.
+        val opens = Mirror.watchOpens
         val wasOpen = Mirror.watchAppOpen
         keptForceOpen.forget()   // the open this launch brings gets this one's message
         WatchOpens.phoneAsked()
-        val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
+        // On at the call's answer or at the watchapp's own open, whichever comes first:
+        // an answer lost on the way back holds the call for 10 s with the app long open.
+        val launch = WatchLaunch.ask(Mirror.watchOpensFlow, opens, wasOpen,
+            late = { launched -> LogStore.i(TAG, "forceOpenWatch: the launch call answered after the watchapp opened -> $launched") }) {
+            sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
+        }
+        val launched = launch.word
         LogStore.i(TAG, "forceOpenWatch startAppOnTheWatch -> $launched (view=$openView, owner=$ownerServiceId, wasOpen=$wasOpen)")
         // An empty answer means no connected watch took the launch (out of range,
         // Bluetooth off). The watchapp won't open and the service won't start, so
         // there is nothing to wait for or push: say so and stop. The message is in
         // the store; the watch gets it the next time the watchapp opens.
-        if (launched?.isEmpty() == true && !wasOpen) {
+        if (launch.err == WatchLaunch.NO_WATCH && !wasOpen) {
             LogStore.w(TAG, "forceOpenWatch: no watch connected, convo $convoId not opened (view=$openView, owner=$ownerServiceId)")
             Diag.event("forward", "svc" to ownerServiceId, "via" to "ian",
-                "ms" to Diag.sinceArrival(convoId, "ian"), "launched" to launched.toString(),
-                "wasOpen" to wasOpen, "ok" to false, "err" to "no_watch", *from, worthy = true)
+                "ms" to Diag.sinceArrival(convoId, "ian"), "launched" to launched,
+                "wasOpen" to wasOpen, "ok" to false, "err" to launch.err, *from, worthy = true)
             return
         }
         // The launch handshake only needs real time when the watchapp was
@@ -947,7 +958,11 @@ object LiveRouter {
         // enhanced frame carrying the convo's row index (KEY_PN_ROW).
         val did = PebbleListenerService.instance?.pushForceOpen(convoId, openView, ownerServiceId, openMsgId,
             closesAtLaunch, threadFirst = sameChat, ticket = ticket) ?: ForceOpenResult.NO_SERVICE
-        forwarded(convoId, ownerServiceId, did, "launched" to launched.toString(), "wasOpen" to wasOpen, *from)
+        // No watch took the launch, and the watchapp hasn't opened since: the message
+        // isn't on the watch, whatever was just sent. Say why.
+        val launchErr = launch.err.takeIf { !wasOpen && Mirror.watchOpens == opens }
+        if (launchErr != null) LogStore.w(TAG, "forceOpenWatch: the watchapp didn't open ($launched), convo $convoId not shown (view=$openView, owner=$ownerServiceId)")
+        forwarded(convoId, ownerServiceId, did, "launched" to launched, "wasOpen" to wasOpen, *from, launchErr = launchErr)
     }
 
     private fun extractMessageText(m: JSONObject): String {

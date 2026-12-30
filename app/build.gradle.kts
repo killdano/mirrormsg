@@ -124,6 +124,8 @@ dependencies {
     debugImplementation(project(":kit-updater"))
     debugImplementation("androidx.work:work-runtime-ktx:2.10.1")
     testImplementation(libs.junit)
+    // Virtual time for the coroutine tests (WatchLaunchTest). Same version as above.
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 }
