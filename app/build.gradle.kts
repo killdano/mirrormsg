@@ -1,3 +1,4 @@
+import com.android.build.api.artifact.SingleArtifact
 import java.util.Properties
 import java.io.FileInputStream
 
@@ -89,6 +90,21 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+// Unit tests read the assets the app is packaged with (KbDecoderTest): the build
+// unpacks .gz assets and renames them, so src/main/assets isn't what ships.
+androidComponents {
+    onVariants { variant ->
+        val assets = variant.artifacts.get(SingleArtifact.ASSETS)
+        val testTask = "test${variant.name.replaceFirstChar { it.uppercase() }}UnitTest"
+        tasks.withType<Test>().matching { it.name == testTask }.configureEach {
+            inputs.dir(assets).withPropertyName("packagedAssets").withPathSensitivity(PathSensitivity.RELATIVE)
+            jvmArgumentProviders.add(CommandLineArgumentProvider {
+                listOf("-Dmirrormsg.assets=${assets.get().asFile.absolutePath}")
+            })
+        }
     }
 }
 
