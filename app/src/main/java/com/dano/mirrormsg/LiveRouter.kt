@@ -677,6 +677,9 @@ object LiveRouter {
     // push has gone out). Covers the watchapp-launch delay + account switch +
     // list stream + thread push with margin.
     private const val FORCE_OPEN_QUIET_MS = 6000L
+    // How long a watchapp that was closed gets to start before a force-open's list and
+    // thread go to it.
+    private const val LAUNCH_SETTLE_MS = 1200L
     // How long a notification will wait on its picture before going out without
     // one. Inline images return almost immediately; a downloaded one is a network
     // round-trip, and past a few seconds a late notification is worse than a
@@ -797,8 +800,11 @@ object LiveRouter {
      */
     private fun forceOpenWatch(convoId: String, openView: Int = Schema.VIEW_CHAT,
                                ownerServiceId: String = Mirror.activeServiceId,
-                               openMsgId: String? = null, fromCard: Boolean = false) {
+                               openMsgId: String? = null, fromCard: Boolean = false,
+                               again: KeptForceOpen.Kept? = null) {
         val ctx = Mirror.appContext ?: return
+        // The open this one runs again for (onWatchAppOpened): a close after it counts.
+        val closesAtOpen = Mirror.watchCloses
         // Another chat taking the screen ends a "back to the map" return (MapCard).
         MapCard.onForceOpen(convoId)
         // Arm the repaint suppression BEFORE launching the coroutine, so a repaint
@@ -816,6 +822,7 @@ object LiveRouter {
                 "ms" to Diag.sinceArrival(convoId, "coalesced"), worthy = true)
             return
         }
+        val ticket = again?.ticket ?: keptForceOpen.start()
         Mirror.forceOpensUnderWay.incrementAndGet()
         CoroutineScope(Dispatchers.IO).launch {
             var released = false
@@ -823,8 +830,9 @@ object LiveRouter {
                 forceOpenMutex.withLock {
                     var view = openView
                     var msgId = openMsgId
-                    var closes = Mirror.watchCloses
-                    forceOpenSequence(ctx, convoId, view, ownerServiceId, msgId, closes, fromCard)
+                    var closes = if (again != null) closesAtOpen else Mirror.watchCloses
+                    if (again != null) resumeSequence(again, closes)
+                    else forceOpenSequence(ctx, convoId, view, ownerServiceId, msgId, closes, ticket, fromCard)
                     while (true) {
                         // Force-opens for this chat that came while that ran: one more
                         // pass for all of them, then done. Checked and released under
@@ -845,12 +853,12 @@ object LiveRouter {
                         msgId = next.openMsgId
                         val svc = PebbleListenerService.instance
                         if (Mirror.watchAppOpen) {
-                            svc?.pushForceOpenAgain(convoId, view, ownerServiceId, msgId, always, closes)
+                            svc?.pushForceOpenAgain(convoId, view, ownerServiceId, msgId, always, closes, ticket)
                         } else if (always || svc?.threadChangedSinceSent(convoId) != false) {
                             // Closed since, with something it hasn't had: open it again,
                             // as a force-open of its own would have.
                             closes = Mirror.watchCloses
-                            forceOpenSequence(ctx, convoId, view, ownerServiceId, msgId, closes)
+                            forceOpenSequence(ctx, convoId, view, ownerServiceId, msgId, closes, ticket)
                         } else {
                             LogStore.i(TAG, "forceOpenWatch: watchapp closed, and convo $convoId was sent with its newest messages; not reopened")
                         }
@@ -871,10 +879,44 @@ object LiveRouter {
         }
     }
 
+    // The force-open whose watchapp closed before its message went, for the next open.
+    internal val keptForceOpen = KeptForceOpen()
+
+    /**
+     * The watchapp opened. When it closed a moment ago under a force-open, before the
+     * message went, that force-open runs again for this open (KeptForceOpen).
+     */
+    fun onWatchAppOpened() {
+        val k = keptForceOpen.take() ?: return
+        forceOpenWatch(k.convoId, k.openView, k.serviceId, k.openMsgId, again = k)
+    }
+
+    /** A kept force-open on the app that has just opened: no launch, the same sequence. */
+    private suspend fun resumeSequence(k: KeptForceOpen.Kept, closesAtOpen: Int) {
+        val openView = k.openView
+        LogStore.i(TAG, "forceOpenWatch: watchapp open again, convo ${k.convoId} goes to it now (view=$openView, owner=${k.serviceId})")
+        // (Closed once more already: there's no open chat, and pushForceOpen says so.)
+        if (Mirror.watchAppOpen) Mirror.currentOpenConvoId = k.convoId
+        delay(LAUNCH_SETTLE_MS)
+        val did = PebbleListenerService.instance?.pushForceOpen(k.convoId, openView, k.serviceId, k.openMsgId,
+            closesAtOpen, ticket = k.ticket) ?: ForceOpenResult.NO_SERVICE
+        forwarded(k.convoId, k.serviceId, did, "from" to "reopen")
+    }
+
+    /**
+     * The `forward via=ian` event: what the force-open did. The arrival's time goes with
+     * the one that sent something; a dropped one leaves it for the next.
+     */
+    private fun forwarded(convoId: String, ownerServiceId: String, did: ForceOpenResult, vararg more: Pair<String, Any?>) {
+        val how: Pair<String, Any?> = if (did == ForceOpenResult.SENT) "ms" to Diag.sinceArrival(convoId, "ian") else "err" to did.err
+        Diag.event("forward", "svc" to ownerServiceId, "via" to "ian",
+            "ok" to (did == ForceOpenResult.SENT), how, *more, worthy = true)
+    }
+
     /** One force-open: launch the watchapp (if closed), then the service's IAN sequence. */
     private suspend fun forceOpenSequence(ctx: android.content.Context, convoId: String, openView: Int,
                                           ownerServiceId: String, openMsgId: String?, closesAtLaunch: Int,
-                                          fromCard: Boolean = false) {
+                                          ticket: Int, fromCard: Boolean = false) {
         // A card's tap: the reviewer tells it from a force-open for a new message.
         val from = if (fromCard) arrayOf<Pair<String, Any?>>("from" to "card") else emptyArray()
         val sender = Mirror.sender(ctx)
@@ -882,6 +924,7 @@ object LiveRouter {
         val sameChat = Mirror.watchAppOpen && Mirror.currentOpenConvoId == convoId
         Mirror.currentOpenConvoId = convoId
         val wasOpen = Mirror.watchAppOpen
+        keptForceOpen.forget()   // the open this launch brings gets this one's message
         WatchOpens.phoneAsked()
         val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
         LogStore.i(TAG, "forceOpenWatch startAppOnTheWatch -> $launched (view=$openView, owner=$ownerServiceId, wasOpen=$wasOpen)")
@@ -898,15 +941,13 @@ object LiveRouter {
         }
         // The launch handshake only needs real time when the watchapp was
         // closed; when it's already open a short settle keeps the IAN snappy.
-        delay(if (wasOpen) 250 else 1200)
+        delay(if (wasOpen) 250L else LAUNCH_SETTLE_MS)
         // Hand the whole IAN sequence to the service: switch active account
         // to the owner, refresh that account's list + rail, then push the
         // enhanced frame carrying the convo's row index (KEY_PN_ROW).
-        val svc = PebbleListenerService.instance
-        svc?.pushForceOpen(convoId, openView, ownerServiceId, openMsgId, closesAtLaunch, threadFirst = sameChat)
-        Diag.event("forward", "svc" to ownerServiceId, "via" to "ian",
-            "ms" to Diag.sinceArrival(convoId, "ian"), "launched" to launched.toString(),
-            "wasOpen" to wasOpen, "ok" to (svc != null), *from, worthy = true)
+        val did = PebbleListenerService.instance?.pushForceOpen(convoId, openView, ownerServiceId, openMsgId,
+            closesAtLaunch, threadFirst = sameChat, ticket = ticket) ?: ForceOpenResult.NO_SERVICE
+        forwarded(convoId, ownerServiceId, did, "launched" to launched.toString(), "wasOpen" to wasOpen, *from)
     }
 
     private fun extractMessageText(m: JSONObject): String {

@@ -4,6 +4,8 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+- A new message that opens the watch app is no longer lost when the app closes and opens again right away: it comes up when the app is back.
+
 ## 1.5.3 (2026-12-27)
 
 - A reaction in a Google Messages chat no longer makes the next text wait up to two minutes when Google slows its delivery.

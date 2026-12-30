@@ -39,6 +39,7 @@ class OpenWatchReceiver : BroadcastReceiver() {
             // A force-open under way: the watchapp open's own list refreshes leave the
             // list to it (PebbleListenerService.openRefreshMayStream).
             Mirror.forceOpensUnderWay.incrementAndGet()
+            val ticket = LiveRouter.keptForceOpen.start()
             try {
                 // PebbleOS (basalt) crashes if a watchapp is launched while the
                 // notification action UI is still on screen. Wait for that UI to
@@ -60,7 +61,7 @@ class OpenWatchReceiver : BroadcastReceiver() {
                 // so the image shows big immediately.
                 val view = if (LiveRouter.convoLatestHasImage(convoId))
                     Schema.VIEW_ENHANCED else Schema.VIEW_CHAT
-                PebbleListenerService.instance?.pushForceOpen(convoId, view, ownerServiceId, closesAtLaunch = closes)
+                PebbleListenerService.instance?.pushForceOpen(convoId, view, ownerServiceId, closesAtLaunch = closes, ticket = ticket)
             } catch (e: Exception) {
                 LogStore.e("MirrorMsgSpike", "OpenWatchReceiver failed", e)
             } finally {
