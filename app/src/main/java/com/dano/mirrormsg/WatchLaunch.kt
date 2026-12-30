@@ -19,7 +19,8 @@ import kotlinx.coroutines.selects.select
  * The launch call answers in well under a second as a rule, but when the watch's
  * answer to the Pebble app is lost it takes the Pebble app's whole 10 s time limit,
  * even though the watchapp opened right away. So [ask] goes on at whichever comes
- * first: the call's answer, or the watchapp's own open.
+ * first: the call's answer, or the watchapp's own open. When the call times out and
+ * the watchapp still hasn't opened, [open] asks once more.
  *
  * No Android types here: the JVM unit tests cover it.
  */
@@ -38,10 +39,11 @@ object WatchLaunch {
     /** The call threw. */
     const val FAILED = "failed"
     const val SUCCESS = "success"
+    private const val TIMEOUT = "timeout"
     private const val ERR = "launch_"
 
     private val FAILURES = listOf(
-        "not_connected", "nacked", "timeout", "different_app", "no_permission", "unknown",
+        "not_connected", "nacked", TIMEOUT, "different_app", "no_permission", "unknown",
     )
 
     /**
@@ -57,7 +59,7 @@ object WatchLaunch {
         TransmissionResult.Success -> SUCCESS
         TransmissionResult.FailedWatchNotConnected -> "not_connected"
         TransmissionResult.FailedWatchNacked -> "nacked"
-        TransmissionResult.FailedTimeout -> "timeout"
+        TransmissionResult.FailedTimeout -> TIMEOUT
         TransmissionResult.FailedDifferentAppOpen -> "different_app"
         TransmissionResult.FailedNoPermissions -> "no_permission"
         is TransmissionResult.Unknown -> "unknown"
@@ -66,8 +68,9 @@ object WatchLaunch {
     /**
      * How a launch went. [word] is safe to log: a word for each watch, no watch ids.
      * [err]: why no watch took the launch, or null (one did, or it isn't known yet).
+     * [timedOut]: no watch took it, and one of them never answered.
      */
-    class Outcome private constructor(val word: String, val err: String?) {
+    class Outcome private constructor(val word: String, val err: String?, val timedOut: Boolean = false) {
         companion object {
             /** The watchapp opened first; the call is still out. */
             val OPENED = Outcome(PENDING, null)
@@ -78,7 +81,7 @@ object WatchLaunch {
                 if (answer.isEmpty()) return Outcome(NO_WATCH, NO_WATCH)
                 val words = answer.values.map { wordOf(it) }
                 val err = if (SUCCESS in words) null else ERR + words.first()
-                return Outcome(words.joinToString(","), err)
+                return Outcome(words.joinToString(","), err, timedOut = err != null && TIMEOUT in words)
             }
         }
     }
@@ -121,5 +124,27 @@ object WatchLaunch {
             })
         }
         return outcome
+    }
+
+    /**
+     * [ask], and once more when that call timed out with the watchapp still closed: the
+     * launch was lost, and nothing else would bring this message up on the watch. Only
+     * once, and only for a timeout: any other answer says why, and asking again wouldn't
+     * change it. An open that comes late, from the first call, ends the second wait too.
+     * [again] runs just before the second call.
+     */
+    suspend fun open(
+        opens: StateFlow<Int>,
+        opensBefore: Int,
+        wasOpen: Boolean,
+        late: (String) -> Unit,
+        again: () -> Unit,
+        scope: CoroutineScope = calls,
+        launch: suspend () -> Map<WatchIdentifier, TransmissionResult>?,
+    ): Outcome {
+        val first = ask(opens, opensBefore, wasOpen, late, scope, launch)
+        if (wasOpen || !first.timedOut || opens.value != opensBefore) return first
+        again()
+        return ask(opens, opensBefore, wasOpen, late, scope, launch)
     }
 }
