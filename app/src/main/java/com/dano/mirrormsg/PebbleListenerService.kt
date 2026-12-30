@@ -555,7 +555,7 @@ class PebbleListenerService : BasePebbleListenerService() {
 
     suspend fun pushThreadUpdate(convoId: String, openView: Int = Schema.VIEW_CHAT, pnRow: Int = -1, reactionOnly: Boolean = false,
                                  openMsgId: String? = null, ownerServiceId: String = Mirror.activeServiceId,
-                                 landAbs: Int = -1) {
+                                 landAbs: Int = -1): Boolean {
         try {
             // Taken before the load: a message stored in between makes the next
             // comparison see a change and send again, never miss one.
@@ -579,9 +579,11 @@ class PebbleListenerService : BasePebbleListenerService() {
                     *ThreadSize.fields(MessageStore.storedBytes(this, convoId), sent), "ok" to true, worthy = true)
                 else Diag.event("forward", "via" to "thread", "ok" to false, "err" to "NotSent")
             }
+            return sent != null
         } catch (e: Exception) {
             LogStore.e(TAG, "pushThreadUpdate failed", e)
             Diag.event("forward", "via" to "thread", "ok" to false, "err" to e.javaClass.simpleName)
+            return false
         }
     }
 
@@ -633,13 +635,13 @@ class PebbleListenerService : BasePebbleListenerService() {
      * account switched or the chat gone from the list since, the full sequence.
      */
     suspend fun pushForceOpenAgain(convoId: String, openView: Int, ownerServiceId: String,
-                                   openMsgId: String?, always: Boolean, closesAtLaunch: Int) {
+                                   openMsgId: String?, always: Boolean, closesAtLaunch: Int, ticket: Int) {
         try {
             val abs = Mirror.convoOrder.indexOf(convoId)
             if (Mirror.activeServiceId != ownerServiceId || abs < 0) {
                 LogStore.i(TAG, "Force-open again: list moved on since (row=$abs); full sequence for convo $convoId")
                 Mirror.currentOpenConvoId = convoId
-                pushForceOpen(convoId, openView, ownerServiceId, openMsgId, closesAtLaunch)
+                pushForceOpen(convoId, openView, ownerServiceId, openMsgId, closesAtLaunch, ticket = ticket)
                 return
             }
             if (!always && !threadChangedSinceSent(convoId)) {
@@ -667,18 +669,27 @@ class PebbleListenerService : BasePebbleListenerService() {
      * This also fixes cross-account image serving: once the owner is active,
      * streamImage's Mirror.activeService() resolves to the owning adapter, so a
      * Beeper image is served by Beeper instead of by whatever account was active.
+     *
+     * Answers what it did. When the watchapp closed before the message went, the
+     * force-open (by its [ticket], KeptForceOpen.start) is kept for an open that
+     * follows within seconds.
      */
     suspend fun pushForceOpen(convoId: String, openView: Int, ownerServiceId: String, openMsgId: String? = null,
-                              closesAtLaunch: Int = Mirror.watchCloses, threadFirst: Boolean = false) {
+                              closesAtLaunch: Int, threadFirst: Boolean = false, ticket: Int): ForceOpenResult {
         try {
             // The app this force-open launched has closed since (closesAtLaunch is the
             // close count when the launch was asked for): nothing more goes to it. A
             // launch the watch hasn't reported yet isn't a close, so that still sends.
             fun closedSince() = Mirror.watchCloses != closesAtLaunch && !Mirror.watchAppOpen
-            if (closedSince()) {
-                LogStore.i(TAG, "pushForceOpen: watchapp closed since the launch; nothing sent (convo $convoId)")
-                return
+            fun dropped(what: String): ForceOpenResult {
+                val wasKept = LiveRouter.keptForceOpen.keep(
+                    KeptForceOpen.Kept(convoId, openView, ownerServiceId, openMsgId, ticket))
+                LogStore.i(TAG, "pushForceOpen: watchapp closed since the launch; $what not sent (convo $convoId, kept for a reopen=$wasKept)")
+                // Opened again between the check and the keep: that open found nothing kept.
+                if (Mirror.watchAppOpen) LiveRouter.onWatchAppOpened()
+                return ForceOpenResult.CLOSED
             }
+            if (closedSince()) return dropped("list and thread")
             Mirror.currentMsgPage = 0   // force-open lands on the newest page
             // 0) The watchapp is open in this very chat, of the active account, in the
             //    list context a force-open would stream: the watch already holds the
@@ -690,11 +701,11 @@ class PebbleListenerService : BasePebbleListenerService() {
                 val cur = Mirror.activeService()
                 val row = Mirror.convoOrder.indexOf(convoId)
                 if (cur != null && row >= 0 && Mirror.navStack.toList() == cur.forceOpenNavContext(convoId)) {
-                    pushThreadUpdate(convoId, openView, row, openMsgId = openMsgId, ownerServiceId = ownerServiceId)
+                    val sent = pushThreadUpdate(convoId, openView, row, openMsgId = openMsgId, ownerServiceId = ownerServiceId)
                     pushDraft(convoId)
                     LogStore.i(TAG, "pushForceOpen: thread first for convo $convoId (open in it, abs=$row view=$openView); list follows as a live refresh")
                     requestLiveListRefresh()
-                    return
+                    return if (sent) ForceOpenResult.SENT else ForceOpenResult.NOT_SENT
                 }
             }
             // 1) Switch active account to the owner (persisted; flips the multiplexer).
@@ -711,7 +722,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             val svc = Mirror.activeService()
             if (svc == null) {
                 LogStore.w(TAG, "pushForceOpen: no active service")
-                return
+                return ForceOpenResult.NO_ACCOUNT
             }
             // Set the nav context so the streamed list CONTAINS the target and BACK
             // climbs coherently. Each account decides its own home: a DM drops into
@@ -758,10 +769,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                     Mirror.putCachedConvoJson(fresh, pinnedKey)
             }
             val json: String = checkNotNull(got)
-            if (closedSince()) {
-                LogStore.i(TAG, "pushForceOpen: watchapp closed since the launch; list and thread not sent (convo $convoId)")
-                return
-            }
+            if (closedSince()) return dropped("list and thread")
             val total = rebuildConvoIndex(json)
             // 3) Resolve the convo's ABSOLUTE row. The span protocol addresses the
             // watch with absolute indices throughout.
@@ -776,19 +784,18 @@ class PebbleListenerService : BasePebbleListenerService() {
             // KEY_PN_ROW points at.
             Mirror.forceListsSent.incrementAndGet()
             val pnRow = abs                                   // absolute convo row
-            if (closedSince()) {
-                LogStore.i(TAG, "pushForceOpen: watchapp closed since the launch; thread not sent (convo $convoId)")
-                return
-            }
+            if (closedSince()) return dropped("thread")
             // 4) Push the enhanced frame with the resolved row index.
-            pushThreadUpdate(convoId, openView, pnRow, openMsgId = openMsgId, ownerServiceId = ownerServiceId)
+            val sent = pushThreadUpdate(convoId, openView, pnRow, openMsgId = openMsgId, ownerServiceId = ownerServiceId)
             pushDraft(convoId)   // the chat's draft, if it has one, in its bar
             // Asked for as a chat ("Open on watch", a tapped notification): it's open now.
             // A new message's card isn't: its chat is marked when Back shows it.
             if (openView == Schema.VIEW_CHAT) markRead(convoId, "open")
             LogStore.i(TAG, "pushForceOpen: convo $convoId owner=$ownerServiceId abs=$abs pnRow=$pnRow view=$openView")
+            return if (sent) ForceOpenResult.SENT else ForceOpenResult.NOT_SENT
         } catch (e: Exception) {
             LogStore.e(TAG, "pushForceOpen failed", e)
+            return ForceOpenResult.FAILED
         }
     }
 
@@ -5294,6 +5301,8 @@ class PebbleListenerService : BasePebbleListenerService() {
         LogStore.i(TAG, "Watchapp opened — pushing conversations")
         WatchOpens.opened()
         Diag.event("conn", "what" to "app_open")
+        // Before the list: its refreshes leave the list to a force-open under way.
+        LiveRouter.onWatchAppOpened()
         scope.launch { pushConversations() }
     }
 

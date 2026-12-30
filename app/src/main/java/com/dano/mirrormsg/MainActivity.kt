@@ -353,6 +353,7 @@ class MainActivity : Activity() {
             // list to it (PebbleListenerService.openRefreshMayStream).
             Mirror.forceOpensUnderWay.incrementAndGet()
             try {
+                val ticket = LiveRouter.keptForceOpen.start()
                 val sender = Mirror.sender(this@MainActivity)
                 // Set the open-convo target so the watch lands on this thread.
                 Mirror.currentOpenConvoId = convoId
@@ -364,7 +365,7 @@ class MainActivity : Activity() {
                 // account (switching to it) when the notification says which.
                 kotlinx.coroutines.delay(1200)
                 val pls = PebbleListenerService.instance
-                if (owner != null) pls?.pushForceOpen(convoId, Schema.VIEW_CHAT, owner, closesAtLaunch = closes)
+                if (owner != null) pls?.pushForceOpen(convoId, Schema.VIEW_CHAT, owner, closesAtLaunch = closes, ticket = ticket)
                 else pls?.pushThreadUpdate(convoId)
             } catch (e: Exception) {
                 LogStore.e(TAG, "notification watch-open failed", e)
