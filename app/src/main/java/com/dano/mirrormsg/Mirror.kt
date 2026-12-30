@@ -404,6 +404,21 @@ object Mirror {
     // there (0 = unknown, so nothing is encoded ahead). Both ride every thread open
     // and image request.
     @Volatile var watchCaps: Int = 0
+    // The last caps a watch reported, kept across restarts (0 = never): after one, a
+    // message can go to the watch before it has said them again.
+    @Volatile private var lastWatchCaps: Int = 0
+
+    fun noteWatchCaps(ctx: Context, caps: Int) {
+        watchCaps = caps
+        if (caps == lastWatchCaps) return
+        lastWatchCaps = caps
+        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
+            .edit().putInt("lastWatchCaps", caps).apply()
+    }
+
+    /** Whether the watch opens a message of a chat other than its newest as a new one. */
+    fun watchOpensNew(): Boolean =
+        ((if (watchCaps != 0) watchCaps else lastWatchCaps) and Schema.IMGCAP_OPEN_NEW) != 0
     @Volatile var watchFullRoom: Int = 0
 
     // A video's sound on the watch's speaker. Whether it plays is the watch's to say:
@@ -580,6 +595,7 @@ object Mirror {
         emojiSubstitution = prefs.getBoolean("emojiSubstitution", false)
         EmojiSub.enabled = emojiSubstitution
         lastWatchW = prefs.getInt("lastWatchW", 0)
+        lastWatchCaps = prefs.getInt("lastWatchCaps", 0)
         EmojiSub.watchDrawsAll = !emojiSubForWatch()
         videoSoundLow = prefs.getBoolean("videoSoundLow", false)
         synchronized(this) {
@@ -975,6 +991,7 @@ object Schema {
                                      //   enhanced view (KEY_OPEN_MSG)
     const val IMGCAP_VOICE_MSG = 256 //   voice messages: a Voice message row in its reply
                                      //   menu (KEY_THREAD_VOICE), the sound in KEY_REC
+    const val IMGCAP_OPEN_NEW = 512  //   KEY_OPEN_MSG can name a new message (KEY_OPEN_NEW)
     val KEY_GIF_TABLE: UInt = 113u   // phone->watch (GIF_START): per frame [u16 bytes]
                                      //   [u16 delay ms][u8 bit0 delta, bit1 comp]; then
                                      //   KEY_GIF_FRAME -1 chunks, KEY_IMG_SEQ = offset
@@ -1122,6 +1139,9 @@ object Schema {
                                           // watch that says IMGCAP_CARD_OPEN): FNV-1a of the stable
                                           // id (thread field 10) of the message a map app's card was
                                           // tapped for. The watch opens its enhanced view, quietly.
+    val KEY_OPEN_NEW: UInt = 167u         // phone->watch (with KEY_OPEN_MSG; only to a watch that says
+                                          // IMGCAP_OPEN_NEW): 1 = that message is a new one, though the
+                                          // chat has newer: it alerts as a new message does.
     val KEY_PN_ROW: UInt = 58u            // phone->watch (OP_MSG force-open): row index of the PN's
                                           // convo in the just-pushed list, so the watch sets s_open_row
                                           // to match (reply routing fallback + thread-cache key correctness)
