@@ -40,10 +40,11 @@ object WatchLaunch {
     const val FAILED = "failed"
     const val SUCCESS = "success"
     private const val TIMEOUT = "timeout"
+    private const val NOT_CONNECTED = "not_connected"
     private const val ERR = "launch_"
 
     private val FAILURES = listOf(
-        "not_connected", "nacked", TIMEOUT, "different_app", "no_permission", "unknown",
+        NOT_CONNECTED, "nacked", TIMEOUT, "different_app", "no_permission", "unknown",
     )
 
     /**
@@ -57,7 +58,7 @@ object WatchLaunch {
     /** One watch's result as a code word (never `Unknown`'s own message). */
     private fun wordOf(r: TransmissionResult): String = when (r) {
         TransmissionResult.Success -> SUCCESS
-        TransmissionResult.FailedWatchNotConnected -> "not_connected"
+        TransmissionResult.FailedWatchNotConnected -> NOT_CONNECTED
         TransmissionResult.FailedWatchNacked -> "nacked"
         TransmissionResult.FailedTimeout -> TIMEOUT
         TransmissionResult.FailedDifferentAppOpen -> "different_app"
@@ -69,8 +70,10 @@ object WatchLaunch {
      * How a launch went. [word] is safe to log: a word for each watch, no watch ids.
      * [err]: why no watch took the launch, or null (one did, or it isn't known yet).
      * [timedOut]: no watch took it, and one of them never answered.
+     * [outOfReach]: the answer is one a watch that has gone gives, or none at all is there.
      */
-    class Outcome private constructor(val word: String, val err: String?, val timedOut: Boolean = false) {
+    class Outcome private constructor(val word: String, val err: String?, val timedOut: Boolean = false,
+                                      val outOfReach: Boolean = false) {
         companion object {
             /** The watchapp opened first; the call is still out. */
             val OPENED = Outcome(PENDING, null)
@@ -78,10 +81,11 @@ object WatchLaunch {
             /** The call's own answer. */
             fun of(answer: Map<WatchIdentifier, TransmissionResult>?): Outcome {
                 if (answer == null) return Outcome(UNREACHABLE, ERR + UNREACHABLE)
-                if (answer.isEmpty()) return Outcome(NO_WATCH, NO_WATCH)
+                if (answer.isEmpty()) return Outcome(NO_WATCH, NO_WATCH, outOfReach = true)
                 val words = answer.values.map { wordOf(it) }
                 val err = if (SUCCESS in words) null else ERR + words.first()
-                return Outcome(words.joinToString(","), err, timedOut = err != null && TIMEOUT in words)
+                return Outcome(words.joinToString(","), err, timedOut = err != null && TIMEOUT in words,
+                    outOfReach = words.all { it == TIMEOUT || it == NOT_CONNECTED })
             }
         }
     }

@@ -2331,6 +2331,7 @@ class PebbleListenerService : BasePebbleListenerService() {
 
     /** The chat on the watch's screen was read: mark it on its network ([ReadMarks]). */
     private fun markRead(convoId: String, how: String) {
+        MissedMessages.seen(convoId)
         val svc = Mirror.activeService() ?: return
         ReadMarks.mark(this, scope, svc, convoId, how)
     }

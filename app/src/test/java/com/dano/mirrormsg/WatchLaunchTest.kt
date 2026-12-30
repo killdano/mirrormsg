@@ -223,6 +223,21 @@ class WatchLaunchTest {
     }
 
     @Test
+    fun onlyAnAnswerThatFitsAGoneWatchIsOutOfReach() {
+        val other = WatchIdentifier("watch-2")
+        fun of(vararg r: Pair<WatchIdentifier, TransmissionResult>) = WatchLaunch.Outcome.of(mapOf(*r)).outOfReach
+        assertTrue(of())
+        assertTrue(of(watch to TransmissionResult.FailedWatchNotConnected))
+        assertTrue(of(watch to TransmissionResult.FailedTimeout))
+        assertTrue(of(watch to TransmissionResult.FailedTimeout, other to TransmissionResult.FailedWatchNotConnected))
+        assertFalse(of(watch to TransmissionResult.Success))
+        assertFalse(of(watch to TransmissionResult.FailedTimeout, other to TransmissionResult.Success))
+        assertFalse(of(watch to TransmissionResult.FailedWatchNacked))
+        assertFalse(WatchLaunch.Outcome.of(null).outOfReach)
+        assertFalse(WatchLaunch.Outcome.OPENED.outOfReach)
+    }
+
+    @Test
     fun wordsCarryNothingFromTheWatchOrTheLibrary() {
         val o = WatchLaunch.Outcome.of(mapOf(watch to TransmissionResult.Unknown("some text")))
         assertEquals("unknown", o.word)
