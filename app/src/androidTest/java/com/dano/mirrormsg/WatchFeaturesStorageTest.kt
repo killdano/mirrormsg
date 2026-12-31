@@ -15,7 +15,7 @@ class WatchFeaturesStorageTest {
         prefs.edit().clear().commit()
         try {
             assertEquals(WatchFeatures(), WatchFeatures.load(prefs))
-            val reported = WatchFeatures("watch-a", caps = 7, fullRoom = 2048, animated = true)
+            val reported = WatchFeatures("watch-a", caps = 7, fullRoom = 2048, animated = true, displayW = 200)
             reported.save(prefs)
             assertEquals(reported, WatchFeatures.load(prefs))
             val older = WatchFeatures("watch-a")

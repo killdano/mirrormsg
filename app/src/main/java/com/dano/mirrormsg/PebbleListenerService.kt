@@ -967,7 +967,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             if (it > 0 && it != Mirror.lastWatchW) LogStore.i(TAG,
                 "Watch display width ${Pii.num(it)} (was ${Pii.num(Mirror.lastWatchW)}); emoji substitution " +
                 (if (it > 144) "off for this watch" else "available"))
-            if (it > 0) Mirror.noteWatchWidth(applicationContext, it)
+            if (it > 0) Mirror.noteWatchWidth(applicationContext, watch.value, it)
         }
         // Thread opens and image requests describe this watch. Older builds omit
         // unsupported fields. Other packets can omit the whole report.

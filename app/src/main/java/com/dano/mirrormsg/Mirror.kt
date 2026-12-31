@@ -78,8 +78,9 @@ object Mirror {
     // to size enhanced images AND to scale the conversation-list drill-in arrow pad
     // to the real screen width. Refreshed on every request that stamps it, so a
     // watch-swap self-corrects; both platforms have only two values, so brief
-    // staleness is harmless (one list render at the old pad).
-    @Volatile var watchDisplayW: Int = 0
+    // staleness is harmless (one list render at the old pad). Kept across restarts
+    // with the rest of the watch's report (WatchFeatures); 0 again for another watch.
+    val watchDisplayW: Int get() = watchFeatures.displayW
     // The same width, kept across restarts (0 = never reported). Only the Emoji
     // substitution setting reads it: the Time / Time Steel's font (144 wide) lacks
     // many emoji, while the Time 2 and Round 2 draw them all. Kept so that switch is
@@ -92,9 +93,9 @@ object Mirror {
      *  width not reported yet. Hidden and off on anything wider. */
     fun emojiSubForWatch(): Boolean = lastWatchW <= 144
 
-    /** A request reported the watch's display width. */
-    fun noteWatchWidth(ctx: Context, w: Int) {
-        watchDisplayW = w
+    /** A request from [watch] reported its display width. */
+    fun noteWatchWidth(ctx: Context, watch: String, w: Int) {
+        noteWatchFeatures(ctx, watch, displayW = w)
         if (w == lastWatchW) return
         lastWatchW = w
         EmojiSub.watchDrawsAll = !emojiSubForWatch()
@@ -396,9 +397,15 @@ object Mirror {
 
     // How many chat-view thumbnails the watch caches (0-8). Default 4.
     @Volatile var thumbLimit: Int = 4
-    // A pushed thread can precede the first request after a phone restart.
+    // What the watch last said about itself, kept across restarts: a message can be
+    // pushed to it before it has said it again.
     @Volatile private var watchFeatures = WatchFeatures()
+    // True once the watchapp has said it can hold animated chat-row previews
+    // (KEY_REQ_ANIM_THUMB). Older builds never say so and keep still previews.
     val watchAnimThumbs: Boolean get() = watchFeatures.animated
+    // What the watch's image transport takes (Schema.IMGCAP_* bits; 0 = an older
+    // watch, which gets the plain framing) and the room a detail-view picture gets
+    // there (0 = unknown, so nothing is encoded ahead).
     val watchCaps: Int get() = watchFeatures.caps
     val watchFullRoom: Int get() = watchFeatures.fullRoom
 
@@ -407,9 +414,10 @@ object Mirror {
     }
 
     @Synchronized internal fun noteWatchFeatures(
-        ctx: Context, watch: String, caps: Int? = null, fullRoom: Int? = null, animated: Boolean? = null
+        ctx: Context, watch: String, caps: Int? = null, fullRoom: Int? = null, animated: Boolean? = null,
+        displayW: Int? = null
     ) {
-        val next = watchFeatures.reported(watch, caps, fullRoom, animated)
+        val next = watchFeatures.reported(watch, caps, fullRoom, animated, displayW)
         if (next == watchFeatures) return
         next.save(ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE))
         watchFeatures = next
