@@ -6,6 +6,7 @@
 
 - When the phone app restarts, the first chat pushed to your watch keeps its animated previews, albums and supported reply options.
 - A new message that opens the watch app is no longer lost when the app closes and opens again right away: it comes up when the app is back.
+- A new message sent to the watch just as the watch app closes is no longer lost either: it comes up when the app is back within seconds.
 - A message that opens the watch app now shows several seconds sooner when the watch's answer to the phone gets lost.
 - Pictures from Reddit links reach the watch about a second sooner when Reddit keeps turning the phone down.
 - Watch keyboard: suggestions and corrections now know common English and Spanish words, not only the words in your chats.

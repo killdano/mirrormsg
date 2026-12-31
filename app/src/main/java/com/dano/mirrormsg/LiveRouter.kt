@@ -982,7 +982,9 @@ object LiveRouter {
                         view = next.openView
                         one = next.openMsg
                         val svc = PebbleListenerService.instance
+                        val closesNow = Mirror.watchCloses
                         if (Mirror.watchAppOpen) {
+                            closes = closesNow   // it's for this open: only a close after it counts
                             svc?.pushForceOpenAgain(convoId, view, ownerServiceId, one, always, closes, ticket)
                         } else if (always || svc?.threadChangedSinceSent(convoId) != false) {
                             // Closed since, with something it hasn't had: open it again,

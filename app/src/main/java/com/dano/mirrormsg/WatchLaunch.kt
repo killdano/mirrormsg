@@ -66,6 +66,18 @@ object WatchLaunch {
     }
 
     /**
+     * Why no watch took a message sent to the watchapp ([answer] is the send's own), as a
+     * code word; null when one did. One is enough, as for a launch: another connected
+     * watch without the watchapp open always answers `different_app`.
+     */
+    fun refused(answer: Map<WatchIdentifier, TransmissionResult>?): String? {
+        if (answer == null) return UNREACHABLE
+        if (answer.isEmpty()) return NO_WATCH
+        val words = answer.values.map { wordOf(it) }
+        return if (SUCCESS in words) null else words.first()
+    }
+
+    /**
      * How a launch went. [word] is safe to log: a word for each watch, no watch ids.
      * [err]: why no watch took the launch, or null (one did, or it isn't known yet).
      * [timedOut]: no watch took it, and one of them never answered.

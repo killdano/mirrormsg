@@ -12,13 +12,13 @@ data class OpenMsg(val id: String, val isNew: Boolean = false)
 /** What became of a force-open's push to the watch: [err] is the diagnostic word, null when it went. */
 enum class ForceOpenResult(val err: String?) {
     SENT(null),
-    /** The watchapp closed before the message went; [KeptForceOpen] may still have it. */
+    /** The watchapp closed before it had the message; [KeptForceOpen] may still have it. */
     CLOSED("closed"),
     /** The watchapp's service isn't running here. */
     NO_SERVICE("no_service"),
     /** No account to show the chat in. */
     NO_ACCOUNT("no_account"),
-    /** The thread push sent nothing (the `forward via=thread` event's word). */
+    /** The open watchapp didn't get the message (the `forward via=thread` event says why). */
     NOT_SENT("NotSent"),
     FAILED("failed"),
 }
@@ -81,5 +81,13 @@ internal class KeptForceOpen(private val clock: () -> Long = { SystemClock.elaps
     companion object {
         /** Most reopens come about 3 s after the close, some up to 12 s. */
         const val KEEP_MS = 10_000L
+
+        /**
+         * Whether a message the watch didn't take is one for the next open: the watchapp has
+         * closed since the launch ([closes] so far, [closesAtLaunch] then), even if it's open
+         * again by now, or isn't open at all. One that stayed open ([open]) just missed it.
+         */
+        fun gone(closes: Int, closesAtLaunch: Int, open: Boolean): Boolean =
+            closes != closesAtLaunch || !open
     }
 }
