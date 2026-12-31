@@ -4168,7 +4168,8 @@ class PebbleListenerService : BasePebbleListenerService() {
             noteReactsSent(convoId, (0 until effCount).map { i ->
                 rowWatchId(trimmed[i]).replace(RS, "").replace(US, "") to rowReactions(trimmed[i], convoId)
             }, push.sent != null, mayBeDropped = spanStart >= 0)
-            if (push.sent == null) LogStore.w(TAG, "Packed thread not taken by the watch: ${push.err} (${sent.blobBytes} bytes, convo $convoId)")
+            val how = push.err   // one of the app's own words (WatchLaunch.WORDS), or null
+            if (how != null) LogStore.w(TAG, "Packed thread not taken by the watch: $how (${sent.blobBytes} bytes, convo $convoId)")
             else LogStore.i(TAG, "Sent packed thread (${blob.length} chars, ${sent.blobBytes} bytes, ${imgIndices.size} images, ${imgIndices.count { trimmed[it].animated }} animated, watchAnim=${Mirror.watchAnimThumbs})")
 
             // Previews: the watch asks for each one it shows (the rows on its screen
