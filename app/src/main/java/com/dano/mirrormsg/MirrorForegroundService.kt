@@ -423,6 +423,7 @@ object MirrorConnections {
                     ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
                         .edit().remove(PREF_SESSION).apply()
                 }
+                "TYPING" -> { /* GoogleLiveness took it; never logged */ }
                 else -> {
                     LogStore.d(TAG, "$eventType ${Pii.msg(jsonPayload)}")
                     // As MainActivity's sink: the Settings event (protobuf text,

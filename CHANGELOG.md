@@ -5,6 +5,7 @@
 <!-- One line per user-visible change, in plain words. -->
 
 - Pictures from Reddit links reach the watch about a second sooner when Reddit keeps turning the phone down.
+- Google Messages texts reach the watch sooner while Google slows its delivery.
 
 ## 1.5.3 (2026-12-27)
 
