@@ -1,6 +1,7 @@
 package com.dano.mirrormsg
 
 import android.content.Context
+import android.content.SharedPreferences
 import fi.mirrormsg.mirrorbridge.Bridge
 import io.rebble.pebblekit2.client.DefaultPebbleSender
 import io.rebble.pebblekit2.client.PebbleSender
@@ -77,8 +78,9 @@ object Mirror {
     // to size enhanced images AND to scale the conversation-list drill-in arrow pad
     // to the real screen width. Refreshed on every request that stamps it, so a
     // watch-swap self-corrects; both platforms have only two values, so brief
-    // staleness is harmless (one list render at the old pad).
-    @Volatile var watchDisplayW: Int = 0
+    // staleness is harmless (one list render at the old pad). Kept across restarts
+    // with the rest of the watch's report (WatchFeatures); 0 again for another watch.
+    val watchDisplayW: Int get() = watchFeatures.displayW
     // The same width, kept across restarts (0 = never reported). Only the Emoji
     // substitution setting reads it: the Time / Time Steel's font (144 wide) lacks
     // many emoji, while the Time 2 and Round 2 draw them all. Kept so that switch is
@@ -91,9 +93,9 @@ object Mirror {
      *  width not reported yet. Hidden and off on anything wider. */
     fun emojiSubForWatch(): Boolean = lastWatchW <= 144
 
-    /** A request reported the watch's display width. */
-    fun noteWatchWidth(ctx: Context, w: Int) {
-        watchDisplayW = w
+    /** A request from [watch] reported its display width. */
+    fun noteWatchWidth(ctx: Context, watch: String, w: Int) {
+        noteWatchFeatures(ctx, watch, displayW = w)
         if (w == lastWatchW) return
         lastWatchW = w
         EmojiSub.watchDrawsAll = !emojiSubForWatch()
@@ -395,31 +397,34 @@ object Mirror {
 
     // How many chat-view thumbnails the watch caches (0-8). Default 4.
     @Volatile var thumbLimit: Int = 4
+    // What the watch last said about itself, kept across restarts: a message can be
+    // pushed to it before it has said it again.
+    @Volatile private var watchFeatures = WatchFeatures()
     // True once the watchapp has said it can hold animated chat-row previews
-    // (KEY_REQ_ANIM_THUMB on its open handshake / image requests). Older builds
-    // never say so and keep receiving still previews.
-    @Volatile var watchAnimThumbs: Boolean = false
+    // (KEY_REQ_ANIM_THUMB). Older builds never say so and keep still previews.
+    val watchAnimThumbs: Boolean get() = watchFeatures.animated
     // What the watch's image transport takes (Schema.IMGCAP_* bits; 0 = an older
     // watch, which gets the plain framing) and the room a detail-view picture gets
-    // there (0 = unknown, so nothing is encoded ahead). Both ride every thread open
-    // and image request.
-    @Volatile var watchCaps: Int = 0
-    // The last caps a watch reported, kept across restarts (0 = never): after one, a
-    // message can go to the watch before it has said them again.
-    @Volatile private var lastWatchCaps: Int = 0
+    // there (0 = unknown, so nothing is encoded ahead).
+    val watchCaps: Int get() = watchFeatures.caps
+    val watchFullRoom: Int get() = watchFeatures.fullRoom
 
-    fun noteWatchCaps(ctx: Context, caps: Int) {
-        watchCaps = caps
-        if (caps == lastWatchCaps) return
-        lastWatchCaps = caps
-        ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE)
-            .edit().putInt("lastWatchCaps", caps).apply()
+    @Synchronized private fun loadWatchFeatures(prefs: SharedPreferences) {
+        watchFeatures = WatchFeatures.load(prefs)
+    }
+
+    @Synchronized internal fun noteWatchFeatures(
+        ctx: Context, watch: String, caps: Int? = null, fullRoom: Int? = null, animated: Boolean? = null,
+        displayW: Int? = null
+    ) {
+        val next = watchFeatures.reported(watch, caps, fullRoom, animated, displayW)
+        if (next == watchFeatures) return
+        next.save(ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE))
+        watchFeatures = next
     }
 
     /** Whether the watch opens a message of a chat other than its newest as a new one. */
-    fun watchOpensNew(): Boolean =
-        ((if (watchCaps != 0) watchCaps else lastWatchCaps) and Schema.IMGCAP_OPEN_NEW) != 0
-    @Volatile var watchFullRoom: Int = 0
+    fun watchOpensNew(): Boolean = (watchCaps and Schema.IMGCAP_OPEN_NEW) != 0
 
     // A video's sound on the watch's speaker. Whether it plays is the watch's to say:
     // its sound switch (step 82, on the watch: beside a video's poster and on the
@@ -595,7 +600,7 @@ object Mirror {
         emojiSubstitution = prefs.getBoolean("emojiSubstitution", false)
         EmojiSub.enabled = emojiSubstitution
         lastWatchW = prefs.getInt("lastWatchW", 0)
-        lastWatchCaps = prefs.getInt("lastWatchCaps", 0)
+        loadWatchFeatures(prefs)
         EmojiSub.watchDrawsAll = !emojiSubForWatch()
         videoSoundLow = prefs.getBoolean("videoSoundLow", false)
         synchronized(this) {
