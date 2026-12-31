@@ -402,6 +402,8 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
                 ?: convoCache[threadKey]?.optString("name")?.takeIf { it != "(no name)" }
                 ?: "")
         val sp = org.json.JSONObject().put("isMe", isMe).put("firstName", senderName)
+        // Who sent it: a read receipt in an encrypted group names them (markRead).
+        e.optLong("senderId", 0L).takeIf { it != 0L }?.let { sp.put("id", it.toString()) }
         // An unsent message keeps its place but shows Messenger's line instead of
         // its content (the bridge sends it with no text, media or quote).
         val unsent = e.optBoolean("unsent", false)
@@ -1011,18 +1013,32 @@ open class FacebookMessengerService : MessagingService, ReactionRemover {
         targetFromMe: Boolean, emoji: String
     ): String = sendReaction(conversationId, targetMessageId, targetFromMe, "")
 
-    // Mark the whole thread read on Facebook. Messenger marks read by a watermark
-    // timestamp, not a message id, so the bridge ignores messageId and uses the
-    // thread's newest activity — the caller's "mark up through this" intent maps to
-    // "mark the thread read" here. Same shape as sendReaction.
+    // Mark the thread read on Messenger up to messageId. An ordinary chat takes one
+    // time for the whole chat; an encrypted one takes a receipt for each message, as
+    // WhatsApp does, so the bridge gets every message of theirs since the last mark.
+    // It answers {"ok":true} when there was nothing left to mark.
     override fun markRead(conversationId: String, messageId: String): String {
         return try {
-            fbBridge?.markThreadRead(conversationId, messageId)
-                ?: errStr("no bridge")
+            val arr = org.json.JSONObject(MessageStore.loadAsThreadJson(ctx, conversationId)).optJSONArray("messages")
+            val msgs = (0 until (arr?.length() ?: 0)).map { i ->
+                val m = arr!!.getJSONObject(i)
+                val sp = m.optJSONObject("senderParticipant")
+                ReadRules.Msg(m.optString("messageID"), m.optString("timestamp").toLongOrNull() ?: 0L,
+                    sp?.optBoolean("isMe", false) == true, sp?.optString("id").orEmpty())
+            }
+            val unread = ReadRules.unread(msgs, messageId, readUpTo().getLong(conversationId, 0L))
+            val out = org.json.JSONArray()
+            for (m in unread) out.put(org.json.JSONObject().put("id", m.id).put("ts", m.ts).put("sender", m.sender))
+            val res = fbBridge?.markMessagesRead(conversationId, out.toString()) ?: return errStr("no bridge")
+            if (!ReadRules.failed(res)) unread.lastOrNull()?.let { readUpTo().edit().putLong(conversationId, it.ts).apply() }
+            res
         } catch (e: Throwable) {
             errJson(e)
         }
     }
+
+    /** Each chat's last mark: the time of the newest message it covered. */
+    private fun readUpTo() = ctx.getSharedPreferences("messenger_read_marks", Context.MODE_PRIVATE)
 
     override fun replyTokenFor(conversationId: String): String = ""  // FB has no routing
 

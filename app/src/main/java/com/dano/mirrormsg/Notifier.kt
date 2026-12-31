@@ -236,7 +236,8 @@ object Notifier {
             ctx, convoId.hashCode() + 3,
             Intent(ctx, ReplyReceiver::class.java)
                 .putExtra(EXTRA_CONVO_ID, convoId)
-                .putExtra(EXTRA_SERVICE_ID, ownerServiceId),
+                .putExtra(EXTRA_SERVICE_ID, ownerServiceId)
+                .putExtra(EXTRA_MESSAGE_ID, messageId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
         val replyAction = Notification.Action.Builder(
             android.R.drawable.ic_menu_send, "Reply", replyPi)
