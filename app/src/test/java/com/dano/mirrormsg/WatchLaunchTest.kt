@@ -214,6 +214,25 @@ class WatchLaunchTest {
     }
 
     @Test
+    fun aMessageNoWatchTookSaysWhy() {
+        fun why(vararg r: TransmissionResult) =
+            WatchLaunch.refused(r.withIndex().associate { WatchIdentifier("watch-${it.index}") to it.value })
+        assertNull(why(TransmissionResult.Success))
+        assertEquals("not_connected", why(TransmissionResult.FailedWatchNotConnected))
+        assertEquals("nacked", why(TransmissionResult.FailedWatchNacked))
+        assertEquals("timeout", why(TransmissionResult.FailedTimeout))
+        assertEquals("different_app", why(TransmissionResult.FailedDifferentAppOpen))
+        assertEquals("no_permission", why(TransmissionResult.FailedNoPermissions))
+        assertEquals("unknown", why(TransmissionResult.Unknown("some text")))
+        assertEquals("no_watch", why())
+        assertEquals("unreachable", WatchLaunch.refused(null))
+        // A second watch, without the watchapp open.
+        assertNull(why(TransmissionResult.FailedDifferentAppOpen, TransmissionResult.Success))
+        assertEquals("different_app",
+            why(TransmissionResult.FailedDifferentAppOpen, TransmissionResult.FailedDifferentAppOpen))
+    }
+
+    @Test
     fun oneWatchThatStartedItIsEnough() {
         val o = WatchLaunch.Outcome.of(
             mapOf(watch to TransmissionResult.FailedTimeout, other to TransmissionResult.Success),
