@@ -15,7 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Nothing else goes to a host yet; no message reaches another app until the
  * user turns that app on.
  *
- * The cards' keys sit in a range reserved for them, [KEY_FIRST] to [KEY_LAST],
+ * The cards' keys sit in a range reserved for them, [CARD_KEY_FIRST] to [CARD_KEY_LAST],
  * so a host app's own keys never collide with them. They're the cards' contract
  * with their host apps, not this app's watchapp's, so they live here and not
  * in [Schema]. Append only: a number is never reused or renumbered.
@@ -31,8 +31,8 @@ object CardHosts {
     const val PROTO = 1
 
     /** The reserved range. */
-    const val KEY_FIRST: UInt = 0x4D4D4300u
-    const val KEY_LAST: UInt = 0x4D4D43FFu
+    const val CARD_KEY_FIRST: UInt = 0x4D4D4300u
+    const val CARD_KEY_LAST: UInt = 0x4D4D43FFu
 
     /** Int32, both ways: the sender's protocol version. Its presence makes a message a hello. */
     const val HELLO: UInt = 0x4D4D4300u

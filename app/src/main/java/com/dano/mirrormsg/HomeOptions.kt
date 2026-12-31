@@ -6,6 +6,9 @@ internal object HomeOptions {
     const val ALL = 1
     const val PARTIAL = 2
 
+    // Wide layouts keep the parent visible for both network and settings details.
+    fun hasDetailBack(wide: Boolean, detail: String) = !wide && detail.isNotEmpty()
+
     fun next(filter: Int) = (filter + 1) % 3
 
     fun showBeeper(filter: Int, present: Boolean, enabled: Boolean) = when (filter) {
@@ -27,6 +30,7 @@ internal object HomeOptions {
 
     const val ADD = "@add"
     const val BEEPER = "@beeper"
+    const val REPLIES = "@replies"
     const val IMAGES = "@images"
     const val SOUND = "@sound"
 }

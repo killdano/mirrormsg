@@ -2,152 +2,122 @@ package com.dano.mirrormsg
 
 import android.app.Activity
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.InputType
-import android.view.Gravity
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import kotlinx.coroutines.launch
 
-/**
- * Editor for the canned "quick reply" messages. These sync to the watch and
- * appear in the enhanced view's reply menu. Mirrors the Pebble canned-message
- * editor: a list of editable rows with add/remove, plus Save.
- */
+/** The single-pane editor keeps Save pinned below the scrolling list. */
 class QuickRepliesActivity : Activity() {
+    private lateinit var editor: QuickRepliesEditor
 
-    private val rows = ArrayList<EditText>()
-    private lateinit var rowsContainer: LinearLayout
-
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-    private val accent = Color.parseColor("#7851E6")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Mirror.loadQuickReplies(this)
-
         val ui = HomeViews(this)
-        val card = ui.card
-        val border = ui.line
-        val text = ui.text
-        val sub = ui.muted
         val root = ui.column().apply { setBackgroundColor(ui.bg) }
         ui.insets(root)
         root.addView(ui.row().apply {
-            setPadding(dp(5), dp(6), dp(16), 0)
+            setPadding(ui.dp(5), ui.dp(6), ui.dp(16), 0)
             addView(ui.action(R.drawable.mm_arrow_left, "Back") { finish() })
-            addView(ui.label("Quick replies", 24, text, true))
+            addView(ui.label("Quick replies", 24, ui.text, true))
         })
 
-        val scroller = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-        }
-        content.addView(TextView(this).apply {
-            this.text = "These appear in the reply menu on the watch. They sync next time the watch connects."
-            textSize = 13f; setTextColor(sub); setPadding(dp(4), 0, dp(4), dp(12))
+        val initial = savedInstanceState?.getStringArrayList(QuickRepliesEditor.DRAFT)
+            ?: intent.getStringArrayListExtra(QuickRepliesEditor.DRAFT) ?: Mirror.quickReplies
+        editor = QuickRepliesEditor(this, ui, initial)
+        val pad = ui.dp(16)
+        editor.content.setPadding(pad, pad, pad, pad)
+        root.addView(ScrollView(this).apply { addView(editor.content) },
+            LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(editor.saveButton { finish() }, LinearLayout.LayoutParams(-1, -2).apply {
+            setMargins(pad, ui.dp(8), pad, pad)
         })
-
-        rowsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(rowsContainer)
-
-        for (r in Mirror.quickReplies) addRow(r, card, border, text)
-
-        // Add reply button.
-        content.addView(Button(this).apply {
-            this.text = "+ Add reply"; isAllCaps = false
-            background = roundedDrawable(card, border, dp(10))
-            setTextColor(text)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            (layoutParams as? LinearLayout.LayoutParams) ?: run {
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
-            }
-            setOnClickListener { addRow("", card, border, text) }
-        })
-
-        scroller.addView(content)
-        root.addView(scroller)
-
-        // Save bar.
-        root.addView(Button(this).apply {
-            this.text = "Save"; isAllCaps = false; textSize = 16f
-            setTextColor(Color.WHITE)
-            background = roundedDrawable(accent, accent, dp(12))
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            (layoutParams as? LinearLayout.LayoutParams)
-            setOnClickListener { saveAndFinish() }
-        }.also {
-            val lp = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.setMargins(dp(16), dp(8), dp(16), dp(16))
-            it.layoutParams = lp
-        })
-
         setContentView(root)
     }
 
-    private fun roundedDrawable(fill: Int, stroke: Int, radius: Int) =
-        GradientDrawable().apply {
-            setColor(fill); cornerRadius = radius.toFloat()
-            setStroke(dp(1), stroke)
-        }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putStringArrayList(QuickRepliesEditor.DRAFT, editor.values())
+    }
+}
 
-    private fun addRow(value: String, card: Int, border: Int, textColor: Int) {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            (layoutParams as? LinearLayout.LayoutParams)
-        }
-        val lp = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        lp.bottomMargin = dp(8)
-        row.layoutParams = lp
+/** Shared by the phone page and the inline tablet section. Only Save changes watch replies. */
+internal class QuickRepliesEditor(private val host: Activity, private val ui: HomeViews, initial: List<String>) {
+    companion object {
+        const val DRAFT = "reply_draft"
+    }
 
-        val edit = EditText(this).apply {
+    private val rows = ArrayList<EditText>()
+    private val fields = ui.column()
+    val content = ui.column()
+
+    init {
+        content.addView(ui.label("These appear in the reply menu on the watch. They sync next time the watch connects.",
+            13, ui.muted).apply { setPadding(0, ui.dp(10), 0, ui.dp(12)) })
+        content.addView(fields)
+        initial.forEach(::addRow)
+        content.addView(Button(host).apply {
+            text = "+ Add reply"
+            isAllCaps = false
+            background = ui.round(ui.card, 10, ui.line)
+            setTextColor(ui.accent)
+            setOnClickListener { addRow("") }
+        })
+    }
+
+    fun values() = rows.mapTo(ArrayList()) { it.text.toString() }
+
+    fun reset() {
+        rows.clear()
+        fields.removeAllViews()
+        Mirror.quickReplies.forEach(::addRow)
+    }
+
+    private fun addRow(value: String) {
+        val row = ui.row()
+        val edit = EditText(host).apply {
             setText(value)
-            setTextColor(textColor)
+            setTextColor(ui.text)
             textSize = 16f
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            background = roundedDrawable(card, border, dp(10))
-            setPadding(dp(14), dp(14), dp(14), dp(14))
+            background = ui.round(if (ui.wide) ui.surface else ui.card, 10, ui.line)
+            val pad = ui.dp(14)
+            setPadding(pad, pad, pad, pad)
+            minHeight = ui.dp(48)
         }
         rows.add(edit)
-
-        val del = Button(this).apply {
-            text = "\u2715"; isAllCaps = false
+        row.addView(edit, ui.space())
+        row.addView(Button(host).apply {
+            text = "\u2715"
             contentDescription = "Delete reply"
-            setTextColor(textColor)
+            setTextColor(ui.muted)
             background = null
             setOnClickListener {
                 rows.remove(edit)
-                rowsContainer.removeView(row)
+                fields.removeView(row)
             }
-        }
-        row.addView(edit, LinearLayout.LayoutParams(0,
-            ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(del)
-        rowsContainer.addView(row)
+        }, ui.box(48))
+        fields.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(8) })
     }
 
-    private fun saveAndFinish() {
-        val list = rows.map { it.text.toString().trim() }.filter { it.isNotEmpty() }
-        Mirror.setQuickReplies(this, list)
-        // Push the updated list to the watch immediately.
-        try {
-            PebbleListenerService.instance?.scope?.launch {
-                PebbleListenerService.instance?.refreshConversationList()
-            }
-        } catch (_: Exception) {}
-        finish()
+    fun saveButton(onSaved: () -> Unit) = Button(host).apply {
+        text = "Save"
+        isAllCaps = false
+        textSize = 16f
+        setTextColor(Color.WHITE)
+        background = ui.round(ui.solid)
+        setOnClickListener {
+            Mirror.setQuickReplies(host, values())
+            try {
+                PebbleListenerService.instance?.scope?.launch {
+                    PebbleListenerService.instance?.refreshConversationList()
+                }
+            } catch (_: Exception) {}
+            onSaved()
+        }
     }
 }

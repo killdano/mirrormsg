@@ -124,15 +124,28 @@ object MessageStore {
         val m = newest ?: return null
         var text = msgText(m)
         if (text.isEmpty() && (hasMediaID(m) || hasInlineMedia(m))) text = "[Image]"
-        // Direction: mirror LiveRouter's tolerant isMe read (some outgoing rows
-        // carry no senderParticipant, so fall back to fromMe / OUTGOING status).
+        return Snippet(text, isMine(m), newestTs)
+    }
+
+    /** Direction: mirror LiveRouter's tolerant isMe read (some outgoing rows
+     *  carry no senderParticipant, so fall back to fromMe / OUTGOING status). */
+    private fun isMine(m: JSONObject): Boolean {
         val sp = m.optJSONObject("senderParticipant")
         val status = m.optJSONObject("messageStatus")?.optString("status") ?: ""
-        val isMe = (sp?.optBoolean("isMe", false) ?: false) ||
-                   m.optBoolean("isMe", false) ||
-                   m.optBoolean("fromMe", false) ||
-                   status.startsWith("OUTGOING")
-        return Snippet(text, isMe, newestTs)
+        return (sp?.optBoolean("isMe", false) ?: false) ||
+               m.optBoolean("isMe", false) ||
+               m.optBoolean("fromMe", false) ||
+               status.startsWith("OUTGOING")
+    }
+
+    /** Whether the user has written in [convoId] since message [msgId] of it came in. */
+    @Synchronized
+    fun answeredSince(ctx: Context, convoId: String, msgId: String): Boolean {
+        val arr = load(ctx, convoId)
+        fun ts(m: JSONObject) = m.optString("timestamp").toLongOrNull() ?: 0L
+        val all = (0 until arr.length()).map { arr.getJSONObject(it) }
+        val since = ts(all.firstOrNull { msgId.isNotEmpty() && msgId(it) == msgId } ?: return false)
+        return all.any { ts(it) > since && isMine(it) }
     }
 
     /** Newest-message preview for a conversation. [timestampMicros] matches the
@@ -313,12 +326,20 @@ object MessageStore {
         }
     }
 
-    /** Merge a single message object (from a live MESSAGE event). */
+    /** What one merge did: [lastMergeAdded] and [lastMergeChanged] as it left them. */
+    class Merged(val added: Int, val changed: Int)
+
+    /**
+     * Merge a single message object (from a live MESSAGE event). The counts are this
+     * merge's own: read after it returned, the shared ones may be another thread's,
+     * and a new message would alert twice or not at all.
+     */
     @Synchronized
-    fun mergeOne(ctx: Context, convoId: String, message: JSONObject): Int {
+    fun mergeOne(ctx: Context, convoId: String, message: JSONObject): Merged {
         val arr = JSONArray()
         arr.put(message)
-        return merge(ctx, convoId, arr)
+        merge(ctx, convoId, arr)
+        return Merged(lastMergeAdded, lastMergeChanged)
     }
 
     /** Bytes of a conversation's stored file (0 when none): what a thread push reads. */

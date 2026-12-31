@@ -16,12 +16,12 @@ func (b *Bridge) IsConnected() bool {
 // Blocking network call: keep it off the main thread.
 func (b *Bridge) Wake() (string, error) {
 	if !b.client.IsConnected() {
-		if err := b.client.Reconnect(); err != nil {
+		if err := b.client.Reconnect(b.ctx); err != nil {
 			return "", err
 		}
 		return "reconnect", nil
 	}
-	if err := b.client.SetActiveSession(); err != nil {
+	if err := b.client.SetActiveSession(b.ctx); err != nil {
 		return "", err
 	}
 	return "active", nil

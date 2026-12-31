@@ -25,8 +25,14 @@ internal object MsgDiagSink : Diag.Sink {
         for ((k, v) in fields) details[k] = safe(v)
         // A connection change (the watchapp opened or closed) is kept even when
         // nothing else happens in its window: it moves on to the next upload. So
-        // does an event the app marks [carry] (a silenced or muted message).
-        val moves = if (carry || kind == "conn") Carry.ALL else Carry.NO
+        // does an event the app marks [carry] (a silenced or muted message), but
+        // under an allowance of its own: a busy muted chat's hundreds of
+        // messages never push a connection change out.
+        val moves = when {
+            kind == "conn" -> Carry.ALL
+            carry -> Carry.BULK
+            else -> Carry.NO
+        }
         MsgDiagnostics.add(
             SessionChunks.event(System.currentTimeMillis(), kind, details),
             notif = kind == "notif",

@@ -4,9 +4,9 @@ import android.content.Context
 import org.json.JSONArray
 import java.io.BufferedReader
 import java.io.File
+import java.io.InputStream
 import java.io.InputStreamReader
 import java.util.concurrent.Executors
-import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlin.math.ln
 import kotlin.math.max
@@ -47,6 +47,7 @@ object KbDecoder {
     private const val UNKNOWN = 1e-9
     private const val REFRESH_MS = 60 * 60_000L
     private const val WORD_BYTES = 24          // the watch keeps 31
+    internal val LANGS = listOf("en", "es")
 
     /** The one thread everything here runs on (requests answered in order). */
     val dispatcher = Executors.newSingleThreadExecutor { r -> Thread(r, "mm-keyboard").apply { isDaemon = true } }
@@ -133,12 +134,30 @@ object KbDecoder {
         }
     }
 
-    private fun loadBase(ctx: Context) {
-        val t0 = System.currentTimeMillis()
+    /** The word lists as read: each word once, at the higher of its frequencies. */
+    internal class Base(
+        val words: List<String>,
+        val p: FloatArray,
+        val rows: Map<String, Int>,             // per language: lines read
+        val failed: Map<String, Exception>
+    )
+
+    /**
+     * A list's name inside the app. The source files are kb_en.txt.gz and kb_es.txt.gz:
+     * the Android Gradle plugin unpacks a .gz asset and drops the ending, so the app
+     * holds plain text (KbDecoderTest reads the packaged assets to check).
+     */
+    private fun assetName(lang: String) = "kb_$lang.txt"
+
+    /** Read the lists; one that can't be read leaves the other in use. */
+    internal fun readBase(open: (String) -> InputStream): Base {
         val p = HashMap<String, Float>(160_000)
-        for (lang in arrayOf("en", "es")) {
+        val rows = LinkedHashMap<String, Int>()
+        val failed = LinkedHashMap<String, Exception>()
+        for (lang in LANGS) {
+            var n = 0
             try {
-                BufferedReader(InputStreamReader(GZIPInputStream(ctx.assets.open("kb_$lang.txt.gz")), Charsets.UTF_8)).use { r ->
+                BufferedReader(InputStreamReader(open(assetName(lang)), Charsets.UTF_8)).use { r ->
                     while (true) {
                         val line = r.readLine() ?: break
                         val tab = line.indexOf('\t')
@@ -148,16 +167,31 @@ object KbDecoder {
                         val f = Math.pow(10.0, z / 10.0 - 9.0).toFloat()
                         val old = p[w]
                         if (old == null || f > old) p[w] = f
+                        n++
                     }
                 }
             } catch (e: Exception) {
-                LogStore.w(TAG, "KbDecoder: no word list $lang (${Pii.err(e.message)})")
+                failed[lang] = e
             }
+            rows[lang] = n
         }
-        baseWords = p.keys.toList()
-        baseP = FloatArray(baseWords.size) { p[baseWords[it]]!! }
+        val words = p.keys.toList()
+        return Base(words, FloatArray(words.size) { p[words[it]]!! }, rows, failed)
+    }
+
+    internal fun useBase(b: Base) {
+        baseWords = b.words
+        baseP = b.p
         baseLoaded = true
-        LogStore.i(TAG, "KbDecoder: ${baseWords.size} words in ${System.currentTimeMillis() - t0} ms")
+    }
+
+    private fun loadBase(ctx: Context) {
+        val t0 = System.currentTimeMillis()
+        val b = readBase { ctx.assets.open(it) }
+        useBase(b)
+        for ((lang, e) in b.failed) LogStore.w(TAG, "KbDecoder: no word list $lang (${Pii.err(e)})")
+        LogStore.i(TAG, "KbDecoder: ${b.words.size} words (en ${Pii.num(b.rows["en"])}, es ${Pii.num(b.rows["es"])}) " +
+            "in ${System.currentTimeMillis() - t0} ms")
     }
 
     /** Count the words in every stored chat: Dan's own (and what follows what), and the rest. */
@@ -238,7 +272,7 @@ object KbDecoder {
     }
 
     /** Words, keys, and how likely each is: the lists with what Dan writes mixed in. */
-    private fun build() {
+    internal fun build() {
         val words = ArrayList<String>(baseWords.size + 4096)
         val base = ArrayList<Float>()
         val idOf = HashMap<String, Int>(baseWords.size * 2)
@@ -282,6 +316,11 @@ object KbDecoder {
 
     fun decode(ctx: Context, tapsIn: List<Tap>, literal: String, prev: String): Result {
         warm(ctx)
+        return read(tapsIn, literal, prev)
+    }
+
+    /** [decode] with what's loaded. */
+    internal fun read(tapsIn: List<Tap>, literal: String, prev: String): Result {
         val v = vocab ?: return Result(listOf("", literal, ""), false, tapsIn.isEmpty())
         val taps = tapsIn.filter { it.hard != '\'' }
         val n = taps.size

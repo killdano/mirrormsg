@@ -6,6 +6,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeOptionsTest {
+    @Test fun detailsOnlyNeedBackWhenTheyReplaceTheList() {
+        for (detail in listOf("discord", "whatsapp", HomeOptions.BEEPER, HomeOptions.ADD,
+                HomeOptions.IMAGES, HomeOptions.SOUND)) {
+            assertFalse(HomeOptions.hasDetailBack(wide = true, detail = detail))
+            assertTrue(HomeOptions.hasDetailBack(wide = false, detail = detail))
+        }
+        for (wide in listOf(true, false)) assertFalse(HomeOptions.hasDetailBack(wide, ""))
+    }
+
     @Test fun eyeUsesTheExistingStoredValues() {
         assertEquals(1, HomeOptions.next(0))
         assertEquals(2, HomeOptions.next(1))

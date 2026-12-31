@@ -17,15 +17,17 @@ internal object LogWords {
 
     /**
      * The words of the watch app's own diagnostic lines (`WATCH-DIAG:`), from
-     * its format strings: heap, image, GIF and video counters. A word the
-     * watch adds later is only shaped until it's added here.
+     * its format strings: heap, image, GIF, video, voice and touch counters,
+     * and the one-letter labels its numbers are written against (`y12`). A
+     * word the watch adds later is only shaped until it's added here.
      */
-    private val WATCH = (
-        "after alloc ar aud bm built busy cache cleared comp d detail detail_idx enc end ev fail forced " +
-            "fr frame free ft full gbpr giffail gifok have heap idx ignored img imgstr in launch left len " +
-            "low med media mp ms n need of ovf ovl ovr phone pool reason recv reject replied replies room " +
-            "skip st stale start stride stuck table thumbs tight to total transfer use used vid want " +
-            "watchdog x"
+    internal val WATCH = (
+        "after alloc ar aud back bar bm built busy cache cleared comp d detail detail_idx enc end ev " +
+            "fail forced fr frame free ft full g gbpr giffail gifok go have heap i idx ignored img " +
+            "imgstr in j kept launch left len low med media mp ms n need no none of ok ovf ovl ovr " +
+            "phone pool reason recv reject replied replies room scroll session skip st stale start " +
+            "stride stuck table tap thumbs tight to total transfer use used vid voice want watchdog " +
+            "x y"
         ).split(' ')
 
     @Volatile

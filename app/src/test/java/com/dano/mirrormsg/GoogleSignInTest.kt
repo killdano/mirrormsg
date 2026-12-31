@@ -1,6 +1,7 @@
 package com.dano.mirrormsg
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -44,5 +45,16 @@ class GoogleSignInTest {
         assertFalse(messages("https://example.com/messages.google.com/web"))
         assertFalse(messages("http://messages.google.com/web/config"))
         assertFalse(messages("about:blank"))
+    }
+
+    // ---- Google refusing the pairing ---------------------------------------------
+
+    @Test fun onlyGooglesRefusalsHaveTheirOwnText() {
+        val check = GoogleSignIn.refusalText("attestation_required")
+        val account = GoogleSignIn.refusalText("no_permission")
+        assertTrue(check!!.contains("security check"))
+        assertTrue(account!!.contains("account"))
+        for (r in listOf("no_devices", "phone_not_responding", "wrong_emoji", "expired", "other", "", null))
+            assertNull(GoogleSignIn.refusalText(r))
     }
 }

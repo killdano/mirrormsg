@@ -395,6 +395,16 @@ object MediaUrls {
         -1L
     }
 
+    /**
+     * A web page came back where a file was asked for: a site's player page (the
+     * address Discord gives for a YouTube video), or a file's page once it's gone.
+     */
+    internal fun isWebPage(contentType: String?): Boolean =
+        when (contentType?.substringBefore(';')?.trim()?.lowercase()) {
+            "text/html", "application/xhtml+xml" -> true
+            else -> false
+        }
+
     /** [url] into the file at [path]: (HTTP status, 0 without one; bytes written, or -1). */
     private fun saveTo(url: String, path: String): Pair<Int, Long> {
         var conn: HttpURLConnection? = null
@@ -404,6 +414,10 @@ object MediaUrls {
             code = conn.responseCode
             if (code !in 200..299) {
                 LogStore.w(TAG, "HTTP ${Pii.num(code)} for ${Pii.url(host(url))}")
+                return code to -1L
+            }
+            if (isWebPage(conn.contentType)) {
+                LogStore.w(TAG, "not a video (text/html) from ${Pii.url(host(url))}")
                 return code to -1L
             }
             val out = File(path)

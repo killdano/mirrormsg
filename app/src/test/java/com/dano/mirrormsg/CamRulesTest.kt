@@ -171,6 +171,23 @@ class CamRulesTest {
             CamRules.text(parse(fields("kind" to "help"))!!))
     }
 
+    @Test fun photoTemplate() {
+        assertEquals(
+            "Ana posted a photo from a ride. See it on my Dash Cam: https://mirrormap.app/cam/$token",
+            CamRules.text(parse(fields("kind" to "photo"))!!))
+    }
+
+    @Test fun photoIsACamLinkToOnePickedPerson() {
+        val r = requireNotNull(parse(fields("kind" to "photo", "delivery" to "auto")))
+        assertEquals("p_1-x", r.listSlot)
+        assertEquals("act-1|photo|p_1-x", r.key)
+        assertNull(parse(fields("kind" to "photo", "linkKind" to "live")))
+        assertNull(parse(fields("kind" to "photo", "slot" to null)))
+        // Once per activity and person, whatever the delivery says.
+        val manual = "manual-00000000-0000-4000-8000-000000000000"
+        assertEquals(r.key, parse(fields("kind" to "photo", "delivery" to manual))!!.key)
+    }
+
     @Test fun requestNeverPrintsItsToken() {
         val r = parse(fields())!!
         assertFalse(r.toString().contains(token))
@@ -222,6 +239,34 @@ class CamRulesTest {
         assertEquals(emptyList<String>(), sendList(ledger.decide(manual, listOf("c1"), 51)))
         assertEquals(listOf("c1"), sendList(ledger.decide(req("a", "help"), listOf("c1"), 100)))
         assertEquals(listOf("c1"), sendList(ledger.decide(first.copy(actId = "b"), listOf("c1"), hour)))
+    }
+
+    @Test fun photoTextFollowsTheActivitysOwnLinkOnce() {
+        val link = req("a").copy(delivery = CamRules.AUTO)
+        val photo = req("a", "photo").copy(delivery = CamRules.AUTO)
+        val ledger = CamLedger()
+        ledger.record(link, "c1", 0)
+        // Minutes after the link, inside its hour: the photo text still goes, once.
+        assertEquals(listOf("c1"), sendList(ledger.decide(photo, listOf("c1"), 5 * 60_000L)))
+        ledger.record(photo, "c1", 5 * 60_000L)
+        assertEquals(emptyList<String>(), sendList(ledger.decide(photo, listOf("c1"), 6 * 60_000L)))
+        // It didn't restart the link's hour.
+        assertEquals(listOf("c1"), sendList(ledger.decide(link.copy(actId = "b"), listOf("c1"), hour)))
+        assertEquals(1, ledger.sentCount("a", "photo"))
+        assertEquals(1, ledger.activitiesToday(hour))
+    }
+
+    @Test fun photoTextsShareAnHourPerChatAndSurviveRestart() {
+        val first = req("a", "photo").copy(delivery = CamRules.AUTO)
+        val next = req("b", "photo").copy(delivery = CamRules.AUTO)
+        val ledger = CamLedger()
+        ledger.record(first, "c1", 10)
+        val back = CamLedger.decode(ledger.encode())
+        assertEquals(ledger.encode(), back.encode())
+        assertEquals(listOf("c2"), sendList(back.decide(next, listOf("c1", "c2"), hour + 9)))
+        assertEquals(listOf("c1"), sendList(back.decide(next, listOf("c1"), hour + 10)))
+        // A photo text never holds a link back.
+        assertEquals(listOf("c1"), sendList(back.decide(req("b").copy(delivery = CamRules.AUTO), listOf("c1"), 20)))
     }
 
     @Test fun retryReachesOnlyTheChatsStillMissing() {

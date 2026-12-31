@@ -21,4 +21,18 @@ object GoogleSignIn {
         val path = tail.substring(0, tail.indexOfAny(charArrayOf('?', '#')).let { if (it < 0) tail.length else it })
         return path == "/web" || path.startsWith("/web/")
     }
+
+    /**
+     * What to tell the user when Google itself refused the pairing, by the bridge's
+     * reason (bridge_pair.go, pairFailReason); null for any other reason.
+     */
+    fun refusalText(reason: String?): String? = when (reason) {
+        "attestation_required" ->
+            "Google couldn't complete the security check. Open Google Messages on " +
+                "your phone, then close this screen and try signing in again."
+        "no_permission" ->
+            "Google didn't allow this account to pair with Google Messages for web. This can " +
+                "happen with work, school and supervised accounts."
+        else -> null
+    }
 }

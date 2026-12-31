@@ -33,12 +33,15 @@ import android.view.WindowInsets
 import android.provider.Settings
 import fi.mirrormsg.mirrorbridge.Bridge
 import fi.mirrormsg.mirrorbridge.EventSink
+import fi.mirrormsg.mirrorbridge.GoogleVerification
 import fi.mirrormsg.mirrorbridge.Mirrorbridge
 import io.rebble.pebblekit2.common.model.PebbleDictionaryItem
 import io.rebble.pebblekit2.client.PebbleSender
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -107,6 +110,7 @@ class MainActivity : Activity() {
         private const val PAIR_CONFIRM = 2    // the emoji, to tap in Google Messages
         private const val PAIR_EXPIRED = 3    // the emoji ran out before it was tapped
         private const val PAIR_FAILED = 4     // Google said no, or the attempt broke
+        private const val PAIR_VERIFYING = 5  // Google requested an extra security check
     }
 
     private val sink = object : EventSink {
@@ -114,11 +118,6 @@ class MainActivity : Activity() {
             ConnDiag.bridgeEvent("google", eventType, jsonPayload)   // diagnostic logs: connection
             GoogleLiveness.onBridgeEvent(eventType, jsonPayload)
             when (eventType) {
-                "PAIR_EMOJI" -> {
-                    LogStore.w(TAG, ">>> Confirm THIS emoji on your phone: ${Pii.err(jsonPayload)}")
-                    val emoji = try { JSONObject(jsonPayload).optString("emoji") } catch (e: Exception) { "" }
-                    runOnUiThread { onPairingEmoji(emoji) }
-                }
                 "MESSAGE"      -> {
                     LogStore.i(TAG, "MESSAGE ${Pii.msg(jsonPayload)}")
                     // Google's native long-poll: owner is always "google".
@@ -145,6 +144,7 @@ class MainActivity : Activity() {
                     LogStore.e(TAG, "Session died — clearing saved session.")
                     prefs.edit().remove(PREF_SESSION).apply()
                 }
+                "TYPING" -> { /* GoogleLiveness took it; never logged */ }
                 else -> {
                     LogStore.d(TAG, "$eventType ${Pii.msg(jsonPayload)}")
                     // The Settings event (gmproto.Settings) fires on every connect
@@ -217,6 +217,8 @@ class MainActivity : Activity() {
             ?: intent?.getIntExtra(EXTRA_HOME_TAB, 0) ?: 0
         activeTab = if (homeTabs.any { it.second == keptTab }) keptTab else 0
         detail = savedInstanceState?.getString("home_detail").orEmpty()
+        savedInstanceState?.getStringArrayList("expanded_settings")?.let { expandedSettings.addAll(it) }
+        replyDraft = savedInstanceState?.getStringArrayList(QuickRepliesEditor.DRAFT)
         savedInstanceState?.getBundle("home_scrolls")?.let { saved ->
             saved.keySet().forEach { positions[it] = saved.getInt(it) }
         }
@@ -289,6 +291,8 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(outState)
         outState.putInt(STATE_TAB, activeTab)
         outState.putString("home_detail", detail)
+        outState.putStringArrayList("expanded_settings", ArrayList(expandedSettings))
+        outState.putStringArrayList(QuickRepliesEditor.DRAFT, currentDraft())
         rememberScrolls()
         outState.putBundle("home_scrolls", Bundle().apply {
             positions.forEach { (key, value) -> putInt(key, value) }
@@ -320,7 +324,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when {
             pairingBack -> onPairingBack()
-            homeShowing && detail.isNotEmpty() -> openPage("")
+            homeShowing && hasDetailBack() -> openPage("")
             else -> super.onBackPressed()
         }
     }
@@ -348,22 +352,27 @@ class MainActivity : Activity() {
             // A force-open under way: the watchapp open's own list refreshes leave the
             // list to it (PebbleListenerService.openRefreshMayStream).
             Mirror.forceOpensUnderWay.incrementAndGet()
+            val opening = owner?.let { Mirror.OpeningFor(it, convoId) }
             try {
+                val ticket = LiveRouter.keptForceOpen.start()
                 val sender = Mirror.sender(this@MainActivity)
                 // Set the open-convo target so the watch lands on this thread.
                 Mirror.currentOpenConvoId = convoId
+                if (opening != null) Mirror.openingFor = opening
                 val closes = Mirror.watchCloses
+                WatchOpens.phoneAsked()
                 val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
                 LogStore.i(TAG, "startAppOnTheWatch -> $launched")
                 // Give the watchapp a moment to boot, then push this thread: on its own
                 // account (switching to it) when the notification says which.
                 kotlinx.coroutines.delay(1200)
                 val pls = PebbleListenerService.instance
-                if (owner != null) pls?.pushForceOpen(convoId, Schema.VIEW_CHAT, owner, closesAtLaunch = closes)
+                if (owner != null) pls?.pushForceOpen(convoId, Schema.VIEW_CHAT, owner, closesAtLaunch = closes, ticket = ticket)
                 else pls?.pushThreadUpdate(convoId)
             } catch (e: Exception) {
                 LogStore.e(TAG, "notification watch-open failed", e)
             } finally {
+                if (opening != null) Mirror.doneOpening(opening)
                 Mirror.forceOpensUnderWay.decrementAndGet()
             }
         }
@@ -410,9 +419,11 @@ class MainActivity : Activity() {
         // WAITING -> PAIRED (the pairing thread) or WAITING -> STOPPED (the UI);
         // whichever gets there first wins.
         val state = java.util.concurrent.atomic.AtomicInteger(WAITING)
+        val verification = Job()
         @Volatile var bridge: Bridge? = null
         var emojiAt = 0L   // elapsedRealtime when its emoji appeared; 0 = not yet
         @Volatile var multiDevice = false   // the account has several phones that could take it
+        @Volatile var refusal: String? = null   // what to say when Google refused it (PAIR_FAILED)
         val stopped get() = state.get() == STOPPED
         companion object { const val WAITING = 0; const val PAIRED = 1; const val STOPPED = 2 }
     }
@@ -438,6 +449,10 @@ class MainActivity : Activity() {
         override fun onEvent(eventType: String, jsonPayload: String) {
             if (a.stopped) return
             when (eventType) {
+                "PAIR_EMOJI" -> {
+                    val emoji = try { JSONObject(jsonPayload).optString("emoji") } catch (_: Exception) { "" }
+                    runOnUiThread { if (pairing === a) onPairingEmoji(emoji) }
+                }
                 "PAIR_STEP", "PAIR_LOG", "PAIR_FAILED" -> onPairingDiag(a, eventType, jsonPayload)
                 else -> sink.onEvent(eventType, jsonPayload)
             }
@@ -452,6 +467,12 @@ class MainActivity : Activity() {
     private fun onPairingDiag(a: PairAttempt, type: String, payload: String) {
         if (type == "PAIR_FAILED") LogStore.w(TAG, "Pairing stopped: ${Pii.err(payload)}")
         else LogStore.i(TAG, "Pairing: $type ${Pii.err(payload)}")
+        if (type == "PAIR_FAILED") try {
+            val j = JSONObject(payload)
+            a.refusal = GoogleSignIn.refusalText(j.optString("reason"))
+            // On its own: the payload above is error text, which bug reports redact.
+            if (a.refusal != null) LogStore.w(TAG, "Pairing: Google refused the sign-in, code ${Pii.num(j.optInt("googleCode"))}")
+        } catch (_: Exception) {}
         val several = try {
             val j = JSONObject(payload)
             j.optInt("devices", 0) > 1 || j.optBoolean("multiDevice", false)
@@ -469,6 +490,7 @@ class MainActivity : Activity() {
         pairing = null
         pairHandler.removeCallbacks(pairExpiry)
         if (!a.state.compareAndSet(PairAttempt.WAITING, PairAttempt.STOPPED)) return
+        a.verification.cancel()
         val b = a.bridge ?: return   // not built yet: the pairing thread stops it itself
         if (Mirror.bridge === b) Mirror.bridge = null
         thread(name = "bridge-unpair") { try { b.disconnect() } catch (_: Exception) {} }
@@ -529,7 +551,9 @@ class MainActivity : Activity() {
             "requires cookies" in m -> "The Google sign-in didn't finish."
             else -> "Something went wrong while pairing."
         }
-        showPairingScreen(PAIR_FAILED, detail = reason)
+        // Google's refusal: signing in again right away gets the same answer.
+        showPairingScreen(PAIR_FAILED, detail = a.refusal
+            ?: "$reason Close it and sign in again to try again.")
     }
 
     /** A new pairing: with the Google sign-in already in the cookies, else from the sign-in page. */
@@ -554,6 +578,7 @@ class MainActivity : Activity() {
         paired = false
         val wv = webView
         webView = null
+        harvesting = null
         showHome(statusMsg)
         reportConnectionStatus()
         try { wv?.destroy() } catch (_: Exception) {}
@@ -600,6 +625,11 @@ class MainActivity : Activity() {
         val icon: String
         val body: String
         when (kind) {
+            PAIR_VERIFYING -> {
+                title = "Checking sign-in…"
+                icon = "\uD83D\uDD12"
+                body = "Google Messages needs an extra security check before it can show the emoji."
+            }
             PAIR_CONFIRM -> {
                 title = "Confirm pairing"
                 icon = if (emoji.isNotEmpty()) emoji else "\uD83D\uDD17"
@@ -613,7 +643,7 @@ class MainActivity : Activity() {
             PAIR_FAILED -> {
                 title = "Pairing didn't finish"
                 icon = "\u26A0\uFE0F"
-                body = "$detail Close it and sign in again to try again."
+                body = detail
             }
             else -> {
                 title = "Starting pairing\u2026"
@@ -693,6 +723,12 @@ class MainActivity : Activity() {
 
     private var statusMsg = ""
     private var detail = ""
+    private val expandedSettings = mutableSetOf<String>()
+    private var replyEditor: QuickRepliesEditor? = null
+    private var replyDraft: ArrayList<String>? = null
+
+    private fun currentDraft() = (replyEditor?.values() ?: replyDraft)?.takeUnless { it == Mirror.quickReplies }
+
     private var pendingLogin: String? = null
     private lateinit var ui: HomeViews
     private val scrolls = mutableMapOf<String, ScrollView>()
@@ -704,7 +740,10 @@ class MainActivity : Activity() {
         renderHome()
     }
 
+    private fun hasDetailBack() = HomeOptions.hasDetailBack(ui.wide, detail)
+
     private fun chooseTab(index: Int) {
+        if (ui.wide && index == 0 && activeTab == 0 && detail != HomeOptions.ADD) return
         activeTab = index
         openPage("")
     }
@@ -734,6 +773,8 @@ class MainActivity : Activity() {
         endPairingUi()
         rememberScrolls()
         scrolls.clear()
+        replyDraft = currentDraft()
+        replyEditor = null
         statusView = null
         Mirror.onSoundChanged = null
         ui = HomeViews(this)
@@ -741,6 +782,11 @@ class MainActivity : Activity() {
         val root = ui.column().apply { setBackgroundColor(ui.bg) }
         ui.insets(root)
         val wide = ui.wide
+        // Unfolding a phone while a settings page is open moves it into its column.
+        if (wide && activeTab == 1 && detail.isNotEmpty()) {
+            expandedSettings.add(detail)
+            detail = ""
+        }
         val home = homeTabs.first { it.second == activeTab }.first
         val services = if (activeTab == 0) ServiceRegistry.available(this) else emptyList()
         val direct = services.filterNot { it is BeeperServiceBase }
@@ -752,12 +798,13 @@ class MainActivity : Activity() {
         val linked = services.filterIsInstance<BeeperServiceBase>()
         val online = if (activeTab == 0) linked.count { it.isLoggedIn() } else 0
         val setup = connected.isEmpty() && online == 0
+        val showBack = hasDetailBack()
         val header = ui.row().apply {
-            setPadding(dp(if (detail.isEmpty()) 19 else 6), dp(4), dp(14), dp(8))
+            setPadding(dp(if (showBack) 6 else 19), dp(4), dp(14), dp(8))
             minimumHeight = dp(62)
         }
-        if (detail.isNotEmpty()) header.addView(ui.action(R.drawable.mm_arrow_left, "Back") { openPage("") })
-        updateDetailBack(detail.isNotEmpty())
+        if (showBack) header.addView(ui.action(R.drawable.mm_arrow_left, "Back") { openPage("") })
+        updateDetailBack(showBack)
         header.addView(ui.label(home, if (ui.compact) 24 else 29, p.text, true), ui.space())
         if (activeTab == 0 && !setup && detail != HomeOptions.ADD && (wide || detail.isEmpty())) {
             header.addView(ui.link("Add network", R.drawable.mm_plus) { openPage(HomeOptions.ADD) })
@@ -850,14 +897,42 @@ class MainActivity : Activity() {
         setPadding(dp(13), dp(4), dp(13), dp(4))
     }
 
+    private fun setting(parent: LinearLayout, key: String, title: String, summary: String,
+                        icon: Int, open: () -> Unit = { openPage(key) }) =
+        ui.SettingRow(parent, title, summary, icon, key in expandedSettings, { expanded ->
+            if (expanded) expandedSettings.add(key) else expandedSettings.remove(key)
+        }, open)
+
     private fun buildSettingsTab(c: LinearLayout, media: LinearLayout, p: Palette) {
         sectionLabel(c, p, "Messages", first = true)
         val messages = card(p)
-        messages.addView(ui.destination("Quick replies",
-            Mirror.quickReplies.joinToString(" · ").let { if (it.length > 40) it.take(40) + "…" else it },
-            ui.badge(R.drawable.mm_message_square_text)) {
-            startActivity(Intent(this, QuickRepliesActivity::class.java))
-        })
+        fun replySummary() = Mirror.quickReplies.joinToString(" · ").let { if (it.length > 40) it.take(40) + "…" else it }
+        val replies = setting(messages, HomeOptions.REPLIES, "Quick replies", replySummary(),
+            R.drawable.mm_message_square_text) {
+            startActivity(Intent(this, QuickRepliesActivity::class.java)
+                .putStringArrayListExtra(QuickRepliesEditor.DRAFT, replyDraft))
+            replyDraft = null
+        }
+        if (ui.wide) {
+            val editor = QuickRepliesEditor(this, ui, replyDraft ?: Mirror.quickReplies)
+            replyEditor = editor
+            replies.content.addView(editor.content)
+            fun closeEditor() {
+                replies.expand(false)
+                editor.reset()
+                replies.summary.text = replySummary()
+            }
+            val actions = ui.row().apply { setPadding(0, dp(8), 0, dp(10)) }
+            actions.addView(Button(this).apply {
+                text = "Cancel"
+                isAllCaps = false
+                setTextColor(ui.accent)
+                background = ui.round(ui.surface)
+                setOnClickListener { closeEditor() }
+            }, ui.space().apply { marginEnd = dp(8) })
+            actions.addView(editor.saveButton { closeEditor() }, ui.space())
+            replies.content.addView(actions)
+        }
         if (Mirror.emojiSubForWatch()) {
             addDivider(messages, p)
             addToggleRow(messages, p, "Replace unsupported emoji",
@@ -884,21 +959,28 @@ class MainActivity : Activity() {
             Mirror.setNightSetting(this, night[pick])
             PebbleListenerService.instance?.sendNightMode("setting")
         }
+        addDivider(display, p)
+        addToggleRow(display, p, "Smart lock",
+            "On Time 2 and Round 2, lock touch when a notification opens MirrorMsg or after " +
+                "60 seconds without a touch or button press. Any button unlocks touch and works " +
+                "as usual. While the padlock is visible, the first press only unlocks.",
+            Mirror.smartLock) { on ->
+            Mirror.setSmartLock(this, on)
+            PebbleListenerService.instance?.sendSmartLock()
+        }
         c.addView(display)
 
         sectionLabel(media, p, "Sound", first = media !== c)
         val sound = card(p)
         fun summary() = if (Mirror.pushTone == 0) "Off"
             else "${Mirror.TONE_NAMES[Mirror.lastTone]} · ${Mirror.TONE_LEVEL_NAMES[Mirror.toneLevel()]}"
-        fun soundRow() = ui.destination("Notification sound", summary(), ui.badge(R.drawable.mm_volume_2)) {
-            openPage(HomeOptions.SOUND)
-        }
-        sound.addView(soundRow())
+        val tone = setting(sound, HomeOptions.SOUND, "Notification sound", summary(), R.drawable.mm_volume_2)
+        val refreshSound = if (ui.wide) soundControls(tone.content, p) else null
         Mirror.onSoundChanged = {
             runOnUiThread {
                 if (sound.isAttachedToWindow) {
-                    sound.removeViewAt(0)
-                    sound.addView(soundRow(), 0)
+                    tone.summary.text = summary()
+                    refreshSound?.invoke()
                 }
             }
         }
@@ -912,35 +994,68 @@ class MainActivity : Activity() {
         }
         media.addView(sound)
         sectionLabel(media, p, "Images")
-        media.addView(card(p).apply {
-            addView(ui.destination("Picture quality", "Colors, dithering and compression",
-                ui.badge(R.drawable.mm_image)) { openPage(HomeOptions.IMAGES) })
-        })
+        val images = card(p)
+        val quality = setting(images, HomeOptions.IMAGES, "Picture quality",
+            "Colors, dithering and compression", R.drawable.mm_image)
+        if (ui.wide) imageControls(quality.content, p)
+        media.addView(images)
         buildTestSettings(media, p)
     }
 
     private fun buildSound(c: LinearLayout, p: Palette) {
         c.addView(ui.label("Notification sound", 24, p.text, true))
-        note(c, "Choosing a tone turns sound on and plays it on Pebble. Quiet Time and the watch’s mute setting still apply.")
         val setCard = card(p)
+        val refresh = soundControls(setCard, p)
+        Mirror.onSoundChanged = { runOnUiThread { refresh() } }
+        c.addView(setCard)
+    }
 
-        val showTone = addChoiceRow(setCard, p, "Notification sound",
-            "The Pebble Time 2 plays this when a message pops up, and its video plays with sound unless videos are muted on the watch",
-            Mirror.TONE_NAMES.drop(1), Mirror.lastTone - 1) { pick ->
-            Mirror.setPushTone(this, pick + 1)
-            PebbleListenerService.instance?.sendSound(play = true)
+    private fun soundControls(setCard: LinearLayout, p: Palette): () -> Unit {
+        val favorites = FavoriteTonePicker(this, ui)
+        setCard.addView(favorites.content)
+        addDivider(setCard, p)
+        val picker = ui.column()
+        setCard.addView(picker)
+        fun group(title: String, hint: String, ids: List<Int>): (Int) -> Unit {
+            val show = addChoiceRow(picker, p, title, hint, ids.map { Mirror.TONE_NAMES[it] },
+                ids.indexOf(Mirror.lastTone), stacked = true) { pick ->
+                Mirror.setPushTone(this, ids[pick])
+                PebbleListenerService.instance?.sendSound(play = true)
+            }
+            return { id -> show(ids.indexOf(id)) }
         }
+        // The watch can answer while either the full page or inline picker is open.
+        var shownMask = 0
+        val groups = mutableListOf<(Int) -> Unit>()
+        fun refreshPicker() {
+            val tones = Mirror.tones
+            if (shownMask != tones.mask) {
+                shownMask = tones.mask
+                picker.removeAllViews()
+                groups.clear()
+                groups += group("Default tone",
+                    "Choose a tone to turn sound on and hear it on Pebble. Quiet Time still applies. Videos follow the watch’s sound switch.",
+                    tones.regularIds)
+                if (tones.christmasIds.isNotEmpty()) {
+                    addDivider(picker, p)
+                    groups += group("Christmas",
+                        "When these tones leave in a watch update, your previous year-round tone returns.",
+                        tones.christmasIds)
+                }
+            }
+            groups.forEach { it(tones.last) }
+        }
+        refreshPicker()
         addDivider(setCard, p)
         // How loud, or off (step 111): one setting with the watch's sound row at the top of
         // its account switcher, which steps through the same four; this row follows it.
         val showLevel = addChoiceRow(setCard, p, "Notification sound volume",
-            "How loud, within the watch's own speaker volume. The top of the watch's account switcher changes it too",
+            "Limited by Pebble’s speaker volume. You can also change this at the top of the watch’s account switcher.",
             Mirror.TONE_LEVEL_NAMES, Mirror.toneLevel()) { pick ->
             Mirror.setToneLevel(this, pick)
             PebbleListenerService.instance?.sendSound(play = Mirror.pushTone > 0)
         }
-        Mirror.onSoundChanged = { runOnUiThread { showTone(Mirror.lastTone - 1); showLevel(Mirror.toneLevel()) } }
-        c.addView(setCard)
+        return { refreshPicker(); showLevel(Mirror.toneLevel()); favorites.refresh() }
     }
 
     private fun buildImages(c: LinearLayout, p: Palette) {
@@ -953,6 +1068,11 @@ class MainActivity : Activity() {
         // No intro paragraph: each row's line says what its current value does.
         sectionLabel(c, p, "Image quality")
         val iqCard = card(p)
+        imageControls(iqCard, p)
+        c.addView(iqCard)
+    }
+
+    private fun imageControls(iqCard: LinearLayout, p: Palette) {
         val colorsCaption = "fewer colors  \u2190          \u2192  more colors"
         addSliderRow(iqCard, p, "Thumbnail colors", 10, Mirror.imgThumbCoverage, colorsCaption,
             { v -> "$v%" }, { v -> colorsLine(v, "thumbnail") }) { v ->
@@ -975,8 +1095,6 @@ class MainActivity : Activity() {
             Mirror.setImgSolidFlat(this, on)
             solidLine?.text = solidFlatLine(on)
         }
-        c.addView(iqCard)
-
     }
 
     private fun buildTestSettings(c: LinearLayout, p: Palette) {
@@ -1069,18 +1187,12 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titles.addView(TextView(this).apply {
-            text = title; textSize = 16f; setTextColor(p.text)
-        })
-        val line = TextView(this).apply {
-            text = lineText(start); textSize = 13f; setTextColor(p.subtext)
-        }
+        titles.addView(ui.label(title, 15, p.text, true))
+        val line = ui.label(lineText(start), 13, p.subtext).apply { setPadding(0, dp(3), 0, 0) }
         titles.addView(line)
         header.addView(titles, LinearLayout.LayoutParams(0,
             ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val valueLabel = TextView(this).apply {
-            text = valueText(start); textSize = 14f; setTextColor(p.subtext)
-        }
+        val valueLabel = ui.label(valueText(start), 14, ui.accent, true).apply { setPadding(dp(8), 0, 0, 0) }
         header.addView(valueLabel)
         col.addView(header)
         var shown = start
@@ -1393,11 +1505,12 @@ class MainActivity : Activity() {
     }
 
     private fun addChoiceRow(parent: LinearLayout, p: Palette, title: String, subtitle: String,
-                             labels: List<String>, current: Int, onPick: (Int) -> Unit): (Int) -> Unit {
+                             labels: List<String>, current: Int, stacked: Boolean = false,
+                             onPick: (Int) -> Unit): (Int) -> Unit {
         val block = ui.column().apply { setPadding(0, dp(10), 0, dp(10)) }
         block.addView(ui.copy(title, subtitle, p.text).apply { setPadding(0, 0, 0, dp(10)) })
         parent.addView(block)
-        if (labels.size <= 4) return ui.choices(block, labels, current, pick = onPick)
+        if (!stacked && labels.size <= 4) return ui.choices(block, labels, current, pick = onPick)
         val options = labels.mapIndexed { index, name ->
             val row = ui.row().apply {
                 minimumHeight = dp(48)
@@ -1904,6 +2017,8 @@ class MainActivity : Activity() {
         // 1. Let the service clear its own session/state (Google clears its
         //    session + cached number; Facebook clears its fb_session, etc.).
         service.logout(this)
+        // A different account may sign in under this same service ID.
+        Mirror.forgetFavoriteChats(this, service.id)
         // Its cached conversation lists go too, and an open watchapp is told now:
         // it gets the next logged-in account's list, or the empty roster (the
         // watch then drops its saved list and asks to log in on the phone).
@@ -2061,6 +2176,7 @@ class MainActivity : Activity() {
                 val count = minOf(arr.length(), MAX_CONVOS)
 
                 val sender = Mirror.sender(this@MainActivity)
+                WatchOpens.phoneAsked()
                 val launched = sender.startAppOnTheWatch(Schema.WATCH_UUID, watches = null)
                 if (launched == null) { setStatus("Pebble app unreachable"); return@launch }
                 if (launched.isEmpty()) { setStatus("No watch connected"); return@launch }
@@ -2153,7 +2269,8 @@ class MainActivity : Activity() {
                 Schema.KEY_SERVICES       to PebbleDictionaryItem.Text(labels),
                 Schema.KEY_ACTIVE_SERVICE to PebbleDictionaryItem.Int32(activeIdx),
                 Schema.KEY_SERVICE_FLAGS  to PebbleDictionaryItem.Int32(serviceFlags),
-                Schema.KEY_NEWCHAT_MASK   to PebbleDictionaryItem.Int32(Mirror.newChatMask(this, entries))
+                Schema.KEY_NEWCHAT_MASK   to PebbleDictionaryItem.Int32(Mirror.newChatMask(this, entries)),
+                Schema.KEY_PHONE_VER      to PebbleDictionaryItem.Text(BuildConfig.VERSION_NAME.take(23))
             )
             sender.sendDataToPebble(Schema.WATCH_UUID, frame, watches = null)
             LogStore.i(TAG, "Pushed service list to watch: [${Pii.name(labels)}] active=$activeIdx flags=${Pii.num(serviceFlags)}")
@@ -2281,11 +2398,6 @@ class MainActivity : Activity() {
         paired = false          // a new sign-in always pairs once its page loads
         pairKind = PAIR_NONE
         setPairingBack(true)    // back steps back through the page, then cancels
-        thread(name = "bridge-init") {
-            try { Mirror.bridge = Mirrorbridge.newBridge("", sink) }
-            catch (e: Exception) { LogStore.e(TAG, "Bridge init failed", e) }
-        }
-
         val wv = WebView(this)
         webView = wv
 
@@ -2411,6 +2523,7 @@ class MainActivity : Activity() {
         // inside its onPageFinished, so destroy it after that callback returns.
         webView?.let { wv ->
             webView = null
+            harvesting = null
             Handler(Looper.getMainLooper()).post { try { wv.destroy() } catch (_: Exception) {} }
         }
         thread(name = "bridge-pair") {
@@ -2419,30 +2532,47 @@ class MainActivity : Activity() {
                 val b = Mirrorbridge.newBridge("", attemptSink(a))
                 a.bridge = b
                 if (a.stopped) { try { b.disconnect() } catch (_: Exception) {}; return@thread }
-                Mirror.bridge = b
                 b.setCookies(cookiesJson)
                 b.setPairingTarget(target.toLong())
                 LogStore.i(TAG, "Gaia pairing — confirm the emoji on your phone… (phone ${Pii.num(target)})")
-                b.startGaiaPairing()
+                b.startGaiaPairing(object : GoogleVerification {
+                    // libgm calls on bridge-pair only when Google requests the check.
+                    // Wait on that worker while the UI stays responsive to Back.
+                    override fun verify(script: String): String = try {
+                        runBlocking(Dispatchers.Main + a.verification) {
+                            if (pairing !== a || a.stopped) return@runBlocking ""
+                            showPairingScreen(PAIR_VERIFYING)
+                            val reply = GooglePairingCheck.run(this@MainActivity, script)
+                            if (pairing === a && reply.isNotEmpty()) showPairingScreen(PAIR_STARTING)
+                            reply
+                        }
+                    } catch (_: Exception) {
+                        // No WebView error or response belongs in diagnostics.
+                        ""
+                    }
+                })
                 if (!a.state.compareAndSet(PairAttempt.WAITING, PairAttempt.PAIRED)) {
                     LogStore.w(TAG, "Pairing went through after it was stopped; dropping it.")
                     try { b.disconnect() } catch (_: Exception) {}
                     return@thread
                 }
                 pairMultiDevice = false   // this phone answered: keep asking it
-                val s = b.exportSession()
-                Vault.putString(prefs, PREF_SESSION, s)   // sealed in the Keystore
-                LogStore.i(TAG, "Paired and session saved (${s.length} chars).")
-                b.connect()
-                LogStore.i(TAG, "Connected.")
+                synchronized(MirrorConnections.googleLock) {
+                    // Retain the pairing if the first live connection is interrupted.
+                    Vault.putString(prefs, PREF_SESSION, b.exportSession())
+                    b.connect()
+                    Mirror.bridge = b
+                }
+                LogStore.i(TAG, "Paired, session saved and connected.")
                 // A new sign-in: drop any Google list cached while signed out (it
                 // was empty) or from the last account, so the watch fetches this
                 // one's, and tell an open watchapp Google is back on its switcher.
                 Mirror.dropCachedConvoLists(this@MainActivity, "google")
                 PebbleListenerService.instance?.refreshSwitcher()
                 runOnUiThread {
-                    if (pairing === a) { pairing = null; pairHandler.removeCallbacks(pairExpiry) }
-                    webView = null
+                    if (pairing !== a) return@runOnUiThread
+                    pairing = null
+                    pairHandler.removeCallbacks(pairExpiry)
                     detail = ""
                     showHome("Connected. Mirroring live.")
                 }
@@ -2450,6 +2580,9 @@ class MainActivity : Activity() {
                 if (a.stopped) {
                     LogStore.i(TAG, "Stopped pairing attempt ended (${Pii.err(e.message)}).")
                     return@thread
+                }
+                if (a.state.get() == PairAttempt.PAIRED && Mirror.bridge !== a.bridge) {
+                    try { a.bridge?.disconnect() } catch (_: Exception) {}
                 }
                 LogStore.e(TAG, "Pairing failed", e)
                 runOnUiThread { pairingFailed(a, e.message ?: "") }
@@ -2461,6 +2594,7 @@ class MainActivity : Activity() {
         updateDetailBack(false)
         Mirror.onSoundChanged = null   // the Settings picker goes with this screen
         Mirror.onWatchWidthChanged = null
+        stopPairAttempt()
         pairHandler.removeCallbacksAndMessages(null)
         webView?.destroy()
         // Leave Mirror.bridge alive — PebbleListenerService may still need it.

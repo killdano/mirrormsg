@@ -26,6 +26,7 @@ import (
 	"image/png"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -178,8 +179,10 @@ type chatEntry struct {
 	// for a 1:1 chat, the group's avatar path for a group ("" none or not
 	// looked up yet, avatarNeedKey waiting for the contact's profile key),
 	// and when it was last looked up (unix seconds).
-	Avatar   string      `json:"av,omitempty"`
-	AvatarAt int64       `json:"avt,omitempty"`
+	Avatar   string `json:"av,omitempty"`
+	AvatarAt int64  `json:"avt,omitempty"`
+	// ReadUpTo is the time of the newest message a read mark of ours covered.
+	ReadUpTo int64       `json:"read,omitempty"`
 	Messages []*msgEntry `json:"msgs"`
 }
 
@@ -1095,6 +1098,7 @@ func (b *Bridge) mergeChats(from, to string) {
 		if dst.ExpireTimer == 0 && src.ExpireTimer != 0 {
 			dst.ExpireTimer, dst.ExpireVersion = src.ExpireTimer, src.ExpireVersion
 		}
+		dst.ReadUpTo = max(dst.ReadUpTo, src.ReadUpTo)
 	}
 	delete(b.chats, from)
 	_ = os.Remove(b.msgsDir + "/" + chatMsgFileName(from))
@@ -1777,6 +1781,159 @@ func (b *Bridge) recordOwnSend(convoID string, ts uint64, text, replyToID string
 	b.emitJSON("MESSAGE", b.makeMessage(convoID, m))
 	out, _ := json.Marshal(map[string]string{"messageId": m.ID})
 	return string(out), nil
+}
+
+// ---- read marks ------------------------------------------------------------
+
+// The most messages one read mark names: readMaxFirst while no mark of ours says how far
+// the chat was read before.
+const (
+	readMax      = 250
+	readMaxFirst = 50
+	readTimeout  = 10 * time.Second
+)
+
+// readTargets is what a read mark up to msgID covers in msgs (oldest first): the times
+// (ms, oldest first) of other people's messages after since (micros), by sender, and the
+// newest one's time (micros). With no earlier mark (since 0) it's the last run of theirs:
+// what came before our own newest message was read when we answered. A msgID that isn't
+// stored means the newest.
+func readTargets(msgs []*msgEntry, msgID string, since int64) (map[uuid.UUID][]uint64, int64) {
+	most := readMaxFirst
+	if since > 0 {
+		most = readMax
+	}
+	end := len(msgs) - 1
+	for i := end; i >= 0; i-- {
+		if msgs[i] != nil && msgs[i].ID == msgID {
+			end = i
+			break
+		}
+	}
+	bySender := make(map[uuid.UUID][]uint64)
+	var newest int64
+	n := 0
+	for i := end; i >= 0 && n < most; i-- {
+		m := msgs[i]
+		if m == nil {
+			continue
+		}
+		if since > 0 && m.TsMicros <= since {
+			break
+		}
+		if m.FromMe {
+			if since <= 0 && newest > 0 {
+				break
+			}
+			continue
+		}
+		sender, ts, err := parseMessageID(m.ID)
+		if err != nil {
+			continue // a setup message
+		}
+		bySender[sender] = append(bySender[sender], ts)
+		newest = max(newest, m.TsMicros)
+		n++
+	}
+	for _, times := range bySender {
+		slices.Reverse(times)
+	}
+	return bySender, newest
+}
+
+// readSync tells the user's own Signal apps, and no one else, which messages were read.
+func readSync(targets map[uuid.UUID][]uint64) *signalpb.Content {
+	var read []*signalpb.SyncMessage_Read
+	for sender, times := range targets {
+		for _, ts := range times {
+			read = append(read, &signalpb.SyncMessage_Read{
+				Timestamp: proto.Uint64(ts),
+				SenderAci: proto.String(sender.String()),
+			})
+		}
+	}
+	return signalmeow.WrapSyncMessage(&signalpb.SyncMessage{Read: read})
+}
+
+// MarkThreadRead marks a chat read on Signal up through msgID (readTargets says which
+// messages that is). As upstream (mautrix-signal) does, each sender gets one receipt for
+// their messages, and signalmeow copies it to the user's own devices, or only to those
+// when the user has read receipts off in Signal. Until the account's settings are here
+// that isn't known, so then only the user's own devices are told.
+func (b *Bridge) MarkThreadRead(convoID, msgID string) (string, error) {
+	if convoID == setupChatID {
+		return `{"marked":0}`, nil
+	}
+	cli := b.currentClient()
+	if cli == nil || !b.isConnected() {
+		return "", fmt.Errorf("signal not connected")
+	}
+	b.chatsMu.Lock()
+	var targets map[uuid.UUID][]uint64
+	var newest int64
+	if ent := b.chats[convoID]; ent != nil {
+		targets, newest = readTargets(ent.Messages, msgID, ent.ReadUpTo)
+	}
+	b.chatsMu.Unlock()
+	delete(targets, b.selfACI())
+
+	send := func(to uuid.UUID, content *signalpb.Content) error {
+		ctx, cancel := context.WithTimeout(b.ctx, readTimeout)
+		defer cancel()
+		res := cli.SendMessage(ctx, libsignalgo.NewACIServiceID(to), content)
+		if res.WasSuccessful {
+			return nil
+		}
+		if res.Error != nil {
+			return res.Error
+		}
+		return fmt.Errorf("not sent")
+	}
+	marked := 0
+	var failed error
+	switch {
+	case len(targets) == 0:
+	case !b.settingsKnown(cli):
+		if failed = send(b.selfACI(), readSync(targets)); failed == nil {
+			for _, times := range targets {
+				marked += len(times)
+			}
+		}
+	default:
+		for sender, times := range targets {
+			if err := send(sender, signalmeow.ReadReceptMessageForTimestamps(times)); err != nil {
+				failed = err
+				continue
+			}
+			marked += len(times)
+		}
+	}
+	// One sender it can't reach (their account is gone, say) doesn't hold the others back,
+	// or have them told again at every mark.
+	if marked == 0 && failed != nil {
+		return "", fmt.Errorf("read receipt: %w", failed)
+	}
+	if newest > 0 {
+		b.chatsMu.Lock()
+		if ent := b.chats[convoID]; ent != nil && ent.ReadUpTo < newest {
+			ent.ReadUpTo = newest
+			b.saveIndexLocked()
+		}
+		b.chatsMu.Unlock()
+	}
+	out, _ := json.Marshal(map[string]any{"convoId": convoID, "messageId": msgID, "marked": marked})
+	return string(out), nil
+}
+
+// settingsKnown is whether the account's settings (its read receipts switch among them)
+// are here, asking Signal for them when they aren't. After that Signal says when they change.
+func (b *Bridge) settingsKnown(cli *signalmeow.Client) bool {
+	if cli.Store.AccountRecord == nil && len(cli.Store.MasterKey) > 0 {
+		ctx, cancel := context.WithTimeout(b.ctx, readTimeout)
+		defer cancel()
+		cli.SyncStorage(ctx)
+	}
+	return cli.Store.AccountRecord != nil
 }
 
 // ---- setup thread + link QR ----------------------------------------------------
