@@ -11,11 +11,11 @@
 - When the watch misses the phone's first try to open the watch app for a new message, the phone now tries once more.
 - A Google Messages text that opens the watch app, or comes in while another chat is open, shows up to three seconds sooner: it no longer waits for Google's chat list. The watch app also opens straight on that message's account.
 - Messages that come in while your watch is out of range or its Bluetooth is off are no longer missed: once it's back, each one comes up as a new message, in order, 10 seconds apart. A chat you've answered by then stays quiet.
+- Google Messages texts reach the watch sooner while Google slows its delivery.
 
 ## 1.5.3 (2026-12-27)
 
 - A reaction in a Google Messages chat no longer makes the next text wait up to two minutes when Google slows its delivery.
-- Google Messages texts reach the watch sooner while Google slows its delivery.
 - Marking a chat read from the watch is more dependable: it always marks the chat you're in, covers every unread WhatsApp message and encrypted Messenger chats, and tries again when the network was still reconnecting.
 - A chat is marked read when you act on it: you open it, answer it (also from a notification), or press a button or touch the screen on the watch with its new message in view. A message that only pops up stays unread.
 - Signal chats are marked read too. If read receipts are off in Signal, only your own Signal apps know.
