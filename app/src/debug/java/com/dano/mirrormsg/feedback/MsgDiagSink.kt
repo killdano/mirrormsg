@@ -20,7 +20,7 @@ internal object MsgDiagSink : Diag.Sink {
         MsgDiagnostics.log(t, "$level/$tag: $msg")
     }
 
-    override fun event(kind: String, fields: Map<String, Any?>, worthy: Boolean, carry: Boolean) {
+    override fun event(kind: String, fields: Map<String, Any?>, worthy: Boolean, carry: Boolean, at: Long) {
         val details = LinkedHashMap<String, Any?>(fields.size)
         for ((k, v) in fields) details[k] = safe(v)
         // A connection change (the watchapp opened or closed) is kept even when
@@ -34,7 +34,7 @@ internal object MsgDiagSink : Diag.Sink {
             else -> Carry.NO
         }
         MsgDiagnostics.add(
-            SessionChunks.event(System.currentTimeMillis(), kind, details),
+            SessionChunks.event(at, kind, details),
             notif = kind == "notif",
             worthy = worthy,
             carry = moves,

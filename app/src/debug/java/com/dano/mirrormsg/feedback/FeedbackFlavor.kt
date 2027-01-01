@@ -19,6 +19,7 @@ import com.dano.mirrormsg.MapCardRules
 import com.dano.mirrormsg.ServiceRegistry
 import com.dano.mirrormsg.Vault
 import com.dano.mirrormsg.WatchLaunch
+import com.dano.mirrormsg.WatchLink
 import com.dano.mirrormsg.testbuild.TestBuilds
 import com.mirrorapps.kit.KitHost
 import com.mirrorapps.kit.KitLog
@@ -59,6 +60,7 @@ internal object FeedbackFlavor {
             init(context)
             Diag.sink = MsgDiagSink
             MsgDiagnostics.powerNow()
+            WatchLink.start(context)
         } catch (t: Throwable) {
             LogStore.e(TAG, "Feedback: diagnostic logs didn't start", t)
         }
