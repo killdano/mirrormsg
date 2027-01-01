@@ -4,6 +4,8 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+## 1.5.4 (2027-01-01)
+
 - Come back to a chat you left open on the watch: its new messages and pictures are there, and your reply always goes to that chat.
 - Pictures from Reddit links reach the watch about a second sooner when Reddit keeps turning the phone down.
 - Google Messages texts reach the watch sooner while Google slows its delivery.
