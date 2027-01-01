@@ -922,7 +922,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             // Present (>=0) only when the reply came from the DETAIL view: it's the
             // target message's index for a reply-to / reaction. Absent => -1 => a
             // normal chat-view reply.
-            val targetIndex = targetByHash(Mirror.currentOpenConvoId,
+            val targetIndex = targetByHash(Mirror.currentOpenConvoId ?: keptChat.chat(Mirror.activeServiceId)?.convoId,
                 (data[Schema.KEY_REPLY_TO_INDEX] as? PebbleDictionaryItem.Int32)?.value ?: -1, reqHash)
             LogStore.i(TAG, "Reply received for row $row (target=$targetIndex): ${replyText.length} chars")
             scope.launch { sendReply(row, replyText, targetIndex) }
@@ -1233,7 +1233,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         // On-demand image request: watch parked on / entered image at msg index.
         val reqImg = (data[Schema.KEY_REQ_IMAGE] as? PebbleDictionaryItem.Int32)?.value
         if (reqImg != null) {
-            val convoId = Mirror.currentOpenConvoId
+            val convoId = Mirror.currentOpenConvoId ?: keptChatWith(reqImg, reqHash)
             val full = ((data[Schema.KEY_REQ_IMG_FULL] as? PebbleDictionaryItem.Int32)?.value ?: 0) == 1
             val budget = (data[Schema.KEY_REQ_IMG_BUDGET] as? PebbleDictionaryItem.Int32)?.value ?: 0
             val budgetMax = (data[Schema.KEY_REQ_IMG_BUDGET_MAX] as? PebbleDictionaryItem.Int32)?.value ?: budget
@@ -1312,9 +1312,17 @@ class PebbleListenerService : BasePebbleListenerService() {
             // position lasts as long as the viewing session and no longer.
             Mirror.clearGifRungs()
             Mirror.currentOpenConvoId = null
+            keptChat.forget()
             forgetReactsSent()
             // A chat opened from a message card on a map app: Back brings that app back.
             MapCard.onThreadClosed(applicationContext, closedConvoId)
+            return ReceiveResult.Ack
+        }
+
+        // The app is in front again on the watch, with a chat still up from before.
+        val backTok = (data[Schema.KEY_THREAD_BACK] as? PebbleDictionaryItem.Int32)?.value
+        if (backTok != null) {
+            chatBack(backTok)
             return ReceiveResult.Ack
         }
 
@@ -1341,6 +1349,7 @@ class PebbleListenerService : BasePebbleListenerService() {
         (data[Schema.KEY_REQ_SPAN_COUNT] as? PebbleDictionaryItem.Int32)?.value?.let {
             if (it > 0) Mirror.msgSpanCount = it
         }
+        keptChat.forget()
         LogStore.i(TAG, "Watch requested thread for row $row")
         scope.launch { openThread(row) }
         return ReceiveResult.Ack
@@ -1442,10 +1451,14 @@ class PebbleListenerService : BasePebbleListenerService() {
 
     private suspend fun sendReply(row: Int, text: String, targetIndex: Int = -1) {
         try {
-            val convoId = Mirror.currentOpenConvoId
+            // The chat that was up when the app closed comes before the row: a reply is
+            // written in a chat, and rows move, so the row can be someone else's by now.
+            val open = Mirror.currentOpenConvoId
+            val kept = if (open == null) keptChat.chat(Mirror.activeServiceId) else null
+            val convoId = open ?: kept?.convoId
                 ?: Mirror.convoOrder.getOrNull(row)
                 ?: run { LogStore.w(TAG, "No open convo for reply"); return }
-            val route = Mirror.currentOpenRoute
+            val route = kept?.route ?: Mirror.currentOpenRoute
                 ?: Mirror.simRoutes.getOrNull(row)
                 ?: Mirror.SimRoute("2", 2L, 2L)
             // Detail-view reply: targeted at a specific message (reply-to / react),
@@ -2194,6 +2207,50 @@ class PebbleListenerService : BasePebbleListenerService() {
             }
         } catch (e: Exception) {
             LogStore.w(TAG, "New chat: the chat's messages didn't come (${Pii.err(e.message?.take(120))})")
+        }
+    }
+
+    private val keptChat = KeptChat()
+
+    /** The chat kept from before the app closed, when the watch's message [idx] (its id hashing to [hash]) is in it. */
+    private fun keptChatWith(idx: Int, hash: Int): String? {
+        if (hash == 0) return null
+        val convoId = keptChat.chat(Mirror.activeServiceId)?.convoId ?: return null
+        return convoId.takeIf { ReplyTarget.locate(buildTrimmedCached(it), idx, hash, ::hashMatches) >= 0 }
+    }
+
+    /**
+     * The watch app is in front again with the chat of [token] still up (KEY_THREAD_BACK):
+     * that chat is the open one again, and gets what came for it meanwhile. The watch
+     * keeps the reader's place, as with any new message.
+     */
+    private fun chatBack(token: Int) {
+        val open = Mirror.currentOpenConvoId
+        if (open != null) {
+            val same = threadToken(open) == token
+            LogStore.i(TAG, "Watch is back in a chat; ${if (same) "it's" else "another one is"} open here already")
+            return
+        }
+        val svcId = Mirror.activeServiceId
+        val listed = synchronized(Mirror.convoOrder) { Mirror.convoOrder.toList() }
+        val convoId = keptChat.named(token, svcId, listed, ::threadToken)
+        if (convoId == null) {
+            LogStore.w(TAG, "Watch is back in a chat that isn't known here")
+            return
+        }
+        Mirror.currentOpenRoute = keptChat.chat(svcId)?.takeIf { it.convoId == convoId }?.route
+            ?: Mirror.simRoutes.getOrNull(listed.indexOf(convoId))
+        Mirror.currentOpenConvoId = convoId
+        LogStore.i(TAG, "Watch is back in convo $convoId: open again")
+        scope.launch {
+            try {
+                pushAfterSend(convoId, 0, "Back in the chat")   // what's stored, at once
+                val svc = Mirror.activeService() ?: return@launch
+                val msgs = JSONObject(svc.fetchMessages(convoId, FETCH_COUNT, "")).optJSONArray("messages") ?: JSONArray()
+                pushAfterSend(convoId, mergeForWatch(convoId, msgs), "Back in the chat")
+            } catch (e: Exception) {
+                LogStore.w(TAG, "Back in the chat: its messages didn't come (${Pii.err(e.message?.take(120))})")
+            }
         }
     }
 
@@ -5842,6 +5899,10 @@ class PebbleListenerService : BasePebbleListenerService() {
     override fun onAppClosed(watchappUUID: UUID, watch: WatchIdentifier) {
         if (watchappUUID == Schema.WATCH_UUID) {
             smartLockRequested = false
+            // The app may only have gone behind another one, with this chat still up. (Not a
+            // reply room: it ends with the chat closed, below.)
+            keptChat.appClosed(Mirror.currentOpenConvoId?.takeUnless { Rooms.isRoom(it) },
+                Mirror.activeServiceId, Mirror.currentOpenRoute, Mirror.watchAppOpen)
             Mirror.watchCloses++
             Mirror.watchAppOpen = false
             lastSpanSig = null
