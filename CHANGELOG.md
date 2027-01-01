@@ -8,20 +8,24 @@
 - A new message that opens the watch app is no longer lost when the app closes and opens again right away: it comes up when the app is back.
 - A new message sent to the watch just as the watch app closes is no longer lost either: it comes up when the app is back within seconds.
 - A message that opens the watch app now shows several seconds sooner when the watch's answer to the phone gets lost.
-- Pictures from Reddit links reach the watch about a second sooner when Reddit keeps turning the phone down.
 - Watch keyboard: suggestions and corrections now know common English and Spanish words, not only the words in your chats.
 - When the watch misses the phone's first try to open the watch app for a new message, the phone now tries once more.
 - A Google Messages text that opens the watch app, or comes in while another chat is open, shows up to three seconds sooner: it no longer waits for Google's chat list. The watch app also opens straight on that message's account.
 - Messages that come in while your watch is out of range or its Bluetooth is off are no longer missed: once it's back, each one comes up as a new message, in order, 10 seconds apart. A chat you've answered by then stays quiet.
+- If the messages of a chat you're scrolling through on the watch ever get out of order, they're put right within seconds.
+
+## 1.5.4 (2027-01-01)
+
+- Come back to a chat you left open on the watch: its new messages and pictures are there, and your reply always goes to that chat.
+- Pictures from Reddit links reach the watch about a second sooner when Reddit keeps turning the phone down.
 - Google Messages texts reach the watch sooner while Google slows its delivery.
+- Marking a chat read from the watch is more dependable: it always marks the chat you're in, covers every unread WhatsApp message and encrypted Messenger chats, and tries again when the network was still reconnecting.
+- A chat is marked read when you act on it: you open it, answer it (also from a notification), or press a button or touch the screen on the watch with its new message in view. A message that only pops up stays unread.
+- Signal chats are marked read too. If read receipts are off in Signal, only your own Signal apps know.
 
 ## 1.5.3 (2026-12-27)
 
 - A reaction in a Google Messages chat no longer makes the next text wait up to two minutes when Google slows its delivery.
-- Marking a chat read from the watch is more dependable: it always marks the chat you're in, covers every unread WhatsApp message and encrypted Messenger chats, and tries again when the network was still reconnecting.
-- A chat is marked read when you act on it: you open it, answer it (also from a notification), or press a button or touch the screen on the watch with its new message in view. A message that only pops up stays unread.
-- Signal chats are marked read too. If read receipts are off in Signal, only your own Signal apps know.
-- If the messages of a chat you're scrolling through on the watch ever get out of order, they're put right within seconds.
 - A YouTube link in a Discord chat shows on the watch as the video's picture and title, without a play button that couldn't work.
 
 ## 1.5.2 (2026-12-23)
