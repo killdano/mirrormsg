@@ -1003,15 +1003,23 @@ class PebbleListenerService : BasePebbleListenerService() {
                 (if (it > 144) "off for this watch" else "available"))
             if (it > 0) Mirror.noteWatchWidth(applicationContext, watch.value, it)
         }
-        // Thread opens and image requests describe this watch. Older builds omit
-        // unsupported fields. Other packets can omit the whole report.
-        val reportsFeatures = data[Schema.KEY_REQ_IMAGE] != null || data[Schema.KEY_REQ_OPEN] != null
+        // The watch describes itself at each launch, and on thread opens and image
+        // requests. Older builds omit unsupported fields, and say nothing at launch.
+        // Other packets can omit the whole report.
+        val reportsFeatures = WatchFeatures.isReport(
+            caps = data[Schema.KEY_REQ_CAPS] != null,
+            open = data[Schema.KEY_REQ_OPEN] != null,
+            image = data[Schema.KEY_REQ_IMAGE] != null,
+            reply = data[Schema.KEY_REPLY_TEXT] != null)
         val animated = (data[Schema.KEY_REQ_ANIM_THUMB] as? PebbleDictionaryItem.Int32)?.value
         if (reportsFeatures) {
+            val before = Mirror.watchCaps
             Mirror.noteWatchFeatures(this, watch.value,
                 caps = (data[Schema.KEY_REQ_CAPS] as? PebbleDictionaryItem.Int32)?.value ?: 0,
                 fullRoom = (data[Schema.KEY_FULL_ROOM] as? PebbleDictionaryItem.Int32)?.value ?: 0,
                 animated = animated == 1)
+            if (Mirror.watchCaps != before) LogStore.i(TAG,
+                "Watch abilities now ${Pii.num(Mirror.watchCaps)} (were ${Pii.num(before)})")
         } else {
             Mirror.noteWatchFeatures(this, watch.value, animated = animated?.let { it == 1 })
         }
