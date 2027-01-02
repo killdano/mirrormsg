@@ -239,7 +239,12 @@ type StreamError struct {
 }
 
 // Disconnected is emitted when the websocket is closed by the server.
-type Disconnected struct{}
+type Disconnected struct {
+	PingsSent     uint32 `json:"pingsSent"`
+	PingsAnswered uint32 `json:"pingsAnswered"`
+	CloseCode     int    `json:"closeCode,omitempty"`
+	ReadError     string `json:"readError,omitempty"` // fixed category only
+}
 
 // HistorySync is emitted when the phone has sent a blob of historical messages.
 type HistorySync struct {

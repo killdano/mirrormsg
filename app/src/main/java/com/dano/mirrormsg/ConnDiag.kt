@@ -10,7 +10,10 @@ import android.os.SystemClock
  *
  * - `what=net_state`, `svc`, `state` connected/disconnected/reconnecting,
  *   `silentMs` (since that network's last data; -1 unknown): when a bridge
- *   reports a change.
+ *   reports a change. A whatsmeow drop also carries the time since the
+ *   bridge reported login (elapsed and awake), ping counts, and a numeric
+ *   close code or a fixed error category. Messenger's encrypted socket is
+ *   independent of its main connection.
  * - Google only: `what=google_alert`, `type` (libgm's alert name), and
  *   `what=google_listen`, `state` (libgm's error or recovery event, its Go type
  *   name only, never its detail text).
@@ -66,7 +69,10 @@ object ConnDiag {
         "HackySetActiveMayFail" to null,
     )
 
-    /** whatsmeow's connection events (Go type names) that arrive as `EVENT`. */
+    private const val FB_E2EE = "facebook_e2ee"
+    private val READ_ERRORS = setOf("connect", "eof", "reset", "timeout", "canceled", "other", "unknown")
+
+    /** whatsmeow's connection events on WhatsApp and Messenger's encrypted socket. */
     private val WHATSAPP_EVENTS: Map<String, String> = mapOf(
         "Disconnected" to RECONNECTING,      // whatsmeow redials by itself
         "KeepAliveTimeout" to RECONNECTING,
@@ -83,10 +89,12 @@ object ConnDiag {
     /** Every code word this file puts in an event as a value, for the diagnostic logs' word list. */
     val WORDS: List<String> =
         listOf(CONNECTED, DISCONNECTED, RECONNECTING, "SOCKET_ERROR", "RECONNECTED", "lastDataMs") +
-            GOOGLE_ALERTS + GOOGLE_LISTEN.keys + WHATSAPP_EVENTS.keys
+            GOOGLE_ALERTS + GOOGLE_LISTEN.keys + WHATSAPP_EVENTS.keys + FB_E2EE + READ_ERRORS
 
     private class Net {
         var state: String? = null
+        var loginMs: Long? = null
+        var loginUptime = 0L
         var lastData = 0L      // elapsedRealtime of the last data; 0 none yet
         var gap = 0L           // the last silence of GAP_MIN_MS or more
         var gapEnd = 0L        // when it ended
@@ -97,6 +105,10 @@ object ConnDiag {
     /** The clock (elapsedRealtime); tests replace it. */
     @Volatile
     internal var clock: () -> Long = { SystemClock.elapsedRealtime() }
+
+    /** Unlike elapsedRealtime, uptimeMillis stops in deep sleep. */
+    @Volatile
+    internal var uptime: () -> Long = { SystemClock.uptimeMillis() }
 
     private fun net(svc: String): Net = nets.getOrPut(svc) { Net() }
 
@@ -109,6 +121,18 @@ object ConnDiag {
     fun bridgeEvent(svc: String, eventType: String, payload: String?) {
         if (!Diag.active) return
         try {
+            if (svc == "facebook" && eventType == "FBE2EE") {
+                when (optString(payload, "step")) {
+                    "event" -> socketEvent(FB_E2EE, optString(payload, "type").substringAfterLast('.'), payload)
+                    "MESSAGE" -> heard(FB_E2EE)
+                    "teardown", "FAIL" -> state(FB_E2EE, DISCONNECTED)
+                }
+                return // Socket diagnostics are not data on the main Messenger connection.
+            }
+            if (svc == "whatsapp" && eventType == "CONNECTED") {
+                socketEvent(svc, "Connected", payload)
+                return
+            }
             var state: String? = null
             var data = eventType !in NOT_DATA
             when (eventType) {
@@ -137,8 +161,8 @@ object ConnDiag {
                         state = GOOGLE_LISTEN[type]
                         data = state == CONNECTED
                     } else if (svc == "whatsapp" && WHATSAPP_EVENTS.containsKey(type)) {
-                        state = WHATSAPP_EVENTS[type]
-                        data = state == CONNECTED
+                        socketEvent(svc, type, payload)
+                        return
                     }
                 }
             }
@@ -148,18 +172,58 @@ object ConnDiag {
         }
     }
 
-    /** [svc]'s connection is now [state]: a `net_state` event when that's a change. */
-    fun state(svc: String, state: String) {
+    private fun socketEvent(svc: String, type: String, payload: String?) {
+        val state = when (type) {
+            "Connected" -> CONNECTED
+            "LoggedOut" -> DISCONNECTED
+            else -> WHATSAPP_EVENTS[type] ?: return
+        }
+        transition(svc, state, login = type == "Connected", drop = payload.takeIf { type == "Disconnected" })
+        if (state == CONNECTED) heard(svc)
+    }
+
+    fun state(svc: String, state: String) = transition(svc, state)
+
+    private fun transition(svc: String, state: String, login: Boolean = false, drop: String? = null) {
         if (!Diag.active) return
         val silentMs: Long
+        var loginMs = -1L
+        var awakeMs = -1L
         synchronized(nets) {
             val n = net(svc)
-            if (n.state == state) return
+            val now = clock()
+            if (login) {
+                n.loginMs = now
+                n.loginUptime = uptime()
+            }
+            if (drop != null) {
+                n.loginMs?.let {
+                    loginMs = now - it
+                    awakeMs = uptime() - n.loginUptime
+                }
+            }
+            if (state == DISCONNECTED || drop != null) n.loginMs = null
+            // A timeout may already have set reconnecting. The actual socket
+            // close still matters, and a restored ping is not a new login.
+            if (n.state == state && drop == null) return
             n.state = state
-            silentMs = if (n.lastData == 0L) -1 else clock() - n.lastData
+            silentMs = if (n.lastData == 0L) -1 else now - n.lastData
         }
-        Diag.event("conn", "what" to "net_state", "svc" to svc, "state" to state, "silentMs" to silentMs)
+        val details = if (drop == null) emptyArray() else {
+            val code = count(drop, "closeCode").takeIf { it in 1000..4999 }
+            arrayOf(
+                "sinceLoginMs" to loginMs, "awakeMs" to awakeMs,
+                "pingsSent" to count(drop, "pingsSent"), "pingsAnswered" to count(drop, "pingsAnswered"),
+                if (code != null) "closeCode" to code
+                else "readError" to (optString(drop, "readError").takeIf { it in READ_ERRORS } ?: "unknown"),
+            )
+        }
+        Diag.event("conn", "what" to "net_state", "svc" to svc, "state" to state, "silentMs" to silentMs, *details)
     }
+
+    /** Only nonnegative numbers from the bridge's flat JSON, never raw error or reason text. */
+    private fun count(payload: String, key: String): Long =
+        Regex(""""$key"\s*:\s*([0-9]{1,10})\s*[,}]""").find(payload)?.groupValues?.get(1)?.toLongOrNull() ?: -1L
 
     /** Data arrived on [svc]'s connection (any event from its bridge, a message). */
     fun heard(svc: String) {

@@ -457,6 +457,12 @@ func (b *Bridge) handleEvent(evt any) {
 		b.handleHistorySync(e)
 	case *events.Connected:
 		b.emit("CONNECTED", `{}`)
+	case *events.Disconnected:
+		payload, _ := json.Marshal(struct {
+			GoType string `json:"goType"`
+			*events.Disconnected
+		}{"*events.Disconnected", e})
+		b.emit("EVENT", string(payload))
 	case *events.LoggedOut:
 		// Session died on the server side — Kotlin should prompt a re-pair.
 		b.emit("LOGGED_OUT", `{"reason":"logged_out"}`)
