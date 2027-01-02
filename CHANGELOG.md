@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Message cards in map apps no longer wait for the phone to download a contact photo.
+
 <!-- One line per user-visible change, in plain words. -->
 
 - When the phone app restarts, the first chat pushed to your watch keeps its animated previews, albums and supported reply options.

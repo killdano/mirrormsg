@@ -14,7 +14,6 @@ import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -78,30 +77,25 @@ object MapCard {
         false
     }
 
-    /**
-     * The sender's photo for a card about [convoId] ([Avatars.cardPixels], at
-     * [MapCardRules.PHOTO_PX]): what's on the phone at once; else a fetch, waited for up to
-     * [MapCardRules.PHOTO_WAIT_MS] and left running for the next card. Null: none.
-     */
+    private val photos = CardPhotos(scope)
+
+    /** Use a photo already on the phone. Look up missing photos for subsequent cards. */
     suspend fun photo(ctx: Context, convoId: String, ownerServiceId: String): ByteArray? {
         val app = ctx.applicationContext
         val dd = MapCardRules.PHOTO_PX
-        try {
-            Avatars.cardPixels(app, convoId, dd)?.let { return it }
+        return try {
+            photos.pixels(ownerServiceId, convoId, { Avatars.cardPixels(app, convoId, dd) }) {
+                try {
+                    val svc = ServiceRegistry.byId(app, ownerServiceId) ?: return@pixels
+                    Avatars.fetchCardPixels(app, svc, convoId, dd)
+                } catch (e: Exception) {
+                    LogStore.w(TAG, "Card photo fetch: ${e.javaClass.simpleName}")
+                }
+            }
         } catch (e: Exception) {
             LogStore.w(TAG, "Card photo: ${e.javaClass.simpleName}")
-            return null
+            null
         }
-        val svc = ServiceRegistry.byId(app, ownerServiceId) ?: return null
-        val fetch = scope.async(Dispatchers.IO) {
-            try {
-                Avatars.fetchCardPixels(app, svc, convoId, dd)
-            } catch (e: Exception) {
-                LogStore.w(TAG, "Card photo fetch: ${e.javaClass.simpleName}")
-                null
-            }
-        }
-        return withTimeoutOrNull(MapCardRules.PHOTO_WAIT_MS) { fetch.await() }
     }
 
     /**

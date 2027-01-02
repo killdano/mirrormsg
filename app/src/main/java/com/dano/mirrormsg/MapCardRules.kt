@@ -70,11 +70,7 @@ object MapCardRules {
     const val REOPEN_MS = 5_000L
     /** The sender's photo on the card: its size on the watch, in px. */
     const val PHOTO_PX = 41
-    /**
-     * How long a card waits for a photo that isn't on the phone yet (fetched as the chat
-     * list's photos are); without it by then, the card goes without, and the fetch carries
-     * on for the next one.
-     */
+    /** Upper bound for reading a local photo before SHOW. Network fetches run separately. */
     const val PHOTO_WAIT_MS = 1500L
     /** Characters handed to Dash at most (it clips to the watch's bytes itself). */
     const val SENDER_MAX_CHARS = 64

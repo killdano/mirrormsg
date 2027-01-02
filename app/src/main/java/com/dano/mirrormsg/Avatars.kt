@@ -133,8 +133,11 @@ object Avatars {
     fun notifIdKnown(convoId: String): Boolean = notifIds.containsKey(convoId)
 
     /** Ask the network for a chat's notification photo (blocking: off the main thread). */
-    fun lookupNotifId(svc: MessagingService, convoId: String): String? {
-        val id = try { svc.avatarId(convoId, null) } catch (e: Throwable) { return null }?.takeIf { it.isNotEmpty() }
+    fun lookupNotifId(svc: MessagingService, convoId: String): String? =
+        try { readNotifId(svc, convoId) } catch (_: Throwable) { null }
+
+    private fun readNotifId(svc: MessagingService, convoId: String): String? {
+        val id = svc.avatarId(convoId, null)?.takeIf { it.isNotEmpty() }
         notifIds[convoId] = id ?: ""
         return id
     }
@@ -258,10 +261,21 @@ object Avatars {
      * Then [cardPixels] has it. Null when there's none to be had.
      */
     fun fetchCardPixels(ctx: Context, svc: MessagingService, convoId: String, dd: Int): ByteArray? {
-        val id = cardPhotoId(convoId)
-            ?: (if (notifIdKnown(convoId)) null else lookupNotifId(svc, convoId))
-            ?: return null
-        load(ctx, svc, id) ?: return null
+        // A fresh process knows the chat before it knows the photo id. Remember a
+        // negative answer under the chat too, so finding the id needn't fetch a list.
+        val miss = CardPhotoMiss(noneFile(ctx, "card\n${svc.id}\n$convoId"), NONE_MS)
+        val known = cardPhotoId(convoId)
+        if (known == null && notifIdKnown(convoId)) return null
+        val id = miss.resolve(known, System.currentTimeMillis()) {
+            readNotifId(svc, convoId)
+        } ?: return null
+        if (load(ctx, svc, id) == null) {
+            // Reuse the original expiry. A failed download has no negative answer.
+            val at = noneFile(ctx, id).lastModified()
+            if (at > 0 && System.currentTimeMillis() - at in 0 until NONE_MS) miss.remember(at)
+            return null
+        }
+        miss.clear()
         return cardPixels(ctx, convoId, dd)
     }
 
