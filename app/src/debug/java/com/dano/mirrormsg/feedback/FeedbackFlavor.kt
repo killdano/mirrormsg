@@ -18,6 +18,8 @@ import com.dano.mirrormsg.MainActivity
 import com.dano.mirrormsg.MapCardRules
 import com.dano.mirrormsg.ServiceRegistry
 import com.dano.mirrormsg.Vault
+import com.dano.mirrormsg.WatchLaunch
+import com.dano.mirrormsg.WatchLink
 import com.dano.mirrormsg.testbuild.TestBuilds
 import com.mirrorapps.kit.KitHost
 import com.mirrorapps.kit.KitLog
@@ -58,6 +60,7 @@ internal object FeedbackFlavor {
             init(context)
             Diag.sink = MsgDiagSink
             MsgDiagnostics.powerNow()
+            WatchLink.start(context)
         } catch (t: Throwable) {
             LogStore.e(TAG, "Feedback: diagnostic logs didn't start", t)
         }
@@ -161,10 +164,11 @@ internal object FeedbackFlavor {
                 // The networks' ids ("whatsapp", "tgnative") are code words, never accounts;
                 // so are Dash's answers to a message card ("shown", "not_shown"), and the
                 // networks' connection words (Google's alert names, "PingFailed") and the
-                // Messenger bridge's event types ("TABLEDUMP", "FBIMG").
+                // Messenger bridge's event types ("TABLEDUMP", "FBIMG"), and how a launch
+                // of the watchapp went ("launch_timeout").
                 extraWords = {
                     ServiceRegistry.available(app).map { it.id } + MapCardRules.WORDS + ConnDiag.WORDS +
-                        GoogleLiveness.WORDS + FbEventLog.WORDS
+                        GoogleLiveness.WORDS + FbEventLog.WORDS + WatchLaunch.WORDS
                 },
                 // A Feedback screen the share sheet opened ("Feedback") draws
                 // the home tabs too; a tap on one opens the home screen on it.

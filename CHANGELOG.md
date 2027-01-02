@@ -4,6 +4,17 @@
 
 <!-- One line per user-visible change, in plain words. -->
 
+- When the phone app restarts, the first chat pushed to your watch keeps its animated previews, albums and supported reply options.
+- A new message that opens the watch app is no longer lost when the app closes and opens again right away: it comes up when the app is back.
+- A new message sent to the watch just as the watch app closes is no longer lost either: it comes up when the app is back within seconds.
+- A message that opens the watch app now shows several seconds sooner when the watch's answer to the phone gets lost.
+- Watch keyboard: suggestions and corrections now know common English and Spanish words, not only the words in your chats.
+- When the watch misses the phone's first try to open the watch app for a new message, the phone now tries once more.
+- A Google Messages text that opens the watch app, or comes in while another chat is open, shows up to three seconds sooner: it no longer waits for Google's chat list. The watch app also opens straight on that message's account.
+- Messages that come in while your watch is out of range or its Bluetooth is off are no longer missed: once it's back, each one comes up as a new message, in order, 10 seconds apart. A chat you've answered by then stays quiet.
+- If the messages of a chat you're scrolling through on the watch ever get out of order, they're put right within seconds.
+- After you send a quick reply from the watch, its reply menu keeps the Call and Voice message rows.
+
 ## 1.5.4 (2027-01-01)
 
 - Come back to a chat you left open on the watch: its new messages and pictures are there, and your reply always goes to that chat.

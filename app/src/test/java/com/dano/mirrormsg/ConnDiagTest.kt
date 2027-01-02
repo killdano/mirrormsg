@@ -15,7 +15,7 @@ class ConnDiagTest {
     private val recording = object : Diag.Sink {
         override val active = true
         override fun log(t: Long, level: String, tag: String, msg: String) {}
-        override fun event(kind: String, fields: Map<String, Any?>, worthy: Boolean, carry: Boolean) {
+        override fun event(kind: String, fields: Map<String, Any?>, worthy: Boolean, carry: Boolean, at: Long) {
             if (kind == "conn") events += fields
         }
     }

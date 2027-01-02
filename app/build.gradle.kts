@@ -1,3 +1,4 @@
+import com.android.build.api.artifact.SingleArtifact
 import java.util.Properties
 import java.io.FileInputStream
 
@@ -92,6 +93,21 @@ android {
     }
 }
 
+// Unit tests read the assets the app is packaged with (KbDecoderTest): the build
+// unpacks .gz assets and renames them, so src/main/assets isn't what ships.
+androidComponents {
+    onVariants { variant ->
+        val assets = variant.artifacts.get(SingleArtifact.ASSETS)
+        val testTask = "test${variant.name.replaceFirstChar { it.uppercase() }}UnitTest"
+        tasks.withType<Test>().matching { it.name == testTask }.configureEach {
+            inputs.dir(assets).withPropertyName("packagedAssets").withPathSensitivity(PathSensitivity.RELATIVE)
+            jvmArgumentProviders.add(CommandLineArgumentProvider {
+                listOf("-Dmirrormsg.assets=${assets.get().asFile.absolutePath}")
+            })
+        }
+    }
+}
+
 dependencies {
     implementation(files("libs/mirrorbridge.aar"))
     // Facebook bridge (messagix). Conditional: only linked when the AAR is
@@ -124,6 +140,10 @@ dependencies {
     debugImplementation(project(":kit-updater"))
     debugImplementation("androidx.work:work-runtime-ktx:2.10.1")
     testImplementation(libs.junit)
+    // Virtual time for the coroutine tests (WatchLaunchTest). Same version as above.
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    // Real JSON for the tests: the Android jar's org.json only has stubs (SavedListTest).
+    testImplementation("org.json:json:20240303")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 }

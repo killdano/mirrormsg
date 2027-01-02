@@ -1,6 +1,7 @@
 package com.dano.mirrormsg
 
 import android.content.Context
+import android.content.SharedPreferences
 import fi.mirrormsg.mirrorbridge.Bridge
 import io.rebble.pebblekit2.client.DefaultPebbleSender
 import io.rebble.pebblekit2.client.PebbleSender
@@ -48,22 +49,38 @@ object Mirror {
     // count them). Work started for one open checks these before it sends: the list
     // refreshes behind an open stop once the app has closed, and a force-open stops
     // when the app it launched has closed since.
-    @Volatile var watchOpens: Int = 0
+    // The open count is a flow too: a force-open waits on it for the watchapp to open (WatchLaunch).
+    private val watchOpensNow = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val watchOpensFlow: kotlinx.coroutines.flow.StateFlow<Int> get() = watchOpensNow
+    var watchOpens: Int
+        get() = watchOpensNow.value
+        set(v) { watchOpensNow.value = v }
     @Volatile var watchCloses: Int = 0
     // Force-opens under way (launch to pushForceOpen's end), and how many lists
     // force-opens have streamed so far. A list refresh behind an open doesn't stream
     // once a force-open has streamed one since the open's push began: the force-open
-    // fetched the newer list.
+    // brings the newer list itself.
     val forceOpensUnderWay = java.util.concurrent.atomic.AtomicInteger(0)
     val forceListsSent = java.util.concurrent.atomic.AtomicInteger(0)
+    // The account and chat the force-open under way opens the watchapp for: the watchapp's
+    // open serves that account from its first frame, not the one the watch was last on. The
+    // account itself changes only once the watchapp has opened, so a launch no watch took
+    // changes nothing. Taken back (doneOpening) by the one that set it.
+    class OpeningFor(val serviceId: String, val convoId: String)
+    @Volatile var openingFor: OpeningFor? = null
+
+    @Synchronized
+    fun doneOpening(o: OpeningFor) { if (openingFor === o) openingFor = null }
+
     @Volatile var currentOpenRoute: SimRoute? = null
     // Last display width the connected watch reported (via KEY_REQ_DISPLAY_W on its
     // requests): 144 Basalt / 200 Emery. 0 until the first request carries it. Used
     // to size enhanced images AND to scale the conversation-list drill-in arrow pad
     // to the real screen width. Refreshed on every request that stamps it, so a
     // watch-swap self-corrects; both platforms have only two values, so brief
-    // staleness is harmless (one list render at the old pad).
-    @Volatile var watchDisplayW: Int = 0
+    // staleness is harmless (one list render at the old pad). Kept across restarts
+    // with the rest of the watch's report (WatchFeatures); 0 again for another watch.
+    val watchDisplayW: Int get() = watchFeatures.displayW
     // The same width, kept across restarts (0 = never reported). Only the Emoji
     // substitution setting reads it: the Time / Time Steel's font (144 wide) lacks
     // many emoji, while the Time 2 and Round 2 draw them all. Kept so that switch is
@@ -76,9 +93,9 @@ object Mirror {
      *  width not reported yet. Hidden and off on anything wider. */
     fun emojiSubForWatch(): Boolean = lastWatchW <= 144
 
-    /** A request reported the watch's display width. */
-    fun noteWatchWidth(ctx: Context, w: Int) {
-        watchDisplayW = w
+    /** A request from [watch] reported its display width. */
+    fun noteWatchWidth(ctx: Context, watch: String, w: Int) {
+        noteWatchFeatures(ctx, watch, displayW = w)
         if (w == lastWatchW) return
         lastWatchW = w
         EmojiSub.watchDrawsAll = !emojiSubForWatch()
@@ -380,16 +397,34 @@ object Mirror {
 
     // How many chat-view thumbnails the watch caches (0-8). Default 4.
     @Volatile var thumbLimit: Int = 4
+    // What the watch last said about itself, kept across restarts: a message can be
+    // pushed to it before it has said it again.
+    @Volatile private var watchFeatures = WatchFeatures()
     // True once the watchapp has said it can hold animated chat-row previews
-    // (KEY_REQ_ANIM_THUMB on its open handshake / image requests). Older builds
-    // never say so and keep receiving still previews.
-    @Volatile var watchAnimThumbs: Boolean = false
+    // (KEY_REQ_ANIM_THUMB). Older builds never say so and keep still previews.
+    val watchAnimThumbs: Boolean get() = watchFeatures.animated
     // What the watch's image transport takes (Schema.IMGCAP_* bits; 0 = an older
     // watch, which gets the plain framing) and the room a detail-view picture gets
-    // there (0 = unknown, so nothing is encoded ahead). Both ride every thread open
-    // and image request.
-    @Volatile var watchCaps: Int = 0
-    @Volatile var watchFullRoom: Int = 0
+    // there (0 = unknown, so nothing is encoded ahead).
+    val watchCaps: Int get() = watchFeatures.caps
+    val watchFullRoom: Int get() = watchFeatures.fullRoom
+
+    @Synchronized private fun loadWatchFeatures(prefs: SharedPreferences) {
+        watchFeatures = WatchFeatures.load(prefs)
+    }
+
+    @Synchronized internal fun noteWatchFeatures(
+        ctx: Context, watch: String, caps: Int? = null, fullRoom: Int? = null, animated: Boolean? = null,
+        displayW: Int? = null
+    ) {
+        val next = watchFeatures.reported(watch, caps, fullRoom, animated, displayW)
+        if (next == watchFeatures) return
+        next.save(ctx.getSharedPreferences("mirrormsg", Context.MODE_PRIVATE))
+        watchFeatures = next
+    }
+
+    /** Whether the watch opens a message of a chat other than its newest as a new one. */
+    fun watchOpensNew(): Boolean = (watchCaps and Schema.IMGCAP_OPEN_NEW) != 0
 
     // A video's sound on the watch's speaker. Whether it plays is the watch's to say:
     // its sound switch (step 82, on the watch: beside a video's poster and on the
@@ -565,6 +600,7 @@ object Mirror {
         emojiSubstitution = prefs.getBoolean("emojiSubstitution", false)
         EmojiSub.enabled = emojiSubstitution
         lastWatchW = prefs.getInt("lastWatchW", 0)
+        loadWatchFeatures(prefs)
         EmojiSub.watchDrawsAll = !emojiSubForWatch()
         videoSoundLow = prefs.getBoolean("videoSoundLow", false)
         synchronized(this) {
@@ -943,8 +979,8 @@ object Schema {
                                      //   [u8 silent: its sound isn't wanted now (step 82)]
     val KEY_VID_END: UInt = 107u     // phone->watch: last frame number sent (stream complete)
     val KEY_VID_STOP: UInt = 108u    // watch->phone: stop streaming (left the video)
-    // Faster image transport (step 58). The watch says what it takes on every
-    // thread open and image request; without it the plain framing is used.
+    // Faster image transport (step 58). The watch says what it takes at each launch and
+    // on every thread open and image request; without it the plain framing is used.
     val KEY_REQ_CAPS: UInt = 112u    // watch->phone: IMGCAP_* bits
     const val IMGCAP_FOLD = 1        //   a START may carry its data and END; a band's
                                      //   header and END may ride on its data
@@ -960,6 +996,7 @@ object Schema {
                                      //   enhanced view (KEY_OPEN_MSG)
     const val IMGCAP_VOICE_MSG = 256 //   voice messages: a Voice message row in its reply
                                      //   menu (KEY_THREAD_VOICE), the sound in KEY_REC
+    const val IMGCAP_OPEN_NEW = 512  //   KEY_OPEN_MSG can name a new message (KEY_OPEN_NEW)
     val KEY_GIF_TABLE: UInt = 113u   // phone->watch (GIF_START): per frame [u16 bytes]
                                      //   [u16 delay ms][u8 bit0 delta, bit1 comp]; then
                                      //   KEY_GIF_FRAME -1 chunks, KEY_IMG_SEQ = offset
@@ -1015,7 +1052,7 @@ object Schema {
     const val DSET_ADD_SEND = 4
     const val KS_AUTO = 1            // the centre word replaces the typed one on space
     const val KS_PREDICT = 2         // words to come next (no word under way)
-    val KEY_REQ_ANIM_THUMB: UInt = 101u  // watch->phone (open handshake + image requests):
+    val KEY_REQ_ANIM_THUMB: UInt = 101u  // watch->phone (with KEY_REQ_CAPS):
                                          // 1 = this watchapp plays animated chat-row previews.
                                          // phone->watch it rides GIF_START as KEY_REQ_IMG_FULL=0.
     val KEY_GIF_COMP: UInt = 99u     // frame 0 only: 1 = row-compressed (same format as
@@ -1107,6 +1144,9 @@ object Schema {
                                           // watch that says IMGCAP_CARD_OPEN): FNV-1a of the stable
                                           // id (thread field 10) of the message a map app's card was
                                           // tapped for. The watch opens its enhanced view, quietly.
+    val KEY_OPEN_NEW: UInt = 167u         // phone->watch (with KEY_OPEN_MSG; only to a watch that says
+                                          // IMGCAP_OPEN_NEW): 1 = that message is a new one, though the
+                                          // chat has newer: it alerts as a new message does.
     val KEY_PN_ROW: UInt = 58u            // phone->watch (OP_MSG force-open): row index of the PN's
                                           // convo in the just-pushed list, so the watch sets s_open_row
                                           // to match (reply routing fallback + thread-cache key correctness)
@@ -1188,7 +1228,8 @@ object Schema {
     val KEY_ROOM_DEPTH: UInt      = 142u // phone->watch (every thread frame of a room, and the
                                         // feed's after a Back: 0): how deep it is
     val KEY_LAND_ABS: UInt        = 143u // phone->watch (a room's or the feed's push): land on
-                                        // this message (the post a Back came from, a reply sent)
+                                        // this message (the post a Back came from, a reply sent).
+                                        // With no KEY_ROOM_DEPTH: a resync, of rows that are behind
     // Emoji actions (step 100, FeedActions in Rooms.kt): a feed's own actions on a post (a
     // like, a vote), rows of their own at the top of the watch's reply menu, sent at once.
     val KEY_THREAD_ACTIONS: UInt  = 144u // phone->watch (every thread frame of a feed or room
