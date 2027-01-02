@@ -13,6 +13,7 @@
 - A Google Messages text that opens the watch app, or comes in while another chat is open, shows up to three seconds sooner: it no longer waits for Google's chat list. The watch app also opens straight on that message's account.
 - Messages that come in while your watch is out of range or its Bluetooth is off are no longer missed: once it's back, each one comes up as a new message, in order, 10 seconds apart. A chat you've answered by then stays quiet.
 - If the messages of a chat you're scrolling through on the watch ever get out of order, they're put right within seconds.
+- After you send a quick reply from the watch, its reply menu keeps the Call and Voice message rows.
 
 ## 1.5.4 (2027-01-01)
 

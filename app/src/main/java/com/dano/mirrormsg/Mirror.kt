@@ -979,8 +979,8 @@ object Schema {
                                      //   [u8 silent: its sound isn't wanted now (step 82)]
     val KEY_VID_END: UInt = 107u     // phone->watch: last frame number sent (stream complete)
     val KEY_VID_STOP: UInt = 108u    // watch->phone: stop streaming (left the video)
-    // Faster image transport (step 58). The watch says what it takes on every
-    // thread open and image request; without it the plain framing is used.
+    // Faster image transport (step 58). The watch says what it takes at each launch and
+    // on every thread open and image request; without it the plain framing is used.
     val KEY_REQ_CAPS: UInt = 112u    // watch->phone: IMGCAP_* bits
     const val IMGCAP_FOLD = 1        //   a START may carry its data and END; a band's
                                      //   header and END may ride on its data
@@ -1052,7 +1052,7 @@ object Schema {
     const val DSET_ADD_SEND = 4
     const val KS_AUTO = 1            // the centre word replaces the typed one on space
     const val KS_PREDICT = 2         // words to come next (no word under way)
-    val KEY_REQ_ANIM_THUMB: UInt = 101u  // watch->phone (open handshake + image requests):
+    val KEY_REQ_ANIM_THUMB: UInt = 101u  // watch->phone (with KEY_REQ_CAPS):
                                          // 1 = this watchapp plays animated chat-row previews.
                                          // phone->watch it rides GIF_START as KEY_REQ_IMG_FULL=0.
     val KEY_GIF_COMP: UInt = 99u     // frame 0 only: 1 = row-compressed (same format as

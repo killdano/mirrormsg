@@ -3,9 +3,9 @@ package com.dano.mirrormsg
 import android.content.SharedPreferences
 
 /**
- * What a watch last said about itself on a thread open or an image request, saved so
- * the first chat pushed after a phone restart is built for it. Another [watch] starts
- * from the defaults until it reports its own.
+ * What a watch last said about itself (at its launch, on a thread open or on an image
+ * request), saved so the first chat pushed after a phone restart is built for it.
+ * Another [watch] starts from the defaults until it reports its own.
  */
 internal data class WatchFeatures(
     val watch: String? = null,
@@ -39,6 +39,15 @@ internal data class WatchFeatures(
     }
 
     companion object {
+        /**
+         * Whether a message from the watch is its report, whole: what it leaves out, the
+         * watch can't do. One that names its abilities ([caps]) always is. Without them, a
+         * thread [open] or an [image] request is an older watchapp's. A [reply] names its
+         * chat's row as an open does, and says nothing about the watch.
+         */
+        fun isReport(caps: Boolean, open: Boolean, image: Boolean, reply: Boolean): Boolean =
+            caps || image || (open && !reply)
+
         fun load(prefs: SharedPreferences) = WatchFeatures(
             watch = prefs.getString("lastFeatureWatch", null),
             caps = prefs.getInt("lastWatchCaps", 0),
