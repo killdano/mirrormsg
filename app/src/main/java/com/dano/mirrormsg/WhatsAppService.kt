@@ -471,6 +471,11 @@ class WhatsAppService : MessagingService, ReactionRemover {
 
     // Video and voice notes: the bridge fetches + decrypts the file for the phone.
     // mediaId is the message ID; the key lives in the stored media handle.
+    internal fun downloadClipToFile(mediaId: String, path: String): Boolean {
+        val bridge = ensureBridge() ?: error("WhatsApp bridge unavailable")
+        return bridge.downloadMediaFile(mediaId, path) > 0
+    }
+
     override fun downloadMediaToFile(mediaId: String, decryptionKeyB64: String, path: String): Long =
         try {
             ensureBridge()?.downloadMediaToFile(mediaId, path) ?: -1L

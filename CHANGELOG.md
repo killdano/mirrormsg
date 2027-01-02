@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- One line per user-visible change, in plain words. -->
+- Older WhatsApp pictures and clips can load again when the original link expires.
 
 - When the phone app restarts, the first chat pushed to your watch keeps its animated previews, albums and supported reply options.
 - A new message that opens the watch app is no longer lost when the app closes and opens again right away: it comes up when the app is back.
